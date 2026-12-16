@@ -1,7 +1,7 @@
 # Simplified Dockerfile for django-postgres-anon testing and development
 
 # Base Python image
-FROM python:3.10-slim AS base
+FROM python:3.13-slim AS base
 
 # Set environment variables
 ENV PYTHONUNBUFFERED=1
@@ -18,32 +18,24 @@ RUN apt-get update && apt-get install -y \
 # Create app directory
 WORKDIR /app
 
-# Copy requirements and setup files
-COPY requirements.txt .
+# Copy packaging metadata
 COPY pyproject.toml .
 COPY README.md .
+COPY LICENSE .
 COPY MANIFEST.in .
 
-# Install Python dependencies
-RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --upgrade pip
 
 # Development/Test image
 FROM base AS development
-
-# Install test and development dependencies
-RUN pip install --no-cache-dir \
-    pytest pytest-django pytest-cov coverage \
-    flake8 black isort mypy bandit safety \
-    ipython django-extensions
 
 # Copy application code
 COPY django_postgres_anon/ ./django_postgres_anon/
 COPY tests/ ./tests/
 COPY example_project/ ./example_project/
 
-# Install package in development mode
-RUN pip install -e .
+# Install the package with test and development dependencies
+RUN pip install --no-cache-dir -e ".[dev]" ipython
 
 # Create directories for reports
 RUN mkdir -p /app/reports

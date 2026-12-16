@@ -1,5 +1,5 @@
 import logging
-from typing import Callable
+from collections.abc import Callable
 
 from django.db import DatabaseError, OperationalError, connection
 from django.http import HttpRequest, HttpResponse

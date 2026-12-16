@@ -6,9 +6,10 @@ This guide will get you up and running with Django PostgreSQL Anonymizer in 10 m
 Requirements
 ------------
 
-* Python 3.8+
-* Django 3.2+
-* PostgreSQL 12+ with Anonymizer extension
+* Python 3.11+
+* Django 5.2+
+* PostgreSQL 14+ (15+ with Django 6.1) with the Anonymizer extension
+* A PostgreSQL driver for Django: psycopg 3 (recommended) or psycopg2
 
 Step 1: Install PostgreSQL Anonymizer Extension
 -----------------------------------------------

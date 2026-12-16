@@ -15,7 +15,7 @@ For more information, see: https://github.com/CuriousLearner/django-postgres-ano
 """
 
 import os
-from typing import Any, Dict
+from typing import Any
 
 import django
 from django.core.exceptions import ImproperlyConfigured
@@ -65,7 +65,7 @@ def get_version() -> str:
     return __version__
 
 
-def get_version_info() -> Dict[str, Any]:
+def get_version_info() -> dict[str, Any]:
     """Return detailed version information."""
     return {
         "version": __version__,

@@ -50,9 +50,8 @@ services:
     command: >
       sh -c "
         echo 'Running linting checks...' &&
-        flake8 django_postgres_anon tests --max-line-length=120 &&
-        black --check django_postgres_anon tests --line-length=120 &&
-        isort --check-only django_postgres_anon tests --profile=black &&
+        ruff check django_postgres_anon tests example_project &&
+        ruff format --check django_postgres_anon tests example_project &&
         echo 'All checks passed!'
       "
 

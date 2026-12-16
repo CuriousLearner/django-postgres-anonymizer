@@ -1,7 +1,5 @@
 """Class-based view mixins for Django PostgreSQL Anonymizer"""
 
-from typing import Optional
-
 from django_postgres_anon.context_managers import anonymized_data
 
 
@@ -24,7 +22,7 @@ class AnonymizedDataMixin:
         ...         return JsonResponse({'users': list(users.values())})
     """
 
-    anonymized_role: Optional[str] = None
+    anonymized_role: str | None = None
     auto_create_role: bool = True
 
     def dispatch(self, request, *args, **kwargs):

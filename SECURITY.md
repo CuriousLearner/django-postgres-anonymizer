@@ -14,14 +14,14 @@ All anonymization functions are validated to prevent SQL injection:
 from django_postgres_anon.utils import validate_function_syntax
 
 # Safe functions (allowed)
-validate_function_syntax("anon.fake_email()")          # True
-validate_function_syntax("anon.hash(column_name)")     # True
+validate_function_syntax("anon.fake_email()")  # True
+validate_function_syntax("anon.hash(column_name)")  # True
 validate_function_syntax("anon.partial(email, 2, '*', 2)")  # True
 
 # Dangerous functions (blocked)
-validate_function_syntax("DROP TABLE users;")         # False
-validate_function_syntax("anon.fake_email(); DROP")   # False
-validate_function_syntax("custom_function()")         # False (unless enabled)
+validate_function_syntax("DROP TABLE users;")  # False
+validate_function_syntax("anon.fake_email(); DROP")  # False
+validate_function_syntax("custom_function()")  # False (unless enabled)
 ```
 
 **Validation Rules:**
@@ -62,10 +62,7 @@ Complete operation tracking for compliance:
 from django_postgres_anon.models import MaskingLog
 
 # All operations are logged
-logs = MaskingLog.objects.filter(
-    operation='apply_rule',
-    success=True
-).order_by('-timestamp')
+logs = MaskingLog.objects.filter(operation="apply_rule", success=True).order_by("-timestamp")
 ```
 
 **Logged Information:**
@@ -100,10 +97,10 @@ except Exception as e:
 ``` python
 # settings.py - Production configuration
 POSTGRES_ANON = {
-    'ENABLED': True,
-    'VALIDATE_FUNCTIONS': True,       # Always validate functions
-    'ALLOW_CUSTOM_FUNCTIONS': False,  # Restrict to anon namespace
-    'ENABLE_LOGGING': True,           # Full audit trail
+    "ENABLED": True,
+    "VALIDATE_FUNCTIONS": True,  # Always validate functions
+    "ALLOW_CUSTOM_FUNCTIONS": False,  # Restrict to anon namespace
+    "ENABLE_LOGGING": True,  # Full audit trail
 }
 ```
 
@@ -121,9 +118,9 @@ export POSTGRES_ANON_ALLOW_CUSTOM_FUNCTIONS=false
 ``` python
 # Don't commit database credentials
 DATABASES = {
-    'default': {
-        'PASSWORD': os.environ.get('DB_PASSWORD'),  # From environment
-        'USER': os.environ.get('DB_USER'),
+    "default": {
+        "PASSWORD": os.environ.get("DB_PASSWORD"),  # From environment
+        "USER": os.environ.get("DB_USER"),
     }
 }
 ```
@@ -148,12 +145,12 @@ REVOKE ALL ON ALL TABLES IN SCHEMA public FROM masked_reader;
 ``` python
 # Use SSL connections
 DATABASES = {
-    'default': {
-        'OPTIONS': {
-            'sslmode': 'require',
-            'sslcert': '/path/to/client-cert.pem',
-            'sslkey': '/path/to/client-key.pem',
-            'sslrootcert': '/path/to/ca-cert.pem',
+    "default": {
+        "OPTIONS": {
+            "sslmode": "require",
+            "sslcert": "/path/to/client-cert.pem",
+            "sslkey": "/path/to/client-key.pem",
+            "sslrootcert": "/path/to/ca-cert.pem",
         }
     }
 }
@@ -178,7 +175,7 @@ hostssl all masked_reader 10.0.0.0/8 md5  # SSL required
 # Ensure proper authentication before anonymization
 @login_required
 def sensitive_view(request):
-    if request.user.groups.filter(name='analysts').exists():
+    if request.user.groups.filter(name="analysts").exists():
         # Only authenticated users in specific groups
         pass
 ```
@@ -189,8 +186,9 @@ def sensitive_view(request):
 # Regularly audit group membership
 from django.contrib.auth.models import Group, User
 
+
 def audit_group_membership():
-    analysts = Group.objects.get(name='analysts')
+    analysts = Group.objects.get(name="analysts")
     members = analysts.user_set.all()
 
     # Log and review membership
@@ -202,9 +200,9 @@ def audit_group_membership():
 
 ``` python
 # settings.py - Secure session configuration
-SESSION_COOKIE_SECURE = True      # HTTPS only
-SESSION_COOKIE_HTTPONLY = True    # No JavaScript access
-SESSION_COOKIE_SAMESITE = 'Strict'  # CSRF protection
+SESSION_COOKIE_SECURE = True  # HTTPS only
+SESSION_COOKIE_HTTPONLY = True  # No JavaScript access
+SESSION_COOKIE_SAMESITE = "Strict"  # CSRF protection
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True
 ```
 
@@ -240,7 +238,8 @@ services:
 # Monitor for suspicious activity
 import logging
 
-logger = logging.getLogger('django_postgres_anon.security')
+logger = logging.getLogger("django_postgres_anon.security")
+
 
 def monitor_role_switches():
     # Alert on excessive role switching
@@ -257,7 +256,7 @@ def monitor_role_switches():
 
 ``` python
 # DANGEROUS - Don't do this
-function_expr = request.POST.get('function')  # User input
+function_expr = request.POST.get("function")  # User input
 MaskingRule.objects.create(function_expr=function_expr)
 ```
 
@@ -265,7 +264,7 @@ MaskingRule.objects.create(function_expr=function_expr)
 
 ``` python
 # SAFE - Validate first
-function_expr = request.POST.get('function')
+function_expr = request.POST.get("function")
 if validate_function_syntax(function_expr):
     MaskingRule.objects.create(function_expr=function_expr)
 else:
@@ -319,12 +318,12 @@ Monitor these events:
 ``` python
 # Critical events to monitor
 events_to_monitor = [
-    'rule_creation',           # New anonymization rules
-    'rule_modification',       # Changes to existing rules
-    'role_switch_failure',     # Failed role switches
-    'permission_escalation',   # Unauthorized access attempts
-    'bulk_operations',         # Large-scale data operations
-    'configuration_changes',   # Settings modifications
+    "rule_creation",  # New anonymization rules
+    "rule_modification",  # Changes to existing rules
+    "role_switch_failure",  # Failed role switches
+    "permission_escalation",  # Unauthorized access attempts
+    "bulk_operations",  # Large-scale data operations
+    "configuration_changes",  # Settings modifications
 ]
 ```
 
@@ -337,9 +336,7 @@ Set up alerts for suspicious activity:
 def check_security_alerts():
     # Alert on multiple failed role switches
     failed_switches = MaskingLog.objects.filter(
-        operation='role_switch',
-        success=False,
-        timestamp__gte=timezone.now() - timedelta(minutes=5)
+        operation="role_switch", success=False, timestamp__gte=timezone.now() - timedelta(minutes=5)
     ).count()
 
     if failed_switches > 5:
@@ -353,9 +350,7 @@ Watch for performance anomalies that might indicate attacks:
 ``` python
 # Monitor query performance
 def monitor_query_performance():
-    slow_queries = MaskingLog.objects.filter(
-        duration__gt=timedelta(seconds=30)
-    )
+    slow_queries = MaskingLog.objects.filter(duration__gt=timedelta(seconds=30))
 
     if slow_queries.exists():
         # Investigate potential DoS or data extraction attempts
@@ -397,7 +392,7 @@ Test these scenarios:
     # Test for data leakage
     with anonymized_data():
         user = User.objects.first()
-        assert '@anonymizer.com' in user.email  # Should be anonymized
+        assert "@anonymizer.com" in user.email  # Should be anonymized
     ```
 
 ### Automated Security Testing
@@ -415,11 +410,7 @@ class SecurityTestCase(TestCase):
 
         for func in malicious_functions:
             with self.assertRaises(ValidationError):
-                MaskingRule.objects.create(
-                    table_name='test_table',
-                    column_name='test_column',
-                    function_expr=func
-                )
+                MaskingRule.objects.create(table_name="test_table", column_name="test_column", function_expr=func)
 ```
 
 ## Compliance

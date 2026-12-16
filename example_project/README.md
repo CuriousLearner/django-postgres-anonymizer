@@ -29,8 +29,7 @@ This example project demonstrates how to integrate and use django-postgres-anony
 2. **Python Dependencies**
 
    ```bash
-   pip install -r ../requirements.txt
-   pip install -e ..  # Install django-postgres-anonymizer package
+   pip install -e .. "psycopg[binary]"  # Install django-postgres-anonymizer and a PostgreSQL driver
    ```
 
 ### Database Setup
@@ -240,9 +239,9 @@ Use different settings for development, staging, and production:
 ```python
 # settings_production.py
 POSTGRES_ANON = {
-    'VALIDATE_FUNCTIONS': True,  # Always validate
-    'ALLOW_CUSTOM_FUNCTIONS': False,  # Restrict to built-in functions
-    'MASKED_GROUPS': ['qa_team', 'external_auditors'],  # Multiple groups for production
+    "VALIDATE_FUNCTIONS": True,  # Always validate
+    "ALLOW_CUSTOM_FUNCTIONS": False,  # Restrict to built-in functions
+    "MASKED_GROUPS": ["qa_team", "external_auditors"],  # Multiple groups for production
 }
 ```
 
@@ -280,10 +279,10 @@ Enable detailed logging:
 
 ```python
 LOGGING = {
-    'loggers': {
-        'django_postgres_anon': {
-            'level': 'DEBUG',
-            'handlers': ['console'],
+    "loggers": {
+        "django_postgres_anon": {
+            "level": "DEBUG",
+            "handlers": ["console"],
         },
     },
 }

@@ -22,8 +22,7 @@ Anonymizer! This guide will help you get started.
       # Or manually:
       python -m venv venv
       source venv/bin/activate
-      pip install -e .
-      pip install -r requirements.txt
+      pip install -e ".[dev]"
 
 3. **Run tests to ensure everything works**
 

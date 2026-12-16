@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "django-postgres-anonymizer"
 version = "0.1.0b1"
 description = "Django integration for PostgreSQL Anonymizer extension"
 readme = "README.md"
-license = {text = "BSD-3-Clause"}
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
 authors = [
     {name = "Sanyam Khurana", email = "sanyam@sanyamkhurana.com"}
 ]
@@ -16,64 +17,51 @@ maintainers = [
 ]
 keywords = ["django", "postgresql", "anonymization", "privacy", "gdpr", "database", "security"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Environment :: Web Environment",
     "Framework :: Django",
-    "Framework :: Django :: 3.2",
-    "Framework :: Django :: 4.0",
-    "Framework :: Django :: 4.1",
-    "Framework :: Django :: 4.2",
-    "Framework :: Django :: 5.0",
+    "Framework :: Django :: 5.2",
+    "Framework :: Django :: 6.0",
+    "Framework :: Django :: 6.1",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: BSD License",
     "Operating System :: OS Independent",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.8",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Database",
     "Topic :: Internet :: WWW/HTTP",
     "Topic :: Security",
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Topic :: Utilities",
 ]
-requires-python = ">=3.8"
+requires-python = ">=3.11"
+# No database driver is pinned here: the Django project already provides one
+# (psycopg 3 or psycopg2) to talk to PostgreSQL.
 dependencies = [
-    "Django>=3.2",
-    "psycopg2-binary>=2.8.0",
-    "PyYAML>=5.4.0",
+    "Django>=5.2",
+    "PyYAML>=6.0.1",
 ]
 
 [project.optional-dependencies]
 test = [
-    "pytest>=7.0.0",
-    "pytest-django>=4.5.0",
-    "pytest-cov>=4.0.0",
-    "pytest-env>=0.8.0",
-    "pytest-xdist>=3.0.0",
-    "coverage>=6.0.0",
+    "psycopg[binary]>=3.2",
+    "pytest>=8.0",
+    "pytest-django>=4.9",
+    "pytest-cov>=6.0",
     "model-bakery>=1.20.0",
 ]
 dev = [
     "django-postgres-anonymizer[test]",
-    "black>=22.0.0",
-    "isort>=5.10.0",
-    "flake8>=5.0.0",
-    "ruff>=0.8.0",
-    "mypy>=0.990",
-    "bandit>=1.7.0",
-    "safety>=2.0.0",
-    "twine>=4.0.0",
-    "build>=0.8.0",
-    "pre-commit>=3.5.0",
-]
-docs = [
-    "sphinx>=7.0.0",
-    "sphinx-rtd-theme>=2.0.0",
-    "sphinxcontrib-napoleon>=0.7",
+    "ruff>=0.17",
+    "bandit>=1.9",
+    "pip-audit>=2.9",
+    "twine>=6.0",
+    "build>=1.2",
+    "pre-commit>=4.0",
 ]
 
 [project.urls]
@@ -81,52 +69,13 @@ Homepage = "https://github.com/CuriousLearner/django-postgres-anonymizer"
 Documentation = "https://django-postgres-anonymizer.readthedocs.io/"
 Repository = "https://github.com/CuriousLearner/django-postgres-anonymizer"
 "Bug Tracker" = "https://github.com/CuriousLearner/django-postgres-anonymizer/issues"
-Changelog = "https://github.com/CuriousLearner/django-postgres-anonymizer/blob/main/CHANGELOG.md"
+Changelog = "https://github.com/CuriousLearner/django-postgres-anonymizer/blob/main/CHANGELOG.rst"
 
-[tool.setuptools]
-packages = ["django_postgres_anon"]
-include-package-data = true
+[tool.setuptools.packages.find]
+include = ["django_postgres_anon*"]
 
 [tool.setuptools.package-data]
-django_postgres_anon = [
-    "templates/django_postgres_anon/*.html",
-    "config/*.yaml",
-    "config/presets/*.yaml",
-    "static/django_postgres_anon/css/*.css",
-    "static/django_postgres_anon/js/*.js",
-]
-
-# Black configuration
-[tool.black]
-line-length = 120
-target-version = ['py38', 'py39', 'py310', 'py311']
-include = '\.pyi?$'
-extend-exclude = '''
-/(
-    \.eggs
-  | \.git
-  | \.hg
-  | \.mypy_cache
-  | \.tox
-  | \.venv
-  | venv
-  | _build
-  | buck-out
-  | build
-  | dist
-  | migrations
-)/
-'''
-
-# isort configuration
-[tool.isort]
-profile = "black"
-multi_line_output = 3
-line_length = 120
-known_django = "django"
-known_first_party = "django_postgres_anon"
-sections = ["FUTURE", "STDLIB", "DJANGO", "THIRDPARTY", "FIRSTPARTY", "LOCALFOLDER"]
-skip = ["migrations", "venv", ".venv", "env", ".env"]
+django_postgres_anon = ["config/presets/*.yaml"]
 
 # Coverage configuration
 [tool.coverage.run]
@@ -175,7 +124,7 @@ addopts = [
     "--cov-report=term-missing:skip-covered",
     "--cov-report=html",
     "--cov-report=xml",
-    "--cov-fail-under=80",
+    "--cov-fail-under=87",
 ]
 testpaths = ["tests"]
 norecursedirs = [
@@ -212,40 +161,6 @@ markers = [
     "regression: marks tests that prevent regression of specific bugs",
 ]
 
-# Environment variables for testing
-[tool.pytest_env]
-DJANGO_SETTINGS_MODULE = "tests.settings"
-TESTING = "true"
-DEBUG = "false"
-SECRET_KEY = "test-secret-key-for-testing-only"
-DATABASE_URL = "sqlite:///:memory:"
-CACHE_BACKEND = "django.core.cache.backends.locmem.LocMemCache"
-EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
-ANONYMIZED_DATA_ROLE = "test_masked_reader"
-POSTGRES_ANON_VALIDATE_FUNCTIONS = "true"
-
-# MyPy configuration
-[tool.mypy]
-python_version = "3.8"
-check_untyped_defs = true
-disallow_any_generics = true
-disallow_incomplete_defs = true
-disallow_untyped_defs = false  # Set to true when codebase is fully typed
-no_implicit_optional = true
-warn_redundant_casts = true
-warn_unused_ignores = true
-warn_return_any = true
-strict_optional = true
-show_error_codes = true
-
-[[tool.mypy.overrides]]
-module = [
-    "django.*",
-    "yaml.*",
-    "psycopg2.*",
-]
-ignore_missing_imports = true
-
 # Bandit security linting configuration
 [tool.bandit]
 exclude_dirs = ["tests", "test_*.py", "*_test.py"]
@@ -254,7 +169,7 @@ skips = ["B101", "B601"]  # Skip assert statements and shell injection (paramete
 # Ruff configuration (fast Python linter)
 [tool.ruff]
 line-length = 120
-target-version = "py38"
+target-version = "py311"
 exclude = [
     ".git",
     "__pycache__",
@@ -298,6 +213,7 @@ ignore = [
     "S106",    # hardcoded password (false positives in tests)
     "SIM105",  # contextlib.suppress
     "PLR0913", # too many arguments
+    "PLR0917", # too many positional arguments
     "PLR2004", # magic value comparison
     "PLR0912", # too many branches
     "PERF203", # try-except in loop
@@ -319,7 +235,7 @@ ignore = [
 "conftest.py" = ["F401", "F403"]
 
 [tool.ruff.lint.isort]
-known-third-party = ["django", "pytest", "psycopg2", "yaml"]
+known-third-party = ["django", "pytest", "yaml"]
 known-first-party = ["django_postgres_anon"]
 
 [tool.ruff.lint.mccabe]

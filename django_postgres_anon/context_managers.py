@@ -2,7 +2,8 @@
 
 import contextlib
 import logging
-from typing import Any, Dict, Generator, Optional
+from collections.abc import Generator
+from typing import Any
 
 from django.db import connection
 
@@ -14,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 
 @contextlib.contextmanager
-def anonymized_data(role_name: Optional[str] = None, auto_create: bool = True) -> Generator[None, None, None]:
+def anonymized_data(role_name: str | None = None, auto_create: bool = True) -> Generator[None, None, None]:
     """
     Context manager for temporarily switching to an anonymized database role.
 
@@ -57,14 +58,14 @@ def anonymized_data(role_name: Optional[str] = None, auto_create: bool = True) -
         _restore_original_state(state)
 
 
-def _initialize_context_state() -> Dict[str, Any]:
+def _initialize_context_state() -> dict[str, Any]:
     """Initialize state tracking for the context manager."""
     connection.ensure_connection()
     connection.get_autocommit()  # Ensure connection is established
     return {"original_isolation_level": None, "role_switched": False}
 
 
-def _capture_transaction_state() -> Optional[str]:
+def _capture_transaction_state() -> str | None:
     """Capture current transaction isolation level if in a transaction."""
     if not connection.in_atomic_block:
         return None
@@ -121,7 +122,7 @@ def _verify_role_switch(role_name: str) -> None:
         logger.debug(f"Switched to database user: {current_user}")
 
 
-def _restore_original_state(state: Dict[str, Any]) -> None:
+def _restore_original_state(state: dict[str, Any]) -> None:
     """Restore the original database connection state."""
     try:
         # Reset role if it was switched

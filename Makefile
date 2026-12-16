@@ -1,7 +1,7 @@
 # Makefile for Django PostgreSQL Anonymizer
 # Provides common development tasks and automation
 
-.PHONY: help install clean test test-all lint format check security docs build publish dev-install example-setup docker-build docker-test docker-shell docker-lint docker-example docker-clean pre-commit-install pre-commit-run pre-commit-all
+.PHONY: help install clean test test-all test-integration test-commands lint format format-check check security docs build publish-test publish dev-install venv example-setup example-demo-data example-run db-init db-apply db-status db-load-preset docker-build docker-test docker-shell docker-lint docker-example docker-clean version list-presets validate-presets pre-release dev test-workflow ci-install ci-test info pre-commit-install pre-commit-run pre-commit-all
 
 # Default Python and pip executables
 PYTHON := python3
@@ -10,7 +10,7 @@ VENV_DIR := venv
 
 # Package information
 PACKAGE_NAME := django-postgres-anonymizer
-VERSION := $(shell python -c "import django_postgres_anon; print(django_postgres_anon.__version__)")
+VERSION := $(shell $(PYTHON) -c "import django_postgres_anon; print(django_postgres_anon.__version__)")
 
 # Colors for output
 RED := \033[0;31m
@@ -34,10 +34,8 @@ help: ## Show this help message
 # Development setup
 install: ## Install package in development mode
 	@echo "$(BLUE)Installing django-postgres-anonymizer in development mode...$(RESET)"
-	$(PIP) install --upgrade pip setuptools wheel
-	$(PIP) install Django psycopg2-binary PyYAML
-	$(PIP) install -e .
-	$(PIP) install -r requirements.txt || echo "$(YELLOW)requirements.txt not found, continuing...$(RESET)"
+	$(PIP) install --upgrade pip
+	$(PIP) install -e ".[dev]"
 
 dev-install: venv install ## Create virtual environment and install package
 	@echo "$(GREEN)Development environment ready!$(RESET)"
@@ -76,45 +74,33 @@ test-commands: ## Run tests for management commands
 	@echo "$(BLUE)Testing management commands...$(RESET)"
 	source $(VENV_DIR)/bin/activate && DJANGO_SETTINGS_MODULE=tests.settings python -m pytest tests/test_commands.py -v --tb=short --no-cov --disable-warnings
 
-test-models: ## Run model tests
-	@echo "$(BLUE)Testing models...$(RESET)"
-	source $(VENV_DIR)/bin/activate && DJANGO_SETTINGS_MODULE=tests.settings python -m pytest tests/test_models.py -v --tb=short --no-cov --disable-warnings
-
 # Code quality
 lint: ## Run linting with ruff
 	@echo "$(BLUE)Running linting checks...$(RESET)"
-	source $(VENV_DIR)/bin/activate && ruff check django_postgres_anon tests example_project || echo "$(YELLOW)ruff not installed, skipping...$(RESET)"
+	source $(VENV_DIR)/bin/activate && ruff check django_postgres_anon tests example_project
 
 format: ## Format code with ruff
 	@echo "$(BLUE)Formatting code...$(RESET)"
-	source $(VENV_DIR)/bin/activate && ruff check --fix django_postgres_anon tests example_project || echo "$(YELLOW)ruff not installed, skipping...$(RESET)"
-	source $(VENV_DIR)/bin/activate && ruff format django_postgres_anon tests example_project || echo "$(YELLOW)ruff not installed, skipping...$(RESET)"
+	source $(VENV_DIR)/bin/activate && ruff check --fix django_postgres_anon tests example_project
+	source $(VENV_DIR)/bin/activate && ruff format django_postgres_anon tests example_project
 
 format-check: ## Check if code formatting is correct
 	@echo "$(BLUE)Checking code formatting...$(RESET)"
-	source $(VENV_DIR)/bin/activate && ruff check django_postgres_anon tests example_project || echo "$(YELLOW)ruff not installed, skipping...$(RESET)"
-	source $(VENV_DIR)/bin/activate && ruff format --check django_postgres_anon tests example_project || echo "$(YELLOW)ruff not installed, skipping...$(RESET)"
+	source $(VENV_DIR)/bin/activate && ruff check django_postgres_anon tests example_project
+	source $(VENV_DIR)/bin/activate && ruff format --check django_postgres_anon tests example_project
 
-type-check: ## Run type checking with mypy
-	@echo "$(BLUE)Running type checks...$(RESET)"
-	source $(VENV_DIR)/bin/activate && mypy django_postgres_anon --ignore-missing-imports --no-strict-optional || echo "$(YELLOW)mypy not installed, skipping...$(RESET)"
-
-check: lint format-check type-check ## Run all code quality checks
+check: lint format-check ## Run all code quality checks
 
 # Security
-security: ## Run security checks with bandit and safety
+security: ## Run security checks with bandit and pip-audit
 	@echo "$(BLUE)Running security checks...$(RESET)"
-	source $(VENV_DIR)/bin/activate && bandit -r django_postgres_anon/ -f json -o bandit-report.json || echo "$(YELLOW)bandit not installed, skipping...$(RESET)"
-	@if [ -f bandit-report.json ]; then \
-		echo "$(YELLOW)Bandit report saved to bandit-report.json$(RESET)"; \
-		source $(VENV_DIR)/bin/activate && python -m json.tool < bandit-report.json || cat bandit-report.json; \
-	fi
-	source $(VENV_DIR)/bin/activate && safety check --json || echo "$(YELLOW)safety not installed, skipping...$(RESET)"
+	source $(VENV_DIR)/bin/activate && bandit -r django_postgres_anon/
+	source $(VENV_DIR)/bin/activate && pip-audit .
 
 # Documentation
 docs: ## Generate documentation
 	@echo "$(BLUE)Generating documentation...$(RESET)"
-	@echo "$(YELLOW)Documentation generation not yet implemented$(RESET)"
+	$(MAKE) -C docs html
 
 # Building and publishing
 build: clean ## Build package for distribution
@@ -137,7 +123,7 @@ publish: build ## Publish to PyPI
 # Example project
 example-setup: ## Set up example project environment
 	@echo "$(BLUE)Setting up example project...$(RESET)"
-	cd example_project && $(PYTHON) -m pip install -r ../requirements.txt
+	$(PYTHON) -m pip install -e .
 	cd example_project && $(PYTHON) manage.py migrate
 	@echo "$(GREEN)Example project ready!$(RESET)"
 	@echo "$(YELLOW)Run: cd example_project && python manage.py runserver$(RESET)"
@@ -200,11 +186,6 @@ docker-clean: ## Clean up Docker containers and images
 version: ## Show package version
 	@echo "$(GREEN)Django PostgreSQL Anonymizer v$(VERSION)$(RESET)"
 
-requirements: ## Update requirements.txt
-	@echo "$(BLUE)Updating requirements.txt...$(RESET)"
-	$(PIP) freeze > requirements.txt
-	@echo "$(GREEN)Requirements updated!$(RESET)"
-
 list-presets: ## List available anonymization presets
 	@echo "$(BLUE)Available anonymization presets:$(RESET)"
 	@ls -1 django_postgres_anon/config/presets/*.yaml | xargs -I {} basename {} .yaml | sort
@@ -238,8 +219,7 @@ test-workflow: install test-all lint security ## Complete testing workflow
 
 # CI/CD helpers
 ci-install: ## Install dependencies for CI
-	$(PIP) install -e .
-	$(PIP) install pytest pytest-django pytest-cov coverage flake8 black isort mypy bandit safety
+	$(PIP) install -e ".[dev]"
 
 ci-test: test-all lint security ## Run CI test suite
 

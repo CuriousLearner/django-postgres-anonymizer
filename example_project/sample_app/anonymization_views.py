@@ -3,7 +3,7 @@ Enhanced views demonstrating django-postgres-anonymizer features
 """
 
 import logging
-from typing import Any, Dict
+from typing import Any
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, user_passes_test
@@ -86,7 +86,7 @@ class AnonymizedCustomerView(AnonymizedDataMixin, TemplateView):
 
     template_name = "sample_app/anonymized_customer_view.html"
 
-    def get_context_data(self, **kwargs) -> Dict[str, Any]:
+    def get_context_data(self, **kwargs) -> dict[str, Any]:
         context = super().get_context_data(**kwargs)
 
         try:

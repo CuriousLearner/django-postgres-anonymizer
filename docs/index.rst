@@ -50,10 +50,10 @@ development workflows, safe data sharing, and reducing privacy risks.
 .. code:: python
 
    # settings.py
-   INSTALLED_APPS = ['django_postgres_anon']
+   INSTALLED_APPS = ["django_postgres_anon"]
    POSTGRES_ANON = {
-       'ENABLED': True,
-       'MASKED_GROUPS': ['analysts', 'qa_team'],
+       "ENABLED": True,
+       "MASKED_GROUPS": ["analysts", "qa_team"],
    }
 
 **Initialize:**
@@ -72,16 +72,23 @@ development workflows, safe data sharing, and reducing privacy risks.
 
    # Manual (context manager)
    from django_postgres_anon.context_managers import anonymized_data
+
    with anonymized_data():
        users = User.objects.all()  # Anonymized data
 
    # Decorator
    from django_postgres_anon.decorators import use_anonymized_data
+
+
    @use_anonymized_data
    def sensitive_report(request):
-       return render(request, 'report.html', {
-           'users': User.objects.all()  # Automatically anonymized
-       })
+       return render(
+           request,
+           "report.html",
+           {
+               "users": User.objects.all()  # Automatically anonymized
+           },
+       )
 
 📚 Documentation
 ----------------
@@ -190,10 +197,13 @@ automatic, middleware-based anonymization that just works.
 📦 Requirements
 ---------------
 
-- **Python** 3.8+
-- **Django** 3.2+
-- **PostgreSQL** 12+ with `Anonymizer
+- **Python** 3.11+
+- **Django** 5.2+
+- **PostgreSQL** 14+ (15+ with Django 6.1) with the `Anonymizer
   extension <https://postgresql-anonymizer.readthedocs.io/>`__
+- A PostgreSQL driver for Django:
+  `psycopg <https://www.psycopg.org/psycopg3/>`__ 3 (recommended) or
+  psycopg2
 
 🚧 Cloud Platform Support
 -------------------------
@@ -222,7 +232,7 @@ Platform                   Support    Notes
 
    git clone https://github.com/CuriousLearner/django-postgres-anonymizer.git
    cd django-postgres-anonymizer/example_project
-   pip install -r requirements.txt
+   pip install -e .. "psycopg[binary]"
    python manage.py migrate
    python manage.py anon_init
    python manage.py runserver

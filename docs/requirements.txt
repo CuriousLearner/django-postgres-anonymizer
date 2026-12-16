@@ -1,10 +1,10 @@
 # Documentation dependencies for ReadTheDocs
-sphinx>=6.0.0
-sphinx-book-theme>=1.0.0
-sphinxcontrib-napoleon>=0.7
-sphinxcontrib-mermaid>=0.9.2
-myst-parser>=2.0.0
+sphinx>=8.0
+sphinx-book-theme>=1.1
+sphinxcontrib-mermaid>=1.0
+myst-parser>=4.0
+# conf.py runs django.setup() against the PostgreSQL test settings
+psycopg[binary]>=3.2
 
 # Local development dependencies
-sphinx-autobuild>=2021.3.14
-sphinx-copybutton>=0.4.0
+sphinx-autobuild>=2024.10.3

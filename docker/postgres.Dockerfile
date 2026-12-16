@@ -1,5 +1,5 @@
 # Use the official PostgreSQL Anonymizer Docker image
-FROM registry.gitlab.com/dalibo/postgresql_anonymizer:latest
+FROM registry.gitlab.com/dalibo/postgresql_anonymizer:stable
 
 # The image already includes PostgreSQL with the anonymizer extension installed
 # Just add our initialization script

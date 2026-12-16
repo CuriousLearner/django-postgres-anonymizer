@@ -2,14 +2,14 @@
 
 import functools
 import logging
-from typing import Callable, Optional
+from collections.abc import Callable
 
 from django_postgres_anon.context_managers import anonymized_data
 
 logger = logging.getLogger(__name__)
 
 
-def use_anonymized_data(role_name: Optional[str] = None, auto_create: bool = True):
+def use_anonymized_data(role_name: str | None = None, auto_create: bool = True):
     """
     Decorator for automatically using anonymized data in views/functions.
 
