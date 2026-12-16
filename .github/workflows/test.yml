@@ -47,10 +47,11 @@ jobs:
           -p 5432:5432 \
           registry.gitlab.com/dalibo/postgresql_anonymizer:stable
 
-        # Wait for PostgreSQL to be ready (with timeout)
+        # Wait for PostgreSQL to be ready (with timeout). Check over TCP: the image's temporary
+        # init server only listens on the unix socket and is restarted after initialization.
         echo "Waiting for PostgreSQL to be ready..."
         for i in {1..30}; do
-          if docker exec postgres-anon pg_isready -U postgres; then
+          if docker exec postgres-anon pg_isready -h localhost -U postgres; then
             echo "PostgreSQL is ready!"
             break
           fi
@@ -59,7 +60,7 @@ jobs:
         done
 
         # Final check
-        docker exec postgres-anon pg_isready -U postgres
+        docker exec postgres-anon pg_isready -h localhost -U postgres
 
     - name: Install dependencies
       run: |
