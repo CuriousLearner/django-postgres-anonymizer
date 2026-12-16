@@ -1,9 +1,10 @@
 from collections.abc import Callable
 
+from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpRequest, HttpResponse
 
 from django_postgres_anon.config import get_anon_setting
-from django_postgres_anon.context_managers import anonymized_data
+from django_postgres_anon.context_managers import anonymized_data, mask_lazy_response
 
 
 class AnonRoleMiddleware:
@@ -21,15 +22,19 @@ class AnonRoleMiddleware:
         if not self._should_mask(request):
             return self.get_response(request)
 
-        with anonymized_data(get_anon_setting("DEFAULT_MASKED_ROLE")):
-            return self.get_response(request)
+        role_name = get_anon_setting("DEFAULT_MASKED_ROLE")
+        with anonymized_data(role_name):
+            return mask_lazy_response(self.get_response(request), role_name)
 
     @staticmethod
     def _should_mask(request: HttpRequest) -> bool:
-        user = getattr(request, "user", None)
-        return bool(
-            get_anon_setting("ENABLED")
-            and user is not None
-            and user.is_authenticated
-            and user.groups.filter(name__in=get_anon_setting("MASKED_GROUPS")).exists()
-        )
+        if not get_anon_setting("ENABLED"):
+            return False
+        if not hasattr(request, "user"):
+            # Without request.user nobody would be masked, so fail instead of serving real data
+            raise ImproperlyConfigured(
+                "AnonRoleMiddleware requires request.user. Add it after "
+                "'django.contrib.auth.middleware.AuthenticationMiddleware' in MIDDLEWARE."
+            )
+        user = request.user
+        return user.is_authenticated and user.groups.filter(name__in=get_anon_setting("MASKED_GROUPS")).exists()

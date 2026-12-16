@@ -4,7 +4,7 @@ import functools
 import logging
 from collections.abc import Callable
 
-from django_postgres_anon.context_managers import anonymized_data
+from django_postgres_anon.context_managers import anonymized_data, mask_lazy_response
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +17,7 @@ def use_anonymized_data(role_name: str | None = None, auto_create: bool = True):
     ensuring all database queries within the function see anonymized data.
 
     Args:
-        role_name: Name of the masked role to use. Defaults to 'masked_reader'.
+        role_name: Name of the masked role to use. Defaults to the ANONYMIZED_DATA_ROLE setting.
         auto_create: Whether to automatically create the role if it doesn't exist.
 
     Example:
@@ -42,13 +42,16 @@ def use_anonymized_data(role_name: str | None = None, auto_create: bool = True):
         - Automatically handles role switching and cleanup
         - Preserves function signatures and return values
         - Can be used with Django's method_decorator for class-based views
+        - Template and streaming responses are produced as the masked role; any other lazy
+          value returned (such as a QuerySet) is evaluated after the role is restored and
+          returns real data, so evaluate it inside the function
     """
 
     def decorator(func: Callable) -> Callable:
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
             with anonymized_data(role_name=role_name, auto_create=auto_create):
-                return func(*args, **kwargs)
+                return mask_lazy_response(func(*args, **kwargs), role_name, auto_create)
 
         return wrapper
 

@@ -1,9 +1,15 @@
 """Context managers for dynamic anonymization role switching"""
 
 import contextlib
+import inspect
 from collections.abc import Generator
 
+from django.db import connection, connections, transaction
+from django.http import StreamingHttpResponse
+from django.template.response import SimpleTemplateResponse
+
 from django_postgres_anon.config import get_anon_setting
+from django_postgres_anon.exceptions import AnonymizationError
 from django_postgres_anon.utils import restore_role, switch_to_role
 
 
@@ -13,7 +19,12 @@ def anonymized_data(role_name: str | None = None, auto_create: bool = True) -> G
     Context manager for temporarily switching to an anonymized database role.
 
     Queries inside the block run as the masked role and see the values produced by the
-    PostgreSQL Anonymizer masking rules instead of the real data.
+    PostgreSQL Anonymizer masking rules instead of the real data. The block runs in a
+    transaction on the default database, and queries on other databases raise
+    AnonymizationError, because only the default connection is switched.
+
+    QuerySets are lazy: evaluate them inside the block, because a query that runs after the
+    block exits returns real data.
 
     Args:
         role_name: Name of the masked role to use. Defaults to the ANONYMIZED_DATA_ROLE setting.
@@ -21,17 +32,60 @@ def anonymized_data(role_name: str | None = None, auto_create: bool = True) -> G
 
     Example:
         >>> with anonymized_data():
-        ...     users = User.objects.all()  # Returns anonymized user data
+        ...     emails = list(User.objects.values_list("email", flat=True))  # Anonymized emails
 
         >>> with anonymized_data('custom_masked_role'):
-        ...     sensitive_data = SensitiveModel.objects.all()
+        ...     sensitive_data = list(SensitiveModel.objects.all())
 
     Raises:
-        AnonymizationError: If dynamic masking is not enabled, or the role is not set up for
+        AnonymizationError: If dynamic masking is not active, or the role is not set up for
             masking and cannot be created. The block never runs with real data in that case.
     """
-    previous_role = switch_to_role(role_name or get_anon_setting("ANONYMIZED_DATA_ROLE"), auto_create=auto_create)
-    try:
+    with transaction.atomic(), _refuse_other_databases():
+        previous_role = switch_to_role(role_name or get_anon_setting("ANONYMIZED_DATA_ROLE"), auto_create=auto_create)
+        try:
+            yield
+        finally:
+            restore_role(previous_role)
+
+
+@contextlib.contextmanager
+def _refuse_other_databases():
+    def refuse(execute, sql, params, many, context):
+        raise AnonymizationError(
+            f"Masked data is only available on the {connection.alias!r} database; "
+            f"this query would read real data from {context['connection'].alias!r}"
+        )
+
+    with contextlib.ExitStack() as stack:
+        for other in connections.all():
+            if other.alias != connection.alias:
+                stack.enter_context(other.execute_wrapper(refuse))
         yield
-    finally:
-        restore_role(previous_role)
+
+
+def mask_lazy_response(response, role_name: str | None = None, auto_create: bool = True):
+    """Make sure a view's response body is produced as the masked role.
+
+    Call it inside an anonymized_data() block. A TemplateResponse normally renders after the
+    view returns and a streaming body is produced while the server sends it; both happen
+    outside the block and would read real data.
+    """
+    if inspect.isawaitable(response) or inspect.isgenerator(response) or inspect.isasyncgen(response):
+        # Their code would run after the masked block exits
+        close = getattr(response, "close", None)
+        if close:
+            close()
+        raise AnonymizationError("Async views and generators can't be used with masked data")
+    if isinstance(response, SimpleTemplateResponse):
+        response.render()
+    elif isinstance(response, StreamingHttpResponse):
+        if response.is_async:
+            raise AnonymizationError("Async streaming responses cannot be served with masked data")
+        response.streaming_content = _masked_stream(response.streaming_content, role_name, auto_create)
+    return response
+
+
+def _masked_stream(content, role_name, auto_create):
+    with anonymized_data(role_name, auto_create=auto_create):
+        yield from content

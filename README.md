@@ -69,7 +69,7 @@ User.objects.all()  # Automatically anonymized for analysts/qa_team
 from django_postgres_anon.context_managers import anonymized_data
 
 with anonymized_data():
-    users = User.objects.all()  # Anonymized data
+    users = list(User.objects.all())  # Anonymized data: evaluate querysets inside the block
 
 # Decorator
 from django_postgres_anon.decorators import use_anonymized_data
@@ -161,7 +161,7 @@ graph LR
 
 - **Python** 3.11+
 - **Django** 5.2+
-- **PostgreSQL** 14+ (15+ with Django 6.1) with the [Anonymizer extension](https://postgresql-anonymizer.readthedocs.io/) 2.0+. Use its latest release, which fixes several masking bypasses.
+- **PostgreSQL** 14+ (15+ with Django 6.1) with the [Anonymizer extension](https://postgresql-anonymizer.readthedocs.io/) 2.0+, loaded through `shared_preload_libraries`. Use its latest release, which fixes several masking bypasses.
 - A PostgreSQL driver for Django: [psycopg](https://www.psycopg.org/psycopg3/) 3 (recommended) or psycopg2
 
 ## 🚧 Cloud Platform Support

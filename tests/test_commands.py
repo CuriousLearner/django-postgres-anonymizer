@@ -71,12 +71,15 @@ def test_anon_apply_with_rules():
 
 @pytest.mark.django_db
 def test_anon_apply_reports_invalid_rules_without_stopping():
-    """A rule that fails validation is reported while the valid ones are still applied"""
+    """A rule that fails validation is reported and fails the command, while the valid ones are still applied"""
     good = MaskingRule.objects.create(table_name="auth_user", column_name="email", function_expr="anon.fake_email()")
     MaskingRule.objects.create(table_name="auth_user", column_name="last_name", function_expr="DROP TABLE auth_user")
+    out = StringIO()
 
-    output = call_command_with_output("anon_apply")
+    with pytest.raises(CommandError, match="1 masking rules failed to apply"):
+        call_command("anon_apply", stdout=out)
 
+    output = out.getvalue()
     assert "Applied 1 masking rules" in output
     assert "invalid function expression" in output
     good.refresh_from_db()
@@ -839,6 +842,8 @@ def test_anon_apply_dry_run_prints_sql_without_applying():
 
 @pytest.mark.django_db
 def test_anon_dump_logs_pg_dump_failure(tmp_path):
+    MaskingRule.objects.create(table_name="auth_user", column_name="email", function_expr="anon.fake_email()")
+
     with pytest.raises(CommandError, match="pg_dump failed"):
         call_command_with_output("anon_dump", str(tmp_path / "dump.sql"), "--tables", "no_such_table")
 

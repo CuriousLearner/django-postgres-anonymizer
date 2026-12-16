@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 from django.contrib.auth.models import Group, User
+from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpResponse
 from django.test import RequestFactory, override_settings
 
@@ -115,17 +116,15 @@ def test_middleware_handles_anonymous_user(request_factory, mock_get_response):
 
 
 @pytest.mark.django_db
-def test_middleware_handles_request_without_user(request_factory, mock_get_response):
-    """Test middleware handles requests without user attribute"""
+def test_middleware_requires_authentication_middleware(request_factory, mock_get_response):
+    """Without request.user nobody could be masked, so the misconfiguration is an error"""
     middleware = AnonRoleMiddleware(mock_get_response)
     request = request_factory.get("/")
-    # Don't set request.user
+    # Don't set request.user, as when AuthenticationMiddleware runs after this middleware
 
-    response = middleware(request)
-
-    # Should handle missing user gracefully
-    assert response.status_code == 200
-    mock_get_response.assert_called_once_with(request)
+    with pytest.raises(ImproperlyConfigured, match="AuthenticationMiddleware"):
+        middleware(request)
+    mock_get_response.assert_not_called()
 
 
 # Test middleware error handling behavior

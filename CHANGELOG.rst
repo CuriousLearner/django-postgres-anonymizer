@@ -21,6 +21,24 @@ Unreleased
 * Masked access raises ``AnonymizationError`` when masking cannot be guaranteed instead of continuing with
   real data, and the middleware no longer runs a view twice when it raises a database error
 * Nested ``anonymized_data()`` blocks restore the previous role, so the outer block stays masked
+* Template responses and streaming bodies from masked views are produced as the masked role. With
+  ``AnonymizedDataMixin`` on a ``ListView``, Django rendered the template after ``dispatch()`` returned,
+  so the page showed real data; a ``StreamingHttpResponse`` streamed real data the same way. Async
+  streaming responses are refused for masked users
+* ``AnonRoleMiddleware`` raises ``ImproperlyConfigured`` when it runs before ``AuthenticationMiddleware``,
+  instead of silently masking nobody
+* Masked blocks run in a transaction and switch roles with ``SET LOCAL ROLE``, so the role never outlives
+  the block, including behind transaction-mode connection poolers and with psycopg server-side binding
+* Queries on database aliases other than ``default`` inside a masked block raise ``AnonymizationError``
+  instead of returning real data, and async views and generators are refused for the same reason
+* The masking check reads ``pg_settings``, so a server without ``anon`` in ``shared_preload_libraries``
+  is reported instead of passing with an inactive setting, and ``anon_init`` refuses to run there
+* ``create_masked_role()`` refuses roles that can log in, superusers and the connected user, and
+  serializes concurrent creation of the same role
+* ``anon_validate --fix`` resolves schema-qualified table names, so it no longer disables valid rules and
+  removes their masking
+* ``anon_apply`` exits non-zero when a rule fails, and ``anon_dump`` refuses to run without enabled rules
+  instead of writing a dump of real data
 * Rule SQL quotes identifiers and escapes the masking expression. Expressions with string arguments such
   as ``anon.random_date_between('1985-01-01', '2010-12-31')`` failed to apply, and quotes in rule fields
   could inject SQL
@@ -46,6 +64,9 @@ Unreleased
 * ``psycopg2-binary`` is no longer a dependency. Install the PostgreSQL driver your project uses
   (psycopg 3 is recommended)
 * ``pip-audit`` replaces the deprecated ``safety check`` for dependency audits
+* Masked roles are created without ``LOGIN``. Roles created by 0.1.0b1 can log in, so the package no
+  longer sets them up: run ``ALTER ROLE masked_reader NOLOGIN`` (or drop the role) and ``anon_init``
+  after upgrading
 * Upgraded pre-commit hooks, GitHub Actions and documentation dependencies
 
 **Removed**

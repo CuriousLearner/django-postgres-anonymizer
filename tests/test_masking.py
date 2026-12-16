@@ -5,14 +5,17 @@ enables transparent dynamic masking, so these tests check what users actually se
 """
 
 import shutil
+from io import StringIO
 
 import pytest
 import yaml
 from django.contrib.auth.models import Group, User
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.management import call_command
-from django.db import DatabaseError, connection
-from django.http import HttpResponse
+from django.db import DatabaseError, connection, connections
+from django.http import HttpResponse, StreamingHttpResponse
+from django.template import engines
+from django.template.response import TemplateResponse
 from django.test import RequestFactory
 from django.views import View
 
@@ -24,7 +27,7 @@ from django_postgres_anon.exceptions import AnonymizationError
 from django_postgres_anon.middleware import AnonRoleMiddleware
 from django_postgres_anon.mixins import AnonymizedDataMixin
 from django_postgres_anon.models import MaskedRole, MaskingRule
-from django_postgres_anon.utils import apply_rules, validate_function_syntax
+from django_postgres_anon.utils import apply_rules, create_masked_role, validate_function_syntax
 
 REAL_EMAIL = "alice@real.example"
 REAL_CARD = "4111111111111111"
@@ -142,6 +145,57 @@ def test_decorator_and_mixin_return_masked_data(email_rule):
     assert ReportView.as_view()(RequestFactory().get("/")).content.decode() != REAL_EMAIL
 
 
+@pytest.mark.django_db(databases=["default", "other"])
+def test_refuses_queries_on_other_databases(email_rule):
+    """Only the default connection is switched, so other databases would return real data"""
+    with anonymized_data(ROLE), pytest.raises(AnonymizationError, match="other"):
+        with connections["other"].cursor() as cursor:
+            cursor.execute("SELECT 1")
+
+
+@pytest.mark.django_db(transaction=True)
+def test_masked_block_leaves_no_session_state():
+    """The role is set per transaction, so pooled connections never keep the masked role"""
+    with anonymized_data(ROLE):
+        pass
+
+    with connection.cursor() as cursor:
+        cursor.execute("SHOW role")
+        assert cursor.fetchone()[0] == "none"
+
+
+def test_create_masked_role_refuses_real_accounts(db):
+    with connection.cursor() as cursor:
+        cursor.execute('CREATE ROLE "test_login_role" LOGIN')
+        cursor.execute("SELECT session_user")
+        session_user = cursor.fetchone()[0]
+
+    assert not create_masked_role("test_login_role")
+    assert not create_masked_role(session_user)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT count(*) FROM pg_shseclabel l JOIN pg_roles r ON r.oid = l.objoid"
+            " WHERE l.provider = 'anon' AND r.rolname IN ('test_login_role', %s)",
+            [session_user],
+        )
+        assert cursor.fetchone()[0] == 0
+
+
+def test_refuses_async_views_and_generators(email_rule):
+    @use_anonymized_data
+    def rows():
+        yield read()
+
+    @use_anonymized_data
+    async def async_view(request):
+        return HttpResponse(read())
+
+    with pytest.raises(AnonymizationError):
+        rows()
+    with pytest.raises(AnonymizationError):
+        async_view(RequestFactory().get("/"))
+
+
 # Middleware
 
 
@@ -190,6 +244,49 @@ def test_middleware_runs_view_once_when_it_raises_a_database_error(email_rule, m
         AnonRoleMiddleware(failing_view)(masked_request)
 
     assert len(calls) == 1
+
+
+# Response bodies produced after the view returns
+
+
+def test_middleware_streams_bodies_as_the_masked_role(email_rule, masked_request):
+    def streaming_view(request):
+        return StreamingHttpResponse(read() for _ in range(1))  # read() runs while the body is sent
+
+    response = AnonRoleMiddleware(streaming_view)(masked_request)
+
+    assert b"".join(response.streaming_content).decode() != REAL_EMAIL
+    assert read() == REAL_EMAIL
+
+
+def test_mixin_renders_template_responses_as_the_masked_role(email_rule):
+    class ReportView(AnonymizedDataMixin, View):
+        def get(self, request):
+            # Templates call `email` (and so query the table) only when they render
+            return TemplateResponse(request, engines["django"].from_string("{{ email }}"), {"email": read})
+
+    response = ReportView.as_view()(RequestFactory().get("/"))
+    response.render()  # what Django does after the view returns
+
+    assert response.content.decode() != REAL_EMAIL
+
+
+def test_decorator_streams_bodies_as_the_masked_role(email_rule):
+    @use_anonymized_data
+    def export(request):
+        return StreamingHttpResponse(read() for _ in range(1))
+
+    response = export(RequestFactory().get("/"))
+
+    assert b"".join(response.streaming_content).decode() != REAL_EMAIL
+
+
+def test_refuses_async_streaming_responses_for_masked_users(email_rule, masked_request):
+    async def body():
+        yield b"data"
+
+    with pytest.raises(AnonymizationError, match="streaming"):
+        AnonRoleMiddleware(lambda request: StreamingHttpResponse(body()))(masked_request)
 
 
 # Rule SQL
@@ -255,6 +352,23 @@ def test_disabling_an_applied_rule_removes_its_label(email_rule):
     email_rule.save()
 
     assert column_label("people", "email") is None
+
+
+def test_validate_fix_keeps_valid_schema_qualified_rules(db):
+    """--fix must not disable (and so unmask) a rule whose table lives in another schema"""
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE SCHEMA billing")
+        cursor.execute("CREATE TABLE billing.customers (ssn text)")
+    rule = MaskingRule.objects.create(
+        table_name="billing.customers", column_name="ssn", function_expr="anon.fake_email()"
+    )
+    apply_rules([rule])
+
+    call_command("anon_validate", "--fix", stdout=StringIO())
+
+    rule.refresh_from_db()
+    assert rule.enabled
+    assert column_label("billing.customers", "ssn") is not None
 
 
 # Presets

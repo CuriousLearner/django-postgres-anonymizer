@@ -61,8 +61,8 @@ Step 3: Configure Django
 
    # Optional: Add middleware for automatic anonymization
    MIDDLEWARE = [
-       # ... other middleware
-       'django_postgres_anon.middleware.AnonRoleMiddleware',
+       # ... other middleware, including AuthenticationMiddleware
+       'django_postgres_anon.middleware.AnonRoleMiddleware',  # after AuthenticationMiddleware
    ]
 
 **Environment Variables (12-Factor Apps):**
@@ -80,9 +80,10 @@ Step 4: Initialize
    python manage.py migrate
    python manage.py anon_init
 
-``anon_init`` must run as a database superuser. It installs the extension and turns on
-``anon.transparent_dynamic_masking`` for the database, which the masked role needs to see masked
-values. Masked access raises ``AnonymizationError`` instead of returning real data until this is done.
+``anon_init`` must run as a database superuser, with ``anon`` in ``shared_preload_libraries``. It
+installs the extension and turns on ``anon.transparent_dynamic_masking`` for the database, which the
+masked role needs to see masked values. Masked access raises ``AnonymizationError`` instead of
+returning real data until this is done.
 
 Step 5: Create Anonymization Rules
 -----------------------------------

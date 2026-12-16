@@ -59,3 +59,5 @@ class Command(BaseCommand):
             self.stdout.write(self.style.ERROR(f"{len(errors)} errors occurred"))
             for error in errors:
                 self.stdout.write(f"  - {error}")
+            # Exit non-zero so deploy scripts notice columns that are still unmasked
+            raise CommandError(f"{len(errors)} masking rules failed to apply")

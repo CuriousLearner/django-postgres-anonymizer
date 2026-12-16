@@ -76,7 +76,7 @@ development workflows, safe data sharing, and reducing privacy risks.
    from django_postgres_anon.context_managers import anonymized_data
 
    with anonymized_data():
-       users = User.objects.all()  # Anonymized data
+       users = list(User.objects.all())  # Anonymized data: evaluate querysets inside the block
 
    # Decorator
    from django_postgres_anon.decorators import use_anonymized_data
@@ -202,8 +202,9 @@ automatic, middleware-based anonymization that just works.
 - **Python** 3.11+
 - **Django** 5.2+
 - **PostgreSQL** 14+ (15+ with Django 6.1) with the `Anonymizer
-  extension <https://postgresql-anonymizer.readthedocs.io/>`__ 2.0+. Use
-  its latest release, which fixes several masking bypasses.
+  extension <https://postgresql-anonymizer.readthedocs.io/>`__ 2.0+,
+  loaded through ``shared_preload_libraries``. Use its latest release,
+  which fixes several masking bypasses.
 - A PostgreSQL driver for Django:
   `psycopg <https://www.psycopg.org/psycopg3/>`__ 3 (recommended) or
   psycopg2

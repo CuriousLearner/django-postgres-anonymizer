@@ -25,16 +25,18 @@ def validate_anon_extension():
 
 
 def get_table_columns(table_name):
-    """Get list of columns for a table"""
+    """Get list of columns for a table ("table" in the current schema, or "schema.table")"""
+    schema, _, table = table_name.rpartition(".")
     try:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
                 SELECT column_name, data_type, is_nullable, column_default
                 FROM information_schema.columns
-                WHERE table_name = %s ORDER BY ordinal_position
+                WHERE table_schema = COALESCE(NULLIF(%s, ''), current_schema()) AND table_name = %s
+                ORDER BY ordinal_position
             """,
-                [table_name],
+                [schema, table],
             )
             return [
                 {
@@ -81,17 +83,11 @@ def validate_function_syntax(function_expr: str) -> bool:
 
 
 def check_table_exists(table_name):
-    """Check if table exists in database"""
+    """Check if a table exists, resolving its name the same way the rule SQL does"""
     try:
         with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                SELECT 1 FROM information_schema.tables
-                WHERE table_name = %s LIMIT 1
-            """,
-                [table_name],
-            )
-            return cursor.fetchone() is not None
+            cursor.execute("SELECT to_regclass(%s) IS NOT NULL", [_table_ref(table_name)])
+            return cursor.fetchone()[0]
     except Exception:
         # Keep as generic Exception since this is a utility function that should never crash
         return False
@@ -102,15 +98,27 @@ def create_masked_role(role_name: str) -> bool:
 
     The role is labeled MASKED for the anon extension and granted read access to all data,
     so queries run as this role return masked values instead of failing on permissions.
+    Roles that can log in, superusers and the connected user are refused, since labeling
+    them or granting them read access to every table would affect real accounts.
     """
     from django_postgres_anon.models import MaskedRole
 
     role = quote_ident(role_name)
     try:
         with transaction.atomic(), connection.cursor() as cursor:
-            cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", [role_name])
-            if cursor.fetchone() is None:
+            # Concurrent first requests would otherwise race to create the same role
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", [role_name])
+            cursor.execute(
+                "SELECT rolcanlogin OR rolsuper OR rolname IN (session_user, current_user) FROM pg_roles"
+                " WHERE rolname = %s",
+                [role_name],
+            )
+            row = cursor.fetchone()
+            if row is None:
                 cursor.execute(f"CREATE ROLE {role}")
+            elif row[0]:
+                logger.warning("Refusing to set up %s as a masked role: it can log in or is a superuser", role_name)
+                return False
             cursor.execute(f"SECURITY LABEL FOR anon ON ROLE {role} IS 'MASKED'")
             cursor.execute(f"GRANT pg_read_all_data TO {role}")
             MaskedRole.objects.update_or_create(role_name=role_name, defaults={"is_applied": True})
@@ -121,16 +129,19 @@ def create_masked_role(role_name: str) -> bool:
 
 
 def switch_to_role(role_name: str, auto_create: bool = True) -> str:
-    """Switch the connection to a masked role and return the role to restore afterwards.
+    """Switch the current transaction to a masked role and return the role to restore afterwards.
 
-    Raises AnonymizationError rather than continuing as the current role, so callers never
-    receive real data when they asked for masked data.
+    Call it inside a transaction: the role is set with SET LOCAL, so it never outlives the
+    transaction, even with connection poolers. Raises AnonymizationError rather than continuing
+    as the current role, so callers never receive real data when they asked for masked data.
     """
     with connection.cursor() as cursor:
+        # pg_settings only lists the setting while the anon library is loaded. current_setting()
+        # would return the value saved by ALTER DATABASE even when masking is inactive.
         cursor.execute(
             """
             SELECT current_user,
-                   current_setting('anon.transparent_dynamic_masking', true),
+                   (SELECT setting FROM pg_settings WHERE name = 'anon.transparent_dynamic_masking'),
                    EXISTS (
                        SELECT 1 FROM pg_shseclabel l JOIN pg_roles r ON r.oid = l.objoid
                        WHERE l.classoid = 'pg_authid'::regclass AND l.provider = 'anon'
@@ -143,27 +154,27 @@ def switch_to_role(role_name: str, auto_create: bool = True) -> str:
 
     if transparent_masking != "on":
         raise AnonymizationError(
-            "Dynamic masking is not enabled for this database. Run `python manage.py anon_init` to enable it."
+            "Dynamic masking is not active for this database. Add 'anon' to shared_preload_libraries "
+            "and run `python manage.py anon_init`."
         )
     if not is_masked and not (auto_create and create_masked_role(role_name)):
-        raise AnonymizationError(f"Role {role_name!r} is not set up for masking. Run `anon_fix_permissions`.")
+        raise AnonymizationError(
+            f"Role {role_name!r} is not set up for masking. Run `anon_fix_permissions` as a superuser."
+        )
 
     with connection.cursor() as cursor:
-        cursor.execute("SET ROLE %s", [role_name])
+        cursor.execute(f"SET LOCAL ROLE {quote_ident(role_name)}")
     return previous_role
 
 
 def restore_role(role_name: str) -> None:
-    """Switch the connection back to ``role_name`` after masked access."""
+    """Switch the transaction back to ``role_name``, for nested masked blocks."""
     try:
         with connection.cursor() as cursor:
-            cursor.execute("SET ROLE %s", [role_name])
+            cursor.execute(f"SET LOCAL ROLE {quote_ident(role_name)}")
     except DatabaseError:
-        # Inside a transaction, its rollback also undoes the SET ROLE. Outside one, close the
-        # connection so it is never reused while still switched to the masked role.
-        logger.exception("Failed to restore database role %s", role_name)
-        if not connection.in_atomic_block:
-            connection.close()
+        # The transaction is aborted; rolling it back resets the role
+        logger.debug("Could not restore database role %s; the transaction rollback resets it", role_name)
 
 
 def suggest_anonymization_functions(data_type: str, column_name: str) -> list[str]:
@@ -299,9 +310,13 @@ def _get_suggestions_by_data_type(data_type: str, column_lower: str) -> list[str
     return suggestions
 
 
-def _column_ref(table_name: str, column_name: str) -> str:
+def _table_ref(table_name: str) -> str:
     # table_name may be schema-qualified ("schema.table")
-    return ".".join(quote_ident(part) for part in [*table_name.split("."), column_name])
+    return ".".join(quote_ident(part) for part in table_name.split("."))
+
+
+def _column_ref(table_name: str, column_name: str) -> str:
+    return f"{_table_ref(table_name)}.{quote_ident(column_name)}"
 
 
 def generate_anonymization_sql(rule):

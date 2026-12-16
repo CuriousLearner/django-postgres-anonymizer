@@ -5,15 +5,10 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 
 from django_postgres_anon.config import get_anon_setting
+from django_postgres_anon.context_managers import anonymized_data
 from django_postgres_anon.exceptions import AnonymizationError
 from django_postgres_anon.models import MaskingRule
-from django_postgres_anon.utils import (
-    apply_rules,
-    create_operation_log,
-    restore_role,
-    switch_to_role,
-    validate_anon_extension,
-)
+from django_postgres_anon.utils import apply_rules, create_operation_log, validate_anon_extension
 
 
 class Command(BaseCommand):
@@ -52,9 +47,10 @@ class Command(BaseCommand):
 
         masked_role = options.get("masked_role") or get_anon_setting("DEFAULT_MASKED_ROLE")
 
-        # Refuse to dump unless dynamic masking is on and the role is set up for it (created if needed)
+        # Refuse to dump unless dynamic masking is active and the role is set up for it (created if needed)
         try:
-            restore_role(switch_to_role(masked_role))
+            with anonymized_data(masked_role):
+                pass
         except AnonymizationError as e:
             raise CommandError(str(e))
 
@@ -130,8 +126,7 @@ class Command(BaseCommand):
         enabled_rules = MaskingRule.objects.filter(enabled=True)
 
         if not enabled_rules.exists():
-            self.stdout.write(self.style.WARNING("⚠️  No enabled masking rules found. Dump will contain original data."))
-            return
+            raise CommandError("No enabled masking rules: the dump would contain real data")
 
         self.stdout.write(f"Applying {enabled_rules.count()} masking rules for anonymized dump...")
         _applied, errors = apply_rules(enabled_rules)

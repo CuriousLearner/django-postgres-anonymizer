@@ -55,6 +55,13 @@ class Command(BaseCommand):
     @staticmethod
     def _enable_dynamic_masking(cursor):
         """Turn on transparent dynamic masking, without which masked roles see real data."""
+        # The setting only exists while the anon library is loaded; otherwise ALTER DATABASE would
+        # store a value that nothing reads and masked roles would still see real data
+        cursor.execute("SELECT 1 FROM pg_settings WHERE name = 'anon.transparent_dynamic_masking'")
+        if cursor.fetchone() is None:
+            raise CommandError(
+                "The anon library is not loaded. Add 'anon' to shared_preload_libraries and restart PostgreSQL."
+            )
         cursor.execute("SELECT current_database()")
         database = cursor.fetchone()[0]
         # ALTER DATABASE covers new connections, SET covers the current one
