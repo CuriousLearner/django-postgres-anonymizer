@@ -83,18 +83,11 @@ Repository = "https://github.com/CuriousLearner/django-postgres-anonymizer"
 "Bug Tracker" = "https://github.com/CuriousLearner/django-postgres-anonymizer/issues"
 Changelog = "https://github.com/CuriousLearner/django-postgres-anonymizer/blob/main/CHANGELOG.md"
 
-[tool.setuptools]
-packages = ["django_postgres_anon"]
-include-package-data = true
+[tool.setuptools.packages.find]
+include = ["django_postgres_anon*"]
 
 [tool.setuptools.package-data]
-django_postgres_anon = [
-    "templates/django_postgres_anon/*.html",
-    "config/*.yaml",
-    "config/presets/*.yaml",
-    "static/django_postgres_anon/css/*.css",
-    "static/django_postgres_anon/js/*.js",
-]
+django_postgres_anon = ["config/presets/*.yaml"]
 
 # Black configuration
 [tool.black]
