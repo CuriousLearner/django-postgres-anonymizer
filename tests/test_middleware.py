@@ -146,21 +146,21 @@ def test_middleware_handles_get_response_exception(request_factory, user_with_ma
 
 
 @pytest.mark.django_db
-def test_middleware_handles_user_group_lookup_error(request_factory, mock_get_response):
-    """Test middleware handles errors in user group lookup"""
+def test_middleware_does_not_serve_request_when_group_lookup_fails(request_factory, mock_get_response):
+    """If it can't tell whether the user should see masked data, the request fails instead of showing real data"""
     # Create a user but delete it after creating the request
     user = User.objects.create_user(username="temp_user", password="test123")
     request = request_factory.get("/")
     request.user = user
 
-    # Delete user to simulate database error
+    # Delete user so the group lookup fails
     user.delete()
 
     middleware = AnonRoleMiddleware(mock_get_response)
 
-    # Should handle the error gracefully
-    response = middleware(request)
-    assert response.status_code == 200
+    with pytest.raises(ValueError):
+        middleware(request)
+    mock_get_response.assert_not_called()
 
 
 # Test complete request/response flow

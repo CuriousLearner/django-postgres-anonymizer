@@ -22,20 +22,11 @@ Step 1: Install PostgreSQL Anonymizer Extension
      --name postgres-anon \
      -e POSTGRES_PASSWORD=postgres \
      -p 5432:5432 \
-     registry.gitlab.com/dalibo/postgresql_anonymizer:14
+     registry.gitlab.com/dalibo/postgresql_anonymizer:stable
 
-**Ubuntu/Debian:**
-
-.. code-block:: bash
-
-   sudo apt update
-   sudo apt install postgresql-14 postgresql-14-anonymizer
-
-**macOS (Homebrew):**
-
-.. code-block:: bash
-
-   brew install postgresql@14 postgresql-anonymizer
+**Other platforms:** follow the `PostgreSQL Anonymizer installation guide
+<https://postgresql-anonymizer.readthedocs.io/en/stable/INSTALL/>`_. Version 2.0 or later is required;
+use the latest release, which fixes several masking bypasses.
 
 **Verify Installation:**
 
@@ -88,6 +79,10 @@ Step 4: Initialize
 
    python manage.py migrate
    python manage.py anon_init
+
+``anon_init`` must run as a database superuser. It installs the extension and turns on
+``anon.transparent_dynamic_masking`` for the database, which the masked role needs to see masked
+values. Masked access raises ``AnonymizationError`` instead of returning real data until this is done.
 
 Step 5: Create Anonymization Rules
 -----------------------------------

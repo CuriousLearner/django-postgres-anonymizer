@@ -94,7 +94,7 @@ Add custom anonymization beyond the preset:
    MaskingRule.objects.create(
        table_name='user_profile',
        column_name='phone_number',
-       function_expr='anon.fake_phone()',
+       function_expr='anon.dummy_phone_number()',
        enabled=True
    )
 

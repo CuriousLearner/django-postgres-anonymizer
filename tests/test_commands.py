@@ -53,29 +53,35 @@ def test_anon_init_behavior():
 # anon_apply command tests
 @pytest.mark.django_db
 def test_anon_apply_with_rules():
-    """Test anon_apply command with enabled rules"""
-    from django.db import transaction
+    """anon_apply labels each enabled rule's column and marks the rule applied"""
+    rule1 = MaskingRule.objects.create(table_name="auth_user", column_name="email", function_expr="anon.fake_email()")
+    rule2 = MaskingRule.objects.create(
+        table_name="auth_user", column_name="first_name", function_expr="anon.fake_first_name()"
+    )
 
-    # Create test rules
-    rule1 = baker.make(MaskingRule, enabled=True, table_name="auth_user", column_name="email")
-    rule2 = baker.make(MaskingRule, enabled=True, table_name="auth_user", column_name="first_name")
+    output = call_command_with_output("anon_apply")
 
-    try:
-        with transaction.atomic():
-            output = call_command_with_output("anon_apply")
+    assert "Applied 2 masking rules" in output
+    rule1.refresh_from_db()
+    rule2.refresh_from_db()
+    assert rule1.applied_at is not None
+    assert rule2.applied_at is not None
+    assert MaskingLog.objects.get(operation="apply").success is True
 
-            if "Applied" in output:
-                # If successful, rules should be marked as applied
-                rule1.refresh_from_db()
-                rule2.refresh_from_db()
-                assert rule1.applied_at is not None
-                assert rule2.applied_at is not None
 
-    except (CommandError, Exception) as e:
-        # May fail due to missing extension, transaction issues, or permissions - acceptable
-        assert any(
-            keyword in str(e).lower() for keyword in ["extension", "anon", "permission", "transaction", "aborted"]
-        )
+@pytest.mark.django_db
+def test_anon_apply_reports_invalid_rules_without_stopping():
+    """A rule that fails validation is reported while the valid ones are still applied"""
+    good = MaskingRule.objects.create(table_name="auth_user", column_name="email", function_expr="anon.fake_email()")
+    MaskingRule.objects.create(table_name="auth_user", column_name="last_name", function_expr="DROP TABLE auth_user")
+
+    output = call_command_with_output("anon_apply")
+
+    assert "Applied 1 masking rules" in output
+    assert "invalid function expression" in output
+    good.refresh_from_db()
+    assert good.applied_at is not None
+    assert MaskingLog.objects.get(operation="apply").success is False
 
 
 @pytest.mark.django_db
@@ -811,19 +817,80 @@ def test_anon_fix_permissions_command():
 
 @pytest.mark.django_db
 def test_masked_role_record_management():
-    """Test masked role record management"""
-    from django_postgres_anon.context_managers import _update_masked_role_record
-    from django_postgres_anon.models import MaskedRole
+    """Setting up the same masked role twice keeps a single tracking record"""
+    from django_postgres_anon.utils import create_masked_role
 
-    # Updating role record for existing applied role should not create duplicates
-    MaskedRole.objects.create(role_name="existing_role", is_applied=True)
-    initial_count = MaskedRole.objects.filter(role_name="existing_role").count()
+    assert create_masked_role("test_tracked_role")
+    assert create_masked_role("test_tracked_role")
 
-    _update_masked_role_record("existing_role")
+    assert MaskedRole.objects.filter(role_name="test_tracked_role", is_applied=True).count() == 1
 
-    # Should not create duplicate records
-    final_count = MaskedRole.objects.filter(role_name="existing_role").count()
-    assert final_count == initial_count
 
-    # Cleanup
-    MaskedRole.objects.all().delete()
+@pytest.mark.django_db
+def test_anon_apply_dry_run_prints_sql_without_applying():
+    rule = MaskingRule.objects.create(table_name="auth_user", column_name="email", function_expr="anon.fake_email()")
+
+    output = call_command_with_output("anon_apply", "--dry-run")
+
+    assert 'Would apply: SECURITY LABEL FOR anon ON COLUMN "auth_user"."email"' in output
+    rule.refresh_from_db()
+    assert rule.applied_at is None
+
+
+@pytest.mark.django_db
+def test_anon_dump_logs_pg_dump_failure(tmp_path):
+    with pytest.raises(CommandError, match="pg_dump failed"):
+        call_command_with_output("anon_dump", str(tmp_path / "dump.sql"), "--tables", "no_such_table")
+
+    log = MaskingLog.objects.get(operation="dump")
+    assert log.success is False
+    assert log.error_message
+
+
+def write_yaml(path, rules):
+    path.write_text(yaml.dump(rules))
+    return str(path)
+
+
+@pytest.mark.django_db
+def test_anon_load_yaml_disable_existing_keeps_columns_being_loaded(tmp_path):
+    """--disable-existing must not disable a rule that the file is loading for the same column"""
+    email = MaskingRule.objects.create(table_name="auth_user", column_name="email", function_expr="anon.fake_email()")
+    yaml_file = write_yaml(
+        tmp_path / "rules.yaml", [{"table": "auth_user", "column": "email", "function": "anon.fake_email()"}]
+    )
+
+    call_command_with_output("anon_load_yaml", yaml_file, "--disable-existing")
+
+    email.refresh_from_db()
+    assert email.enabled
+
+
+@pytest.mark.django_db
+def test_anon_load_yaml_preset_name_option_overrides_file_metadata(tmp_path):
+    yaml_file = write_yaml(
+        tmp_path / "preset.yaml",
+        {
+            "name": "Name From File",
+            "rules": [{"table": "auth_user", "column": "email", "function": "anon.fake_email()"}],
+        },
+    )
+
+    call_command_with_output("anon_load_yaml", yaml_file, "--preset-name", "Name From Option")
+
+    assert MaskingPreset.objects.filter(name="Name From Option").exists()
+    assert not MaskingPreset.objects.filter(name="Name From File").exists()
+
+
+@pytest.mark.django_db
+def test_anon_load_yaml_follows_validate_functions_setting(tmp_path, settings):
+    yaml_file = write_yaml(
+        tmp_path / "rules.yaml", [{"table": "auth_user", "column": "email", "function": "custom_mask(email)"}]
+    )
+
+    with pytest.raises(CommandError, match="validation errors"):
+        call_command_with_output("anon_load_yaml", yaml_file)
+
+    settings.POSTGRES_ANON = {**settings.POSTGRES_ANON, "VALIDATE_FUNCTIONS": False}
+    call_command_with_output("anon_load_yaml", yaml_file)
+    assert MaskingRule.objects.filter(function_expr="custom_mask(email)").exists()

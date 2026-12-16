@@ -31,7 +31,7 @@ repos:
         args: [--fix=lf]
       - id: name-tests-test
         args: [--pytest-test-first]
-        exclude: ^tests/settings\.py$
+        exclude: ^tests/(settings|urls)\.py$
 
   # Security checks
   - repo: https://github.com/pycqa/bandit

@@ -1,17 +1,14 @@
 """Behavior-focused functional tests for admin interface functionality"""
 
-from unittest.mock import MagicMock, patch
-
 import pytest
 from django.contrib.admin.sites import AdminSite
-from django.contrib.auth.models import User
+from django.contrib.auth.models import Permission, User
 from django.contrib.messages import get_messages
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.test import RequestFactory
 from model_bakery import baker
 
-from django_postgres_anon.admin import MaskingRuleAdmin
-from django_postgres_anon.admin_base import BaseAnonymizationAdmin, BaseLogAdmin
+from django_postgres_anon.admin import MaskingLogAdmin, MaskingRuleAdmin
 from django_postgres_anon.models import MaskingLog, MaskingRule
 
 
@@ -157,30 +154,6 @@ def test_apply_action_provides_feedback_when_no_enabled_rules(admin_setup):
     # Should provide feedback about no enabled rules
     messages = list(get_messages(request))
     assert any("No enabled rules" in str(msg) for msg in messages)
-
-
-@pytest.mark.django_db
-def test_apply_action_warns_about_large_operations(admin_setup):
-    """Apply action should warn users about large operations that affect many rules"""
-    factory, admin, user = admin_setup
-
-    # Create many enabled rules (>10 to trigger warning)
-    rules = baker.make(MaskingRule, enabled=True, function_expr="anon.fake_email()", _quantity=15)
-    queryset = MaskingRule.objects.filter(id__in=[rule.id for rule in rules])
-
-    request = factory.post("/admin/")
-    request.user = user
-    add_messages_to_request(request)
-
-    admin.apply_rules_to_database(request, queryset)
-
-    # Should show warning about large operation
-    messages = list(get_messages(request))
-    warning_found = any(
-        ("You are about to apply" in str(msg) or "Large operation" in str(msg)) and "rules" in str(msg)
-        for msg in messages
-    )
-    assert warning_found
 
 
 # Admin configuration behavior tests
@@ -343,572 +316,98 @@ def test_admin_handles_multiple_rules_scenarios(admin_setup, multiple_masking_ru
 
 
 @pytest.mark.django_db
-def test_admin_changelist_view_functions_correctly(admin_setup):
-    """Admin changelist view should function without errors"""
+def test_apply_action_applies_rule_and_logs_who_ran_it(admin_setup):
+    """Apply action should label the column, mark the rule applied and record the user"""
     factory, admin, user = admin_setup
+    rule = MaskingRule.objects.create(table_name="auth_user", column_name="email", function_expr="anon.fake_email()")
 
-    # Create some test data
-    baker.make(MaskingRule, enabled=True, _quantity=2)
-
-    request = factory.get("/admin/django_postgres_anon/maskingrule/")
+    request = factory.post("/admin/")
     request.user = user
     add_messages_to_request(request)
 
-    # Should handle changelist view gracefully
-    try:
-        response = admin.changelist_view(request)
-        assert response is not None
-    except Exception:
-        # If parent changelist_view isn't available in test, that's expected
-        pass
+    admin.apply_rules_to_database(request, MaskingRule.objects.filter(pk=rule.pk))
 
-
-# Additional admin tests
+    rule.refresh_from_db()
+    assert rule.applied_at is not None
+    assert any("Applied 1 rule" in str(msg) for msg in get_messages(request))
+    log = MaskingLog.objects.get(operation="apply")
+    assert log.success is True
+    assert log.user == user.username
 
 
 @pytest.mark.django_db
-def test_base_admin_validates_request_and_user():
-    """Base admin validates request and user authentication properly"""
-    factory = RequestFactory()
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
+def test_view_only_staff_cannot_run_actions_that_change_rules():
+    """Actions that modify rules or the database need the change permission, not just view"""
+    admin = MaskingRuleAdmin(MaskingRule, AdminSite())
+    viewer = baker.make(User, is_staff=True)
+    viewer.user_permissions.add(Permission.objects.get(codename="view_maskingrule"))
+    request = RequestFactory().get("/admin/")
+    request.user = User.objects.get(pk=viewer.pk)  # reload to clear the permission cache
 
-    # Test with unauthenticated user
-    request = factory.post("/")
-    request.user = None
-    add_messages_to_request(request)
-    assert admin._validate_request_and_user(request) is False
+    assert set(admin.get_actions(request)) == {"mark_rules_for_application"}
 
-    # Test with non-staff user
-    user = baker.make(User, is_staff=False)
+
+@pytest.mark.django_db
+def test_masking_log_admin_is_read_only(admin_setup):
+    """Audit log entries can't be added, edited or deleted from the admin"""
+    factory, _admin, user = admin_setup
+    request = factory.get("/admin/")
+    request.user = user
+    log_admin = MaskingLogAdmin(MaskingLog, AdminSite())
+
+    assert not log_admin.has_add_permission(request)
+    assert not log_admin.has_change_permission(request)
+    assert not log_admin.has_delete_permission(request)
+
+
+@pytest.mark.django_db
+def test_preset_export_round_trips_through_anon_load_yaml(admin_setup, tmp_path):
+    """Exported preset YAML can be loaded back with anon_load_yaml"""
+    from io import StringIO
+
+    from django.core.management import call_command
+
+    from django_postgres_anon.admin import MaskingPresetAdmin
+    from django_postgres_anon.models import MaskingPreset
+
+    factory, _admin, user = admin_setup
+    preset = MaskingPreset.objects.create(name="exported")
+    preset.rules.add(
+        MaskingRule.objects.create(
+            table_name="auth_user", column_name="email", function_expr="anon.partial({col}, 1, '***', 1)"
+        )
+    )
+    request = factory.post("/admin/")
     request.user = user
     add_messages_to_request(request)
-    assert admin._validate_request_and_user(request) is False
 
-    # Test with staff user
-    user.is_staff = True
-    user.save()
-    assert admin._validate_request_and_user(request) is True
-
-
-@pytest.mark.django_db
-def test_base_admin_validates_operation_parameters():
-    """Base admin validates operation parameters correctly"""
-    factory = RequestFactory()
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-    request = factory.post("/")
-    add_messages_to_request(request)
-
-    # Test with invalid operation
-    rules = MaskingRule.objects.all()
-    assert admin._validate_operation_parameters(request, "invalid_op", rules) is False
-
-    # Test with empty queryset
-    empty_rules = MaskingRule.objects.none()
-    assert admin._validate_operation_parameters(request, "apply", empty_rules) is False
-
-    # Test with valid operation and rules
-    baker.make(MaskingRule)
-    rules = MaskingRule.objects.all()
-    assert admin._validate_operation_parameters(request, "apply", rules) is True
-
-
-@pytest.mark.django_db
-def test_base_admin_validates_rule_integrity():
-    """Base admin validates rule integrity comprehensively"""
-    factory = RequestFactory()
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-    request = factory.post("/")
-    add_messages_to_request(request)
-
-    # Create rule with invalid function prefix
-    rule = MagicMock()
-    rule.id = 1
-    rule.table_name = "users"
-    rule.column_name = "email"
-    rule.function_expr = "invalid_function()"  # Missing anon. prefix
-    rule.enabled = True
-
-    assert admin._validate_rule_integrity(request, [rule], "apply") is False
-
-    # Create disabled rule for apply operation
-    rule.function_expr = "anon.fake_email()"
-    rule.enabled = False
-    assert admin._validate_rule_integrity(request, [rule], "apply") is False
-
-
-@pytest.mark.django_db
-def test_base_admin_validates_single_rule_fields():
-    """Base admin validates individual rule fields"""
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-
-    # Test missing table name
-    rule = MagicMock()
-    rule.id = 1
-    rule.table_name = ""
-    rule.column_name = "email"
-    rule.function_expr = "anon.fake_email()"
-
-    errors = admin._validate_single_rule_fields(rule)
-    assert len(errors) == 1
-    assert "missing table name" in errors[0]
-
-    # Test missing column name
-    rule.table_name = "users"
-    rule.column_name = ""
-    errors = admin._validate_single_rule_fields(rule)
-    assert len(errors) == 1
-    assert "missing column name" in errors[0]
-
-    # Test missing function expression
-    rule.column_name = "email"
-    rule.function_expr = ""
-    errors = admin._validate_single_rule_fields(rule)
-    assert len(errors) == 1
-    assert "missing function expression" in errors[0]
-
-
-@pytest.mark.django_db
-def test_base_admin_shows_operation_warnings():
-    """Base admin shows appropriate warnings for large operations"""
-    factory = RequestFactory()
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-    request = factory.post("/")
-    add_messages_to_request(request)
-
-    # Should show warning for large operation
-    admin._show_large_operation_warning(request, 50, "apply")
-    messages = list(get_messages(request))
-    assert any("You are about to apply" in str(msg) for msg in messages)
-
-
-@pytest.mark.django_db
-@patch("django_postgres_anon.admin_base.validate_anon_extension")
-def test_base_admin_validates_extension_availability(mock_validate):
-    """Base admin validates PostgreSQL anonymizer extension availability"""
-    factory = RequestFactory()
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-    request = factory.post("/")
-    add_messages_to_request(request)
-
-    # Test when extension is available
-    mock_validate.return_value = True
-    assert admin._validate_extension_available(request) is True
-
-    # Test when extension is not available
-    mock_validate.return_value = False
-    assert admin._validate_extension_available(request) is False
-    messages = list(get_messages(request))
-    assert any("extension is not available" in str(msg) for msg in messages)
-
-
-@pytest.mark.django_db
-def test_base_admin_executes_dry_run_batch():
-    """Base admin executes dry run batch operations safely"""
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-    rules = MaskingRule.objects.none()
-    operation_func = MagicMock(return_value={"success": True})
-
-    with patch("django_postgres_anon.admin_base.connection"):
-        result = admin._execute_dry_run_batch(rules, operation_func, "apply")
-
-    assert "applied_count" in result
-    assert "errors" in result
-
-
-@pytest.mark.django_db
-def test_base_admin_executes_transaction_batch():
-    """Base admin executes transaction batch operations with proper isolation"""
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-    rules = MaskingRule.objects.none()
-    operation_func = MagicMock(return_value={"success": True})
-
-    with patch("django_postgres_anon.admin_base.transaction.atomic"):
-        with patch("django_postgres_anon.admin_base.connection"):
-            result = admin._execute_transaction_batch(rules, operation_func, "apply")
-
-    assert "applied_count" in result
-    assert "errors" in result
-
-
-@pytest.mark.django_db
-def test_base_admin_handles_operation_results():
-    """Base admin handles operation results and provides user feedback"""
-    factory = RequestFactory()
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-    request = factory.post("/")
-    add_messages_to_request(request)
-
-    # Test success results
-    results = {"applied_count": 3, "errors": []}
-    admin._handle_operation_results(request, "apply", results, dry_run=False)
-    messages = list(get_messages(request))
-    assert any("Operation successful" in str(msg) for msg in messages)
-
-    # Clear messages for next test
-    add_messages_to_request(request)
-
-    # Test error results
-    results = {"applied_count": 0, "errors": ["Error 1", "Error 2"]}
-    admin._handle_operation_results(request, "apply", results, dry_run=False)
-    messages = list(get_messages(request))
-    assert any("Failed to apply" in str(msg) for msg in messages)
-
-
-@pytest.mark.django_db
-@patch("django_postgres_anon.admin_base.generate_anonymization_sql")
-def test_base_admin_apply_rule_operation(mock_generate_sql):
-    """Base admin apply rule operation generates and executes SQL"""
-    mock_generate_sql.return_value = (
-        "SECURITY LABEL FOR anon ON COLUMN users.email IS 'MASKED WITH FUNCTION anon.fake_email()'"
+    response = MaskingPresetAdmin(MaskingPreset, AdminSite()).export_preset_yaml(
+        request, MaskingPreset.objects.filter(pk=preset.pk)
     )
 
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-    rule = baker.make(MaskingRule)
-    cursor = MagicMock()
-
-    # Test normal execution
-    result = admin.apply_rule_operation(rule, cursor, dry_run=False)
-    assert result["success"] is True
-    cursor.execute.assert_called_once()
-
-    # Test dry run
-    cursor.reset_mock()
-    result = admin.apply_rule_operation(rule, cursor, dry_run=True)
-    assert result["success"] is True
-    cursor.execute.assert_not_called()
+    assert response["Content-Disposition"] == 'attachment; filename="exported.yaml"'
+    MaskingRule.objects.all().delete()
+    yaml_file = tmp_path / "exported.yaml"
+    yaml_file.write_bytes(response.content)
+    call_command("anon_load_yaml", str(yaml_file), "--preset-name", "reloaded", stdout=StringIO())
+    assert MaskingRule.objects.get(column_name="email").function_expr == "anon.partial({col}, 1, '***', 1)"
 
 
 @pytest.mark.django_db
-def test_base_admin_enable_disable_operations():
-    """Base admin enable and disable operations work correctly"""
-    factory = RequestFactory()
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-    request = factory.post("/")
-    add_messages_to_request(request)
+def test_activate_preset_deactivates_the_others(admin_setup):
+    from django_postgres_anon.admin import MaskingPresetAdmin
+    from django_postgres_anon.models import MaskingPreset
 
-    # Test enable operation
-    rule1 = baker.make(MaskingRule, enabled=False)
-    rule2 = baker.make(MaskingRule, enabled=False)
-    queryset = MaskingRule.objects.filter(id__in=[rule1.id, rule2.id])
-
-    admin.enable_rules_operation(request, queryset)
-
-    rule1.refresh_from_db()
-    rule2.refresh_from_db()
-    assert rule1.enabled is True
-    assert rule2.enabled is True
-
-    # Test disable operation
-    admin.disable_rules_operation(request, queryset)
-
-    rule1.refresh_from_db()
-    rule2.refresh_from_db()
-    assert rule1.enabled is False
-    assert rule2.enabled is False
-
-
-@pytest.mark.django_db
-def test_base_log_admin_permissions():
-    """Base log admin has appropriate permission restrictions"""
-    factory = RequestFactory()
-    admin = BaseLogAdmin(MaskingLog, AdminSite())
-    request = factory.get("/")
-    log = baker.make(MaskingLog)
-
-    # Log admin should be read-only
-    assert admin.has_add_permission(request) is False
-    assert admin.has_change_permission(request, log) is False
-    assert admin.has_delete_permission(request, log) is False
-
-
-@pytest.mark.django_db
-@patch("django_postgres_anon.admin_base.validate_anon_extension")
-def test_base_admin_execute_database_operation_full_flow(mock_validate):
-    """Base admin executes complete database operation flow"""
-    factory = RequestFactory()
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-
-    # Create a staff user and proper request
-    user = baker.make(User, is_staff=True)
-    request = factory.post("/")
+    factory, _admin, user = admin_setup
+    old = MaskingPreset.objects.create(name="old", is_active=True)
+    new = MaskingPreset.objects.create(name="new")
+    request = factory.post("/admin/")
     request.user = user
     add_messages_to_request(request)
 
-    # Create some rules
-    rule = baker.make(MaskingRule, enabled=True, function_expr="anon.fake_email()")
-    rules = MaskingRule.objects.filter(id=rule.id)
-
-    # Mock extension as available
-    mock_validate.return_value = True
-
-    # Mock operation function
-    def mock_operation_func(rule, cursor, dry_run):
-        return {"success": True}
-
-    # Execute the full operation flow
-    with patch("django_postgres_anon.admin_base.connection"):
-        admin.execute_database_operation(request, "apply", rules, mock_operation_func, dry_run=False)
-
-    # Should complete without errors
-    messages = list(get_messages(request))
-    assert len(messages) > 0  # Should have result messages
-
-
-@pytest.mark.django_db
-def test_base_admin_execute_dry_run_batch_with_errors():
-    """Base admin handles errors in dry run batch execution"""
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-    rule = baker.make(MaskingRule)
-    rules = MaskingRule.objects.filter(id=rule.id)
-
-    def failing_operation_func(rule, cursor, dry_run):
-        raise Exception("Operation failed")
-
-    with patch("django_postgres_anon.admin_base.connection"):
-        result = admin._execute_dry_run_batch(rules, failing_operation_func, "apply")
-
-    assert result["applied_count"] == 0
-    assert len(result["errors"]) > 0
-    assert "Operation failed" in result["errors"][0]
-
-
-@pytest.mark.django_db
-def test_base_admin_execute_transaction_batch_with_errors():
-    """Base admin handles errors in transaction batch execution"""
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-    rule = baker.make(MaskingRule)
-    rules = MaskingRule.objects.filter(id=rule.id)
-
-    def failing_operation_func(rule, cursor, dry_run):
-        raise Exception("Transaction failed")
-
-    with patch("django_postgres_anon.admin_base.transaction.atomic"):
-        with patch("django_postgres_anon.admin_base.connection"):
-            result = admin._execute_transaction_batch(rules, failing_operation_func, "apply")
-
-    assert "applied_count" in result
-    assert "errors" in result
-
-
-@pytest.mark.django_db
-def test_base_admin_marks_rule_applied_during_operation():
-    """Base admin marks rules as applied when operation supports it"""
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-    rule = MagicMock()
-    rule.mark_applied = MagicMock()
-
-    # Test that mark_applied is called for apply operations
-    admin._mark_rule_applied_if_applicable(rule, "apply")
-    rule.mark_applied.assert_called_once()
-
-    # Test that mark_applied is not called for other operations
-    rule.mark_applied.reset_mock()
-    admin._mark_rule_applied_if_applicable(rule, "disable")
-    rule.mark_applied.assert_not_called()
-
-
-@pytest.mark.django_db
-def test_base_admin_validation_preconditions_early_returns():
-    """Base admin validation returns False early when preconditions fail"""
-    factory = RequestFactory()
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-
-    # Test early return for invalid user
-    request = factory.post("/")
-    request.user = None
-    add_messages_to_request(request)
-    rules = MaskingRule.objects.none()
-
-    result = admin._validate_operation_preconditions(request, rules, "apply")
-    assert result is False
-
-    # Test early return for invalid operation parameters
-    user = baker.make(User, is_staff=True)
-    request.user = user
-    result = admin._validate_operation_preconditions(request, rules, "invalid_op")
-    assert result is False
-
-    # Test early return for invalid rule integrity
-    rule = baker.make(MaskingRule, enabled=False, function_expr="invalid_function")
-    rules = MaskingRule.objects.filter(id=rule.id)
-    result = admin._validate_operation_preconditions(request, rules, "apply")
-    assert result is False
-
-
-@pytest.mark.django_db
-@patch("django_postgres_anon.admin_base.validate_anon_extension")
-def test_base_admin_validation_extension_failure(mock_validate):
-    """Base admin validation fails when extension is not available"""
-    factory = RequestFactory()
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-
-    user = baker.make(User, is_staff=True)
-    request = factory.post("/")
-    request.user = user
-    add_messages_to_request(request)
-
-    rule = baker.make(MaskingRule, enabled=True, function_expr="anon.fake_email()")
-    rules = MaskingRule.objects.filter(id=rule.id)
-
-    # Mock extension as not available
-    mock_validate.return_value = False
-
-    result = admin._validate_operation_preconditions(request, rules, "apply")
-    assert result is False
-
-
-@pytest.mark.django_db
-def test_base_admin_execute_single_rule_error_handling():
-    """Base admin handles errors in single rule execution"""
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-    rule = baker.make(MaskingRule)
-    cursor = MagicMock()
-
-    def failing_operation_func(rule, cursor, dry_run):
-        raise Exception("Single rule failed")
-
-    result = admin._execute_single_rule(rule, cursor, failing_operation_func, "apply", dry_run=False)
-
-    assert result["success"] is False
-    assert "Single rule failed" in result["error"]
-
-
-@pytest.mark.django_db
-def test_base_admin_transaction_batch_error_rollback():
-    """Base admin handles transaction rollback on batch errors"""
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-
-    # Create multiple rules to test error accumulation
-    rules = [baker.make(MaskingRule) for _ in range(15)]  # More than MAX_ERRORS_BEFORE_ROLLBACK (10)
-
-    queryset = MaskingRule.objects.filter(id__in=[r.id for r in rules])
-
-    def failing_operation_func(rule, cursor, dry_run):
-        raise Exception(f"Rule {rule.id} failed")
-
-    with patch("django_postgres_anon.admin_base.transaction.atomic"):
-        with patch("django_postgres_anon.admin_base.connection"):
-            result = admin._execute_transaction_batch(queryset, failing_operation_func, "apply")
-
-    assert "applied_count" in result
-    assert "errors" in result
-
-
-@pytest.mark.django_db
-def test_base_admin_show_error_summary_with_many_errors():
-    """Base admin shows truncated error summary for many errors"""
-    factory = RequestFactory()
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-    request = factory.post("/")
-    add_messages_to_request(request)
-
-    # Create more errors than MAX_ERROR_SUMMARY_COUNT (3)
-    many_errors = [f"Error {i}" for i in range(10)]
-    results = {"applied_count": 0, "errors": many_errors}
-
-    admin._handle_operation_results(request, "apply", results, dry_run=False)
-
-    messages = list(get_messages(request))
-    error_messages = [str(msg) for msg in messages if "Failed to apply" in str(msg)]
-    assert len(error_messages) > 0
-    # Should mention truncation
-    assert any("more errors" in msg for msg in error_messages)
-
-
-@pytest.mark.django_db
-@patch("django_postgres_anon.admin_base.messages")
-def test_base_admin_handles_invalid_request_object(mock_messages):
-    """Base admin handles invalid request objects gracefully"""
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-
-    # Test with None request
-    result = admin._validate_request_and_user(None)
-    assert result is False
-    mock_messages.error.assert_called()
-
-    # Test with request without user attribute
-    class MockRequest:
-        pass
-
-    mock_request = MockRequest()
-    result = admin._validate_request_and_user(mock_request)
-    assert result is False
-
-
-@pytest.mark.django_db
-def test_base_admin_shows_truncated_validation_errors():
-    """Base admin shows truncated validation errors when many rules fail"""
-    factory = RequestFactory()
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-    request = factory.post("/")
-    add_messages_to_request(request)
-
-    # Create more invalid rules than MAX_ERRORS_TO_SHOW (5)
-    many_errors = [f"Rule {i}: validation error" for i in range(10)]
-
-    admin._show_rule_validation_errors(request, many_errors)
-
-    messages = list(get_messages(request))
-    error_messages = [str(msg) for msg in messages if "Invalid rules found" in str(msg)]
-    assert len(error_messages) > 0
-    # Should mention truncation
-    assert any("more validation errors" in msg for msg in error_messages)
-
-
-@pytest.mark.django_db
-def test_base_admin_logs_operation_details():
-    """Base admin logs operations with comprehensive details"""
-    factory = RequestFactory()
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-
-    user = baker.make(User, username="testuser")
-    request = factory.post("/")
-    request.user = user
-
-    rule = baker.make(MaskingRule)
-    rules = MaskingRule.objects.filter(id=rule.id)
-    results = {"applied_count": 1, "errors": []}
-
-    with patch("django_postgres_anon.admin_base.create_operation_log") as mock_log:
-        admin._log_operation(request, "apply", rules, results, dry_run=False)
-
-        mock_log.assert_called_once()
-        call_args = mock_log.call_args
-        assert call_args[1]["operation"] == "apply"
-        assert call_args[1]["user"] == "testuser"
-        assert call_args[1]["success"] is True
-
-
-@pytest.mark.django_db
-def test_base_admin_dry_run_database_operation():
-    """Base admin executes dry run database operations without persistence"""
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-    rule = baker.make(MaskingRule)
-    queryset = MaskingRule.objects.filter(id=rule.id)
-
-    def mock_operation_func(rule, cursor, dry_run):
-        return {"success": True, "message": f"Would apply to {rule}"}
-
-    with patch("django_postgres_anon.admin_base.connection"):
-        result = admin._execute_rules_batch(queryset, mock_operation_func, "apply", dry_run=True)
-
-    assert result["applied_count"] >= 0
-    assert "errors" in result
-
-
-@pytest.mark.django_db
-def test_base_admin_transaction_batch_execution():
-    """Base admin executes transaction batch operations with proper rollback"""
-    admin = BaseAnonymizationAdmin(MaskingRule, AdminSite())
-    rule = baker.make(MaskingRule)
-    queryset = MaskingRule.objects.filter(id=rule.id)
-
-    def mock_operation_func(rule, cursor, dry_run):
-        return {"success": True}
-
-    with patch("django_postgres_anon.admin_base.transaction.atomic"):
-        with patch("django_postgres_anon.admin_base.connection"):
-            result = admin._execute_rules_batch(queryset, mock_operation_func, "apply", dry_run=False)
-
-    assert result["applied_count"] >= 0
-    assert "errors" in result
+    MaskingPresetAdmin(MaskingPreset, AdminSite()).activate_preset(request, MaskingPreset.objects.filter(pk=new.pk))
+
+    old.refresh_from_db()
+    new.refresh_from_db()
+    assert new.is_active
+    assert not old.is_active

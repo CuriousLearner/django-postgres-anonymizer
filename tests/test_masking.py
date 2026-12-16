@@ -1,0 +1,308 @@
+"""End-to-end masking tests against a real PostgreSQL Anonymizer database.
+
+The session fixture in conftest.py installs the anon extension in the test database and
+enables transparent dynamic masking, so these tests check what users actually see.
+"""
+
+import shutil
+
+import pytest
+import yaml
+from django.contrib.auth.models import Group, User
+from django.contrib.messages.storage.fallback import FallbackStorage
+from django.core.management import call_command
+from django.db import DatabaseError, connection
+from django.http import HttpResponse
+from django.test import RequestFactory
+from django.views import View
+
+from django_postgres_anon import get_available_presets, get_preset_path
+from django_postgres_anon.admin import MaskingRuleAdmin
+from django_postgres_anon.context_managers import anonymized_data
+from django_postgres_anon.decorators import use_anonymized_data
+from django_postgres_anon.exceptions import AnonymizationError
+from django_postgres_anon.middleware import AnonRoleMiddleware
+from django_postgres_anon.mixins import AnonymizedDataMixin
+from django_postgres_anon.models import MaskedRole, MaskingRule
+from django_postgres_anon.utils import apply_rules, validate_function_syntax
+
+REAL_EMAIL = "alice@real.example"
+REAL_CARD = "4111111111111111"
+ROLE = "test_masked_reader"  # DEFAULT_MASKED_ROLE and ANONYMIZED_DATA_ROLE in tests/settings.py
+
+
+def create_people_table():
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE TABLE people (id serial PRIMARY KEY, email text, dob date, card text)")
+        cursor.execute("INSERT INTO people (email, dob, card) VALUES (%s, '1990-05-05', %s)", [REAL_EMAIL, REAL_CARD])
+    rule = MaskingRule.objects.create(table_name="people", column_name="email", function_expr="anon.fake_email()")
+    _applied, errors = apply_rules([rule])
+    assert errors == []
+    return rule
+
+
+@pytest.fixture
+def email_rule(db):
+    """A `people` table whose email column is masked with anon.fake_email()"""
+    return create_people_table()
+
+
+def read(column="email"):
+    with connection.cursor() as cursor:
+        cursor.execute(f"SELECT {column} FROM people")
+        return cursor.fetchone()[0]
+
+
+def current_role():
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT current_user")
+        return cursor.fetchone()[0]
+
+
+def column_label(table, column):
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT l.label FROM pg_seclabel l
+            JOIN pg_attribute a ON a.attrelid = l.objoid AND a.attnum = l.objsubid
+            WHERE l.provider = 'anon' AND l.objoid = %s::regclass AND a.attname = %s
+            """,
+            [table, column],
+        )
+        row = cursor.fetchone()
+        return row[0] if row else None
+
+
+def disable_dynamic_masking():
+    # Session-level SET inside the test transaction: undone when the test rolls back
+    with connection.cursor() as cursor:
+        cursor.execute("SET anon.transparent_dynamic_masking = off")
+
+
+# Context manager
+
+
+def test_first_use_creates_role_and_masks_data(email_rule):
+    role = "test_masked_first_use"
+    original_role = current_role()
+
+    with anonymized_data(role):
+        assert current_role() == role
+        assert read() != REAL_EMAIL
+
+    assert current_role() == original_role
+    assert read() == REAL_EMAIL
+    assert MaskedRole.objects.get(role_name=role).is_applied
+
+
+def test_restores_original_role_when_block_raises(email_rule):
+    original_role = current_role()
+
+    with pytest.raises(ValueError), anonymized_data(ROLE):
+        raise ValueError
+
+    assert current_role() == original_role
+
+
+def test_nested_blocks_keep_outer_block_masked(email_rule):
+    with anonymized_data(ROLE):
+        with anonymized_data(ROLE):
+            pass
+        assert read() != REAL_EMAIL
+
+
+def test_refuses_to_run_when_dynamic_masking_is_off(email_rule):
+    disable_dynamic_masking()
+
+    with pytest.raises(AnonymizationError, match="anon_init"), anonymized_data(ROLE):
+        pytest.fail("The block must not run with real data")
+
+
+def test_refuses_role_not_set_up_for_masking(email_rule):
+    with connection.cursor() as cursor:
+        cursor.execute('CREATE ROLE "test_plain_role"')
+
+    with (
+        pytest.raises(AnonymizationError, match="test_plain_role"),
+        anonymized_data("test_plain_role", auto_create=False),
+    ):
+        pytest.fail("The block must not run with real data")
+
+
+def test_decorator_and_mixin_return_masked_data(email_rule):
+    @use_anonymized_data
+    def report():
+        return read()
+
+    class ReportView(AnonymizedDataMixin, View):
+        def get(self, request):
+            return HttpResponse(read())
+
+    assert report() != REAL_EMAIL
+    assert ReportView.as_view()(RequestFactory().get("/")).content.decode() != REAL_EMAIL
+
+
+# Middleware
+
+
+@pytest.fixture
+def masked_request(db):
+    user = User.objects.create_user("masked_user")
+    user.groups.add(Group.objects.create(name="view_masked_data"))
+    request = RequestFactory().get("/")
+    request.user = user
+    return request
+
+
+def email_view(request):
+    return HttpResponse(read())
+
+
+def test_middleware_masks_data_for_masked_groups(email_rule, masked_request):
+    response = AnonRoleMiddleware(email_view)(masked_request)
+
+    assert response.content.decode() != REAL_EMAIL
+    assert read() == REAL_EMAIL
+
+
+def test_middleware_shows_real_data_to_other_users(email_rule):
+    request = RequestFactory().get("/")
+    request.user = User.objects.create_user("regular_user")
+
+    assert AnonRoleMiddleware(email_view)(request).content.decode() == REAL_EMAIL
+
+
+def test_middleware_fails_instead_of_serving_real_data(email_rule, masked_request):
+    disable_dynamic_masking()
+
+    with pytest.raises(AnonymizationError):
+        AnonRoleMiddleware(email_view)(masked_request)
+
+
+def test_middleware_runs_view_once_when_it_raises_a_database_error(email_rule, masked_request):
+    calls = []
+
+    def failing_view(request):
+        calls.append(request)
+        raise DatabaseError("boom")
+
+    with pytest.raises(DatabaseError):
+        AnonRoleMiddleware(failing_view)(masked_request)
+
+    assert len(calls) == 1
+
+
+# Rule SQL
+
+
+def test_rules_with_string_arguments_apply(email_rule):
+    rules = [
+        MaskingRule.objects.create(
+            table_name="people",
+            column_name="dob",
+            function_expr="anon.random_date_between('1985-01-01', '2010-12-31')",
+        ),
+        MaskingRule.objects.create(
+            table_name="people", column_name="card", function_expr="anon.partial({col}, 0, 'XXXX-XXXX-XXXX-', 4)"
+        ),
+    ]
+
+    applied, errors = apply_rules(rules)
+
+    assert errors == []
+    assert applied == rules
+    with anonymized_data(ROLE):
+        assert read("card") == "XXXX-XXXX-XXXX-1111"
+
+
+def test_rule_fields_cannot_inject_sql(email_rule, settings):
+    settings.POSTGRES_ANON = {**settings.POSTGRES_ANON, "VALIDATE_FUNCTIONS": False}
+    rules = [
+        MaskingRule(table_name="people", column_name="dob", function_expr="anon.fake_email()'; DROP TABLE people; --"),
+        MaskingRule(
+            table_name='people"; DROP TABLE people; --', column_name="email", function_expr="anon.fake_email()"
+        ),
+    ]
+
+    apply_rules(rules)
+
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT to_regclass('people') IS NOT NULL")
+        assert cursor.fetchone()[0]
+
+
+def test_failed_rule_does_not_undo_other_rules_in_admin(email_rule, admin_user):
+    MaskingRule.objects.create(table_name="missing_table", column_name="x", function_expr="anon.fake_email()")
+    card = MaskingRule.objects.create(
+        table_name="people", column_name="card", function_expr="anon.partial({col}, 0, 'XXXX-XXXX-XXXX-', 4)"
+    )
+    request = RequestFactory().post("/")
+    request.user = admin_user
+    request.session = {}
+    request._messages = FallbackStorage(request)
+
+    MaskingRuleAdmin(MaskingRule, None).apply_rules_to_database(request, MaskingRule.objects.exclude(pk=email_rule.pk))
+
+    card.refresh_from_db()
+    assert card.applied_at is not None
+    assert column_label("people", "card") == "MASKED WITH FUNCTION anon.partial(\"card\", 0, 'XXXX-XXXX-XXXX-', 4)"
+
+
+def test_disabling_an_applied_rule_removes_its_label(email_rule):
+    assert column_label("people", "email") is not None
+
+    email_rule.enabled = False
+    email_rule.save()
+
+    assert column_label("people", "email") is None
+
+
+# Presets
+
+
+@pytest.mark.parametrize("preset", get_available_presets())
+def test_preset_functions_exist_in_the_extension(db, preset):
+    with open(get_preset_path(preset)) as f:
+        rules = yaml.safe_load(f)
+
+    with connection.cursor() as cursor:
+        for rule in rules:
+            assert validate_function_syntax(rule["function"]), rule
+            # noise() takes a number; every other {col} argument is text
+            column = "NULL::numeric" if rule["function"].startswith("anon.noise") else "NULL::text"
+            cursor.execute(f"SELECT {rule['function'].replace('{col}', column)}")
+
+
+# Commands
+
+
+def test_anon_init_enables_dynamic_masking_for_new_connections(db):
+    call_command("anon_init", verbosity=0)
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT setconfig FROM pg_db_role_setting
+            WHERE setrole = 0 AND setdatabase = (SELECT oid FROM pg_database WHERE datname = current_database())
+            """
+        )
+        assert "anon.transparent_dynamic_masking=on" in cursor.fetchone()[0]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_anon_dump_writes_masked_data(tmp_path):
+    if not shutil.which("pg_dump"):
+        pytest.skip("pg_dump is not installed")
+    create_people_table()
+    output = tmp_path / "dump.sql"
+
+    try:
+        call_command("anon_dump", str(output), "--tables", "people", verbosity=0)
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("DROP TABLE people")
+
+    dump = output.read_text()
+    assert "COPY public.people" in dump
+    assert REAL_EMAIL not in dump
+    assert REAL_CARD in dump  # unmasked columns are dumped as-is

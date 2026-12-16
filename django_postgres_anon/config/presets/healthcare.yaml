@@ -4,7 +4,7 @@
 # Patient Information
 - table: patients
   column: ssn
-  function: anon.fake_ssn()
+  function: anon.random_number_with_format('###-##-####')
   enabled: true
   notes: "Patient Social Security Number"
   depends_on_unique: true
@@ -33,7 +33,7 @@
 
 - table: patients
   column: phone
-  function: anon.fake_phone()
+  function: anon.dummy_phone_number()
   enabled: true
 
 - table: patients
@@ -53,12 +53,12 @@
 
 - table: patients
   column: state
-  function: anon.fake_state()
+  function: anon.dummy_state_name()
   enabled: true
 
 - table: patients
   column: zip_code
-  function: anon.fake_zipcode()
+  function: anon.dummy_zip_code()
   enabled: true
 
 # Insurance Information
@@ -82,7 +82,7 @@
 # Medical Records
 - table: medical_records
   column: diagnosis_code
-  function: anon.fake_icd10_code()
+  function: anon.random_string(5)
   enabled: false
   notes: "Disabled - may need to preserve for research"
 
@@ -137,14 +137,14 @@
 # Provider Information (if needed)
 - table: providers
   column: npi_number
-  function: anon.fake_npi_number()
+  function: anon.random_number_with_format('##########')
   enabled: true
   notes: "National Provider Identifier"
   depends_on_unique: true
 
 - table: providers
   column: dea_number
-  function: anon.fake_dea_number()
+  function: anon.random_string(9)
   enabled: true
   notes: "DEA registration number"
   depends_on_unique: true
@@ -169,23 +169,23 @@
 
 - table: billing
   column: guarantor_ssn
-  function: anon.fake_ssn()
+  function: anon.random_number_with_format('###-##-####')
   enabled: true
   depends_on_unique: true
 
 # Emergency Contacts
 - table: emergency_contacts
   column: contact_name
-  function: anon.fake_name()
+  function: anon.dummy_name()
   enabled: true
 
 - table: emergency_contacts
   column: contact_phone
-  function: anon.fake_phone()
+  function: anon.dummy_phone_number()
   enabled: true
 
 - table: emergency_contacts
   column: relationship
-  function: anon.fake_relationship()
+  function: anon.random_in(ARRAY['Parent', 'Spouse', 'Sibling', 'Friend'])
   enabled: false
   notes: "May want to preserve relationships for research"

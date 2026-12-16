@@ -54,7 +54,9 @@ POSTGRES_ANON = {
 
 ```bash
 python manage.py migrate
-python manage.py anon_init
+python manage.py anon_init               # as a superuser: installs the extension, enables dynamic masking
+python manage.py anon_load_yaml django_auth
+python manage.py anon_apply
 ```
 
 **Use:**
@@ -159,7 +161,7 @@ graph LR
 
 - **Python** 3.11+
 - **Django** 5.2+
-- **PostgreSQL** 14+ (15+ with Django 6.1) with the [Anonymizer extension](https://postgresql-anonymizer.readthedocs.io/)
+- **PostgreSQL** 14+ (15+ with Django 6.1) with the [Anonymizer extension](https://postgresql-anonymizer.readthedocs.io/) 2.0+. Use its latest release, which fixes several masking bypasses.
 - A PostgreSQL driver for Django: [psycopg](https://www.psycopg.org/psycopg3/) 3 (recommended) or psycopg2
 
 ## 🚧 Cloud Platform Support

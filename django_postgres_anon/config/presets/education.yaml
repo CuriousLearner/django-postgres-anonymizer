@@ -11,7 +11,7 @@
 
 - table: students
   column: ssn
-  function: anon.fake_ssn()
+  function: anon.random_number_with_format('###-##-####')
   enabled: true
   notes: "Student Social Security Number"
   depends_on_unique: true
@@ -33,7 +33,7 @@
 
 - table: students
   column: phone
-  function: anon.fake_phone()
+  function: anon.dummy_phone_number()
   enabled: true
 
 - table: students
@@ -53,22 +53,22 @@
 
 - table: students
   column: state
-  function: anon.fake_state()
+  function: anon.dummy_state_name()
   enabled: true
 
 - table: students
   column: zip_code
-  function: anon.fake_zipcode()
+  function: anon.dummy_zip_code()
   enabled: true
 
 - table: students
   column: parent_guardian_name
-  function: anon.fake_name()
+  function: anon.dummy_name()
   enabled: true
 
 - table: students
   column: parent_guardian_phone
-  function: anon.fake_phone()
+  function: anon.dummy_phone_number()
   enabled: true
 
 - table: students
@@ -78,12 +78,12 @@
 
 - table: students
   column: emergency_contact_name
-  function: anon.fake_name()
+  function: anon.dummy_name()
   enabled: true
 
 - table: students
   column: emergency_contact_phone
-  function: anon.fake_phone()
+  function: anon.dummy_phone_number()
   enabled: true
 
 # Faculty/Staff Information
@@ -95,7 +95,7 @@
 
 - table: faculty
   column: ssn
-  function: anon.fake_ssn()
+  function: anon.random_number_with_format('###-##-####')
   enabled: true
   depends_on_unique: true
 
@@ -116,12 +116,12 @@
 
 - table: faculty
   column: phone
-  function: anon.fake_phone()
+  function: anon.dummy_phone_number()
   enabled: true
 
 - table: faculty
   column: office_location
-  function: anon.fake_office_number()
+  function: anon.dummy_building_number()
   enabled: true
 
 - table: faculty
@@ -215,7 +215,7 @@
 
 - table: financial_aid
   column: parent_ssn
-  function: anon.fake_ssn()
+  function: anon.random_number_with_format('###-##-####')
   enabled: true
   depends_on_unique: true
 
@@ -271,12 +271,12 @@
 
 - table: health_records
   column: emergency_medical_contact
-  function: anon.fake_name()
+  function: anon.dummy_name()
   enabled: true
 
 - table: health_records
   column: emergency_medical_phone
-  function: anon.fake_phone()
+  function: anon.dummy_phone_number()
   enabled: true
 
 # Alumni Records
@@ -287,7 +287,7 @@
 
 - table: alumni
   column: current_position
-  function: anon.fake_job_title()
+  function: anon.dummy_profession()
   enabled: true
 
 - table: alumni
@@ -297,7 +297,7 @@
 
 - table: alumni
   column: current_phone
-  function: anon.fake_phone()
+  function: anon.dummy_phone_number()
   enabled: true
 
 - table: alumni
@@ -314,7 +314,7 @@
 
 - table: research_participants
   column: consent_form_signature
-  function: anon.fake_signature()
+  function: anon.dummy_name()
   enabled: true
 
 - table: research_participants

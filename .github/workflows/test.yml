@@ -67,16 +67,14 @@ jobs:
         # ~= pins the minor series and picks its latest patch release
         pip install -e ".[test]" "Django~=${{ matrix.django-version }}.0"
 
-    - name: Setup test database
+    - name: Install PostgreSQL client
       run: |
-        # Install PostgreSQL client for local psql commands
-        sudo apt-get update && sudo apt-get install -y postgresql-client
-
-        # Create the anonymizer extension
-        PGPASSWORD=postgres psql -h localhost -U postgres -d test_db -c "CREATE EXTENSION IF NOT EXISTS anon CASCADE;"
-
-        # Verify extension was created
-        PGPASSWORD=postgres psql -h localhost -U postgres -d test_db -c "SELECT name, installed_version FROM pg_available_extensions WHERE name = 'anon';"
+        # anon_dump tests need a pg_dump at least as new as the server, so use the PostgreSQL apt repository
+        sudo apt-get update
+        sudo apt-get install -y postgresql-common
+        sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+        sudo apt-get install -y postgresql-client
+        pg_dump --version
 
     - name: Run tests
       env:

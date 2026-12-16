@@ -3,9 +3,10 @@ import logging
 from django.core.management.base import BaseCommand, CommandError
 
 from django_postgres_anon.config import get_anon_setting
-from django_postgres_anon.models import MaskingLog, MaskingRule
+from django_postgres_anon.models import MaskingRule
 from django_postgres_anon.utils import (
     check_table_exists,
+    create_operation_log,
     get_table_columns,
     validate_anon_extension,
     validate_function_syntax,
@@ -55,17 +56,11 @@ class Command(BaseCommand):
                 rule_errors = self._validate_rule(rule, options, fixes_applied)
                 validation_errors.extend(rule_errors)
 
-            # 4. Check for orphaned rules (tables that no longer exist)
-            self.stdout.write("Checking for orphaned rules...")
-            orphaned_count = self._check_orphaned_rules(rules, options, fixes_applied)
-            if orphaned_count > 0:
-                validation_warnings.append(f"Found {orphaned_count} rules for non-existent tables")
-
-            # 5. Summary
+            # 4. Summary
             self._print_summary(validation_errors, validation_warnings, fixes_applied, options)
 
             # Log the validation
-            MaskingLog.objects.create(
+            create_operation_log(
                 operation="validate",
                 details={
                     "table_filter": options.get("table"),
@@ -79,7 +74,7 @@ class Command(BaseCommand):
             )
 
         except Exception as e:
-            MaskingLog.objects.create(operation="validate", success=False, error_message=str(e))
+            create_operation_log(operation="validate", success=False, error_message=str(e))
             raise CommandError(f"Validation failed: {e}")
 
     def _validate_rule(self, rule, options, fixes_applied):
@@ -138,27 +133,6 @@ class Command(BaseCommand):
             self.stdout.write(f"    ❌ {error}")
 
         return errors
-
-    def _check_orphaned_rules(self, rules, options, fixes_applied):
-        """Check for rules pointing to non-existent tables"""
-        orphaned_count = 0
-
-        # Get unique table names from rules
-        table_names = set(rules.values_list("table_name", flat=True))
-
-        for table_name in table_names:
-            if not check_table_exists(table_name):
-                orphaned_rules = rules.filter(table_name=table_name)
-                orphaned_count += orphaned_rules.count()
-
-                self.stdout.write(f"  ⚠️ Found {orphaned_rules.count()} orphaned rules for table '{table_name}'")
-
-                if options["fix"]:
-                    updated = orphaned_rules.update(enabled=False)
-                    fixes_applied.append(f"Disabled {updated} orphaned rules for table {table_name}")
-                    self.stdout.write(f"    🔧 Disabled {updated} orphaned rules")
-
-        return orphaned_count
 
     def _print_summary(self, errors, warnings, fixes_applied, options):
         """Print validation summary"""

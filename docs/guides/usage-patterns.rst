@@ -210,6 +210,11 @@ Troubleshooting
    if not validate_anon_extension():
        print("PostgreSQL Anonymizer extension not installed!")
 
+**Issue: AnonymizationError "Dynamic masking is not enabled for this database"**
+
+Masked access refuses to run rather than return real data. Run ``python manage.py anon_init`` as a
+database superuser to turn on ``anon.transparent_dynamic_masking``.
+
 **Issue: Permission errors**
 
 .. code-block:: bash

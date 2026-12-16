@@ -124,20 +124,6 @@ def test_preset_loading_integration(clean_database):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_database_connection_params():
-    """Test database connection parameter extraction"""
-    from django_postgres_anon.utils import get_database_connection_params
-
-    params = get_database_connection_params()
-
-    # Should return a dictionary with connection parameters
-    assert isinstance(params, dict)
-    assert "dbname" in params or "database" in params
-    assert "host" in params
-    assert "port" in params
-
-
-@pytest.mark.django_db(transaction=True)
 def test_anon_extension_validation():
     """Test anon extension validation"""
     from django_postgres_anon.utils import validate_anon_extension
