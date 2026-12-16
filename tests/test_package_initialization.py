@@ -17,9 +17,11 @@ class TestVersionValidation:
         from django.core.exceptions import ImproperlyConfigured
 
         # Mock the version check logic
-        with patch.object(sys, "version_info", (3, 7, 0)), patch(
-            "django_postgres_anon.PACKAGE_CONFIG", {"min_python_version": (3, 8), "min_django_version": (4, 2)}
-        ), pytest.raises(ImproperlyConfigured, match="django-postgres-anonymizer requires Python 3.8+"):
+        with (
+            patch.object(sys, "version_info", (3, 7, 0)),
+            patch("django_postgres_anon.PACKAGE_CONFIG", {"min_python_version": (3, 8), "min_django_version": (4, 2)}),
+            pytest.raises(ImproperlyConfigured, match="django-postgres-anonymizer requires Python 3.8+"),
+        ):
             django_postgres_anon.check_dependencies()
 
     @patch("django_postgres_anon.PACKAGE_CONFIG", {"min_python_version": (3, 8), "min_django_version": (4, 2)})

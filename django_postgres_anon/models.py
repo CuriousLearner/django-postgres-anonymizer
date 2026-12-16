@@ -1,6 +1,5 @@
 import logging
 import os
-from typing import Optional
 
 import yaml
 from django.conf import settings
@@ -102,7 +101,7 @@ class MaskingPreset(models.Model):
         ordering = ["name"]
 
     @classmethod
-    def load_from_yaml(cls, yaml_path: str, preset_name: Optional[str] = None) -> "MaskingPreset":
+    def load_from_yaml(cls, yaml_path: str, preset_name: str | None = None) -> "MaskingPreset":
         """Load rules from YAML file and create preset"""
         with open(yaml_path) as f:
             data = yaml.safe_load(f)

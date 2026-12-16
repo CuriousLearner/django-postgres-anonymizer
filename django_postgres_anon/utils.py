@@ -1,5 +1,5 @@
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from django.conf import settings
 from django.db import DatabaseError, OperationalError, connection
@@ -181,7 +181,7 @@ def create_masked_role(role_name, inherit_from=None):
         return False
 
 
-def get_database_connection_params() -> Dict[str, str]:
+def get_database_connection_params() -> dict[str, str]:
     """Extract database connection parameters from Django settings"""
     db_config = settings.DATABASES["default"]
 
@@ -194,7 +194,7 @@ def get_database_connection_params() -> Dict[str, str]:
     }
 
 
-def suggest_anonymization_functions(data_type: str, column_name: str) -> List[str]:
+def suggest_anonymization_functions(data_type: str, column_name: str) -> list[str]:
     """Suggest appropriate anonymization functions based on column type and name."""
     suggestions = []
     column_lower = column_name.lower()
@@ -226,7 +226,7 @@ def suggest_anonymization_functions(data_type: str, column_name: str) -> List[st
     return suggestions
 
 
-def _get_suggestion_by_column_name(column_lower: str) -> Optional[str]:
+def _get_suggestion_by_column_name(column_lower: str) -> str | None:
     """Get anonymization suggestion based on column name patterns."""
     # Personal information patterns
     if suggestion := _check_personal_info_patterns(column_lower):
@@ -251,7 +251,7 @@ def _get_suggestion_by_column_name(column_lower: str) -> Optional[str]:
     return None
 
 
-def _check_personal_info_patterns(column_lower: str) -> Optional[str]:
+def _check_personal_info_patterns(column_lower: str) -> str | None:
     """Check for personal information column patterns."""
     if "email" in column_lower:
         return "anon.fake_email()"
@@ -269,14 +269,14 @@ def _check_personal_info_patterns(column_lower: str) -> Optional[str]:
     return None
 
 
-def _check_contact_patterns(column_lower: str) -> Optional[str]:
+def _check_contact_patterns(column_lower: str) -> str | None:
     """Check for contact information column patterns."""
     if any(x in column_lower for x in ["phone", "tel", "mobile", "cell"]):
         return "anon.fake_phone()"
     return None
 
 
-def _check_location_patterns(column_lower: str) -> Optional[str]:
+def _check_location_patterns(column_lower: str) -> str | None:
     """Check for location-related column patterns."""
     if "address" in column_lower:
         return "anon.fake_address()"
@@ -291,7 +291,7 @@ def _check_location_patterns(column_lower: str) -> Optional[str]:
     return None
 
 
-def _check_financial_patterns(column_lower: str) -> Optional[str]:
+def _check_financial_patterns(column_lower: str) -> str | None:
     """Check for financial information column patterns."""
     if "ssn" in column_lower or "social_security" in column_lower:
         return "anon.fake_ssn()"
@@ -302,7 +302,7 @@ def _check_financial_patterns(column_lower: str) -> Optional[str]:
     return None
 
 
-def _get_suggestions_by_data_type(data_type: str, column_lower: str) -> List[str]:
+def _get_suggestions_by_data_type(data_type: str, column_lower: str) -> list[str]:
     """Get anonymization suggestions based on data type."""
     suggestions = []
 
@@ -327,7 +327,7 @@ def _get_suggestions_by_data_type(data_type: str, column_lower: str) -> List[str
     return suggestions
 
 
-def get_anon_extension_info() -> Dict[str, Any]:
+def get_anon_extension_info() -> dict[str, Any]:
     """Get detailed information about the anon extension"""
     return {"installed": validate_anon_extension()}
 

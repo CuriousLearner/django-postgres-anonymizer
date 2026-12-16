@@ -34,7 +34,6 @@ def simple_get_response():
 
 
 @pytest.fixture
-@pytest.mark.django_db
 def user_with_masked_group():
     """Create user with view_masked_data group"""
     user = User.objects.create_user(username="masked_user", password="test123")
@@ -44,7 +43,6 @@ def user_with_masked_group():
 
 
 @pytest.fixture
-@pytest.mark.django_db
 def user_without_masked_group():
     """Create user without view_masked_data group"""
     return User.objects.create_user(username="normal_user", password="test123")

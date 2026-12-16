@@ -10,13 +10,6 @@ def pytest_configure(config):
     """Configure Django settings for pytest"""
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tests.settings")
 
-    # Set database environment variables if not already set
-    os.environ.setdefault("DB_USER", "sanyamkhurana")
-    os.environ.setdefault("DB_NAME", "postgres_anon_example")
-    os.environ.setdefault("DB_PASSWORD", "")
-    os.environ.setdefault("DB_HOST", "localhost")
-    os.environ.setdefault("DB_PORT", "5432")
-
     import django
     from django.conf import settings
 
@@ -83,14 +76,6 @@ def client():
 
 
 @pytest.fixture
-def api_client():
-    """DRF API client"""
-    from rest_framework.test import APIClient
-
-    return APIClient()
-
-
-@pytest.fixture
 def request_factory():
     """Django request factory"""
     from django.test import RequestFactory
@@ -110,20 +95,6 @@ def admin_client(client, admin_user):
     """Client authenticated with admin user"""
     client.force_login(admin_user)
     return client
-
-
-@pytest.fixture
-def authenticated_api_client(api_client, user):
-    """API client authenticated with regular user"""
-    api_client.force_authenticate(user=user)
-    return api_client
-
-
-@pytest.fixture
-def admin_api_client(api_client, admin_user):
-    """API client authenticated with admin user"""
-    api_client.force_authenticate(user=admin_user)
-    return api_client
 
 
 # Extension availability fixture
@@ -318,9 +289,11 @@ def mock_role_operations():
     # Mock role existence check
     mock_cursor.fetchone.side_effect = [None, (1,)]  # First call: role doesn't exist, second: it does
 
-    with patch("django_postgres_anon.utils.connection", mock_connection), patch(
-        "django_postgres_anon.context_managers.connection", mock_connection
-    ), patch("django_postgres_anon.middleware.connection", mock_connection):
+    with (
+        patch("django_postgres_anon.utils.connection", mock_connection),
+        patch("django_postgres_anon.context_managers.connection", mock_connection),
+        patch("django_postgres_anon.middleware.connection", mock_connection),
+    ):
         yield mock_cursor
 
 
@@ -349,10 +322,11 @@ def mock_commands_connection():
     mock_connection.cursor.return_value.__exit__.return_value = None
 
     # Patch common command connection paths
-    with patch("django_postgres_anon.management.commands.anon_init.connection", mock_connection), patch(
-        "django_postgres_anon.management.commands.anon_apply.connection", mock_connection
-    ), patch("django_postgres_anon.management.commands.anon_dump.connection", mock_connection), patch(
-        "django_postgres_anon.management.commands.anon_status.connection", mock_connection
+    with (
+        patch("django_postgres_anon.management.commands.anon_init.connection", mock_connection),
+        patch("django_postgres_anon.management.commands.anon_apply.connection", mock_connection),
+        patch("django_postgres_anon.management.commands.anon_dump.connection", mock_connection),
+        patch("django_postgres_anon.management.commands.anon_status.connection", mock_connection),
     ):
         yield mock_connection, mock_cursor
 
@@ -637,30 +611,6 @@ def _clear_caches():
 
         if hasattr(get_table_columns, "cache_clear"):
             get_table_columns.cache_clear()
-    except Exception:
-        pass
-
-
-@pytest.fixture(autouse=True)
-def _configure_test_environment(request, settings):
-    """Configure isolated test environment for pytest-xdist workers"""
-    # Get worker_id if running with pytest-xdist
-    worker_id = getattr(request.config, "workerinput", {}).get("workerid", "master")
-
-    if worker_id != "master":
-        # Use isolated cache for xdist workers
-        worker_id = worker_id.replace("gw", "")
-        try:
-            caches = settings.CACHES.copy()
-            caches["default"]["LOCATION"] = f"locmem://test_{worker_id}"
-            settings.CACHES = caches
-        except Exception:
-            pass
-    yield
-    try:
-        from django.core.cache import cache
-
-        cache.clear()
     except Exception:
         pass
 

@@ -6,6 +6,28 @@ All notable changes to this project will be documented in this file.
 The format is based on `Keep a Changelog <https://keepachangelog.com/en/1.0.0/>`_,
 and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0.html>`_.
 
+Unreleased
+----------
+
+**Fixed**
+
+* Built wheels now include the ``management`` and ``migrations`` packages. The 0.1.0b1 wheel shipped
+  without them, so the ``anon_*`` commands and the app's tables were missing after ``pip install``
+
+**Changed**
+
+* Require Python 3.11+ and Django 5.2+ (dropped end-of-life Python 3.8 to 3.10 and Django 3.2 to 5.1)
+* Test against Python 3.11 to 3.15 and Django 5.2, 6.0 and 6.1
+* ``psycopg2-binary`` is no longer a dependency. Install the PostgreSQL driver your project uses
+  (psycopg 3 is recommended)
+* ``pip-audit`` replaces the deprecated ``safety check`` for dependency audits
+* Upgraded pre-commit hooks, GitHub Actions and documentation dependencies
+
+**Removed**
+
+* Unused black, isort, flake8 and mypy configuration (Ruff covers linting and formatting)
+* ``requirements.txt``. Install development dependencies with ``pip install -e ".[dev]"``
+
 0.1.0b1 - 2025-10-05
 --------------------
 

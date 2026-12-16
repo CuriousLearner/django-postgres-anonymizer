@@ -1,4 +1,4 @@
-from typing import ClassVar, Optional
+from typing import ClassVar
 
 import yaml
 from django.contrib import admin, messages
@@ -126,7 +126,7 @@ class MaskingRuleAdmin(BaseAnonymizationAdmin):
 
     mark_rules_for_application.short_description = "Check rules ready for database application"
 
-    def changelist_view(self, request: HttpRequest, extra_context: Optional[dict] = None) -> HttpResponse:
+    def changelist_view(self, request: HttpRequest, extra_context: dict | None = None) -> HttpResponse:
         """Add helpful context to the changelist view"""
         extra_context = extra_context or {}
 
@@ -168,7 +168,7 @@ class MaskingPresetAdmin(admin.ModelAdmin):
 
     actions: ClassVar = ["export_preset_yaml", "activate_preset"]
 
-    def export_preset_yaml(self, request: HttpRequest, queryset: QuerySet) -> Optional[HttpResponse]:
+    def export_preset_yaml(self, request: HttpRequest, queryset: QuerySet) -> HttpResponse | None:
         if not self._require_single_selection(request, queryset, "export"):
             return None
 

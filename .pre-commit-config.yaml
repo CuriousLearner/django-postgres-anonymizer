@@ -1,15 +1,15 @@
 repos:
   # Ruff - Fast Python linter and formatter
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.8.4
+    rev: v0.17.7
     hooks:
-      - id: ruff
+      - id: ruff-check
         args: [--fix]  # Use full ruff configuration, same as CI
       - id: ruff-format
 
   # General file checks
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v5.0.0
+    rev: v6.0.0
     hooks:
       - id: end-of-file-fixer
       - id: trailing-whitespace
@@ -35,7 +35,7 @@ repos:
 
   # Security checks
   - repo: https://github.com/pycqa/bandit
-    rev: 1.7.10
+    rev: 1.9.4
     hooks:
       - id: bandit
         args: [-ll, -x, tests/]
@@ -51,7 +51,7 @@ repos:
 
   # YAML linting
   - repo: https://github.com/adrienverge/yamllint
-    rev: v1.35.1
+    rev: v1.38.0
     hooks:
       - id: yamllint
         args: [-d, relaxed]
@@ -59,14 +59,14 @@ repos:
 
   # Markdown linting
   - repo: https://github.com/igorshubovych/markdownlint-cli
-    rev: v0.43.0
+    rev: v0.50.1
     hooks:
       - id: markdownlint
         args: [--fix, --config=.markdownlint.yaml]
 
 # Configuration
 default_language_version:
-  python: python3.10
+  python: python3
 
 exclude: |
   (?x)^(

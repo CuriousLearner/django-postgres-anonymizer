@@ -1,7 +1,8 @@
 """Base admin classes with common patterns extracted"""
 
 import logging
-from typing import Any, Callable, Dict, List
+from collections.abc import Callable
+from typing import Any
 
 from django.contrib import admin, messages
 from django.db import DatabaseError, OperationalError, connection, transaction
@@ -148,7 +149,7 @@ class BaseAnonymizationAdmin(admin.ModelAdmin):
 
         return True
 
-    def _validate_single_rule_fields(self, rule: Any) -> List[str]:
+    def _validate_single_rule_fields(self, rule: Any) -> list[str]:
         """Validate required fields for a single rule."""
         errors = []
 
@@ -163,7 +164,7 @@ class BaseAnonymizationAdmin(admin.ModelAdmin):
 
         return errors
 
-    def _show_rule_validation_errors(self, request: HttpRequest, invalid_rules: List[str]) -> None:
+    def _show_rule_validation_errors(self, request: HttpRequest, invalid_rules: list[str]) -> None:
         """Display formatted rule validation errors."""
         error_msg = f"{ADMIN_ERROR_EMOJI} Invalid rules found:\n" + "\n".join(invalid_rules[:MAX_ERRORS_TO_SHOW])
         if len(invalid_rules) > MAX_ERRORS_TO_SHOW:
@@ -191,7 +192,7 @@ class BaseAnonymizationAdmin(admin.ModelAdmin):
 
     def _execute_rules_batch(
         self, rules: QuerySet, operation_func: Callable, operation_name: str, dry_run: bool
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Execute operation on all rules and collect results with transaction management.
 
@@ -203,7 +204,7 @@ class BaseAnonymizationAdmin(admin.ModelAdmin):
         else:
             return self._execute_transaction_batch(rules, operation_func, operation_name)
 
-    def _execute_dry_run_batch(self, rules: QuerySet, operation_func: Callable, operation_name: str) -> Dict[str, Any]:
+    def _execute_dry_run_batch(self, rules: QuerySet, operation_func: Callable, operation_name: str) -> dict[str, Any]:
         """Execute rules in dry-run mode without transactions."""
         applied_count = 0
         errors = []
@@ -223,7 +224,7 @@ class BaseAnonymizationAdmin(admin.ModelAdmin):
 
     def _execute_transaction_batch(
         self, rules: QuerySet, operation_func: Callable, operation_name: str
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Execute rules with atomic transactions."""
         applied_count = 0
         errors = []
@@ -251,7 +252,7 @@ class BaseAnonymizationAdmin(admin.ModelAdmin):
 
     def _execute_single_rule(
         self, rule: Any, cursor: Any, operation_func: Callable, operation_name: str, dry_run: bool
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Execute operation on a single rule."""
         try:
             result = operation_func(rule, cursor, dry_run)
@@ -260,7 +261,7 @@ class BaseAnonymizationAdmin(admin.ModelAdmin):
             return {SUCCESS_FIELD: False, ERROR_FIELD: f"Failed to {operation_name} {rule}: {e}"}
 
     def _handle_operation_results(
-        self, request: HttpRequest, operation_name: str, results: Dict[str, Any], dry_run: bool
+        self, request: HttpRequest, operation_name: str, results: dict[str, Any], dry_run: bool
     ) -> None:
         """Process and display operation results to user."""
         applied_count = results["applied_count"]
@@ -280,7 +281,7 @@ class BaseAnonymizationAdmin(admin.ModelAdmin):
         message = f"Operation successful: {count} rules {action_verb}"
         messages.success(request, message)
 
-    def _show_error_summary(self, request: HttpRequest, operation_name: str, errors: List[str]) -> None:
+    def _show_error_summary(self, request: HttpRequest, operation_name: str, errors: list[str]) -> None:
         """Display formatted error summary."""
         error_summary = f"{ADMIN_ERROR_EMOJI} Failed to {operation_name} {len(errors)} rules:"
 
@@ -295,7 +296,7 @@ class BaseAnonymizationAdmin(admin.ModelAdmin):
         messages.error(request, error_summary)
 
     def _log_operation(
-        self, request: HttpRequest, operation_name: str, rules: QuerySet, results: Dict[str, Any], dry_run: bool
+        self, request: HttpRequest, operation_name: str, rules: QuerySet, results: dict[str, Any], dry_run: bool
     ) -> None:
         """Log the operation for audit trail."""
         username = getattr(request.user, "username", "")

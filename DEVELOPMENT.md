@@ -83,7 +83,7 @@ make type-check
 The project uses comprehensive ruff configuration in `pyproject.toml`:
 
 - **Line length**: 120 characters
-- **Target Python**: 3.8+
+- **Target Python**: 3.11+
 - **Enabled rules**: pycodestyle, pyflakes, isort, bugbear, comprehensions, pyupgrade, naming, security, and more
 - **Per-file ignores**: Different rules for tests, migrations, and example code
 
