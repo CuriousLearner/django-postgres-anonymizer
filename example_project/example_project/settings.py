@@ -81,7 +81,7 @@ DATABASES = {
     "default": {
         "ENGINE": os.environ.get("DB_ENGINE", "django.db.backends.postgresql"),
         "NAME": os.environ.get("DB_NAME", "postgres_anon_example"),
-        "USER": os.environ.get("DB_USER", "sanyamkhurana"),
+        "USER": os.environ.get("DB_USER", "postgres"),
         "PASSWORD": os.environ.get("DB_PASSWORD", ""),
         "HOST": os.environ.get("DB_HOST", "localhost"),
         "PORT": os.environ.get("DB_PORT", "5432"),
@@ -125,18 +125,6 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-# Django REST Framework
-REST_FRAMEWORK = {
-    "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework.authentication.SessionAuthentication",
-    ],
-    "DEFAULT_PERMISSION_CLASSES": [
-        "rest_framework.permissions.IsAuthenticated",
-    ],
-    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
-    "PAGE_SIZE": 20,
-}
-
 # Django PostgreSQL Anonymizer Settings
 POSTGRES_ANON = {
     "ENABLED": os.getenv("ANON_ENABLED", "True").lower() in ("true", "1", "yes"),
@@ -175,16 +163,10 @@ LOGGING = {
             "class": "logging.StreamHandler",
             "formatter": "verbose",
         },
-        "file": {
-            "level": os.getenv("LOG_LEVEL", "INFO"),
-            "class": "logging.FileHandler",
-            "filename": BASE_DIR / "logs" / "django_postgres_anon.log",
-            "formatter": "verbose",
-        },
     },
     "loggers": {
         "django_postgres_anon": {
-            "handlers": ["console", "file"],
+            "handlers": ["console"],
             "level": os.getenv("LOG_LEVEL", "INFO"),
             "propagate": True,
         },

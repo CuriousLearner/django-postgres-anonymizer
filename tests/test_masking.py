@@ -4,11 +4,13 @@ The session fixture in conftest.py installs the anon extension in the test datab
 enables transparent dynamic masking, so these tests check what users actually see.
 """
 
+import re
 import shutil
 from io import StringIO
 
 import pytest
 import yaml
+from asgiref.sync import async_to_sync, sync_to_async
 from django.contrib.auth.models import Group, User
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.management import call_command
@@ -16,7 +18,8 @@ from django.db import DatabaseError, connection, connections
 from django.http import HttpResponse, StreamingHttpResponse
 from django.template import engines
 from django.template.response import TemplateResponse
-from django.test import RequestFactory
+from django.test import AsyncClient, Client, RequestFactory
+from django.urls import path
 from django.views import View
 
 from django_postgres_anon import get_available_presets, get_preset_path
@@ -26,7 +29,7 @@ from django_postgres_anon.decorators import use_anonymized_data
 from django_postgres_anon.exceptions import AnonymizationError
 from django_postgres_anon.middleware import AnonRoleMiddleware
 from django_postgres_anon.mixins import AnonymizedDataMixin
-from django_postgres_anon.models import MaskedRole, MaskingRule
+from django_postgres_anon.models import MaskedRole, MaskingLog, MaskingRule
 from django_postgres_anon.utils import apply_rules, create_masked_role, validate_function_syntax
 
 REAL_EMAIL = "alice@real.example"
@@ -246,6 +249,37 @@ def test_middleware_runs_view_once_when_it_raises_a_database_error(email_rule, m
     assert len(calls) == 1
 
 
+# Requests through Django's WSGI and ASGI handlers
+
+
+async def async_email_view(request):
+    return HttpResponse(await sync_to_async(read)())
+
+
+urlpatterns = [path("sync/", lambda request: HttpResponse(read())), path("async/", async_email_view)]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_requests_through_django_handlers_are_masked(settings):
+    """The full middleware stack masks sync and async views under both WSGI and ASGI"""
+    settings.ROOT_URLCONF = __name__
+    create_people_table()
+    user = User.objects.create_user("handler_user")
+    user.groups.add(Group.objects.create(name="view_masked_data"))
+    wsgi, asgi = Client(), AsyncClient()
+    wsgi.force_login(user)
+    async_to_sync(asgi.aforce_login)(user)
+
+    try:
+        bodies = [wsgi.get(url).content for url in ("/sync/", "/async/")]
+        bodies += [async_to_sync(asgi.get)(url).content for url in ("/sync/", "/async/")]
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("DROP TABLE people")
+
+    assert all(body and body.decode() != REAL_EMAIL for body in bodies), bodies
+
+
 # Response bodies produced after the view returns
 
 
@@ -403,6 +437,57 @@ def test_anon_init_enables_dynamic_masking_for_new_connections(db):
         assert "anon.transparent_dynamic_masking=on" in cursor.fetchone()[0]
 
 
+def masked_column_count():
+    out = StringIO()
+    call_command("anon_status", stdout=out)
+    return int(re.search(r"Masked columns: (\d+)", out.getvalue()).group(1))
+
+
+def test_anon_status_counts_masked_columns_only(email_rule):
+    """The extension labels its own schemas and functions too; only masked columns count"""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT count(*) FROM pg_seclabel WHERE provider = 'anon'")
+        all_anon_labels = cursor.fetchone()[0]
+    before = masked_column_count()
+    assert before < all_anon_labels
+
+    apply_rules(
+        [MaskingRule.objects.create(table_name="people", column_name="card", function_expr="anon.random_string(4)")]
+    )
+
+    assert masked_column_count() == before + 1
+
+
+def test_anon_drop_removes_exactly_the_masked_columns(email_rule):
+    with connection.cursor() as cursor:
+        # A same-named table in another schema used to make the label query fail
+        cursor.execute("CREATE SCHEMA other_schema")
+        cursor.execute("CREATE TABLE other_schema.people (email text)")
+    out = StringIO()
+
+    call_command("anon_drop", "--table", "people", "--confirm", stdout=out)
+
+    assert "Security labels removed: 1" in out.getvalue()
+    assert column_label("people", "email") is None
+
+
+def test_anon_drop_finds_labels_outside_the_public_schema(db):
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE SCHEMA billing")
+        cursor.execute("CREATE TABLE billing.customers (ssn text)")
+    apply_rules(
+        [
+            MaskingRule.objects.create(
+                table_name="billing.customers", column_name="ssn", function_expr="anon.random_string(9)"
+            )
+        ]
+    )
+
+    call_command("anon_drop", "--confirm", stdout=StringIO())
+
+    assert column_label("billing.customers", "ssn") is None
+
+
 @pytest.mark.django_db(transaction=True)
 def test_anon_dump_writes_masked_data(tmp_path):
     if not shutil.which("pg_dump"):
@@ -417,6 +502,7 @@ def test_anon_dump_writes_masked_data(tmp_path):
             cursor.execute("DROP TABLE people")
 
     dump = output.read_text()
+    assert MaskingLog.objects.get(operation="dump").success is True
     assert "COPY public.people" in dump
     assert REAL_EMAIL not in dump
     assert REAL_CARD in dump  # unmasked columns are dumped as-is

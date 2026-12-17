@@ -5,10 +5,12 @@ Sample views demonstrating django-postgres-anonymizer usage
 import logging
 import random
 from datetime import datetime, timedelta
+from io import StringIO
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.contrib.auth.models import User
+from django.core.management import call_command
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.http import HttpRequest, HttpResponse
@@ -273,11 +275,10 @@ def anonymization_demo(request: HttpRequest) -> HttpResponse:
             preset_name = request.POST.get("preset_name")
             if preset_name:
                 try:
-                    from django_postgres_anon import get_preset_path
-
-                    preset_path = get_preset_path(preset_name)
-                    _preset, rules_created = MaskingPreset.load_from_yaml(preset_path, f"{preset_name}_demo")
-                    messages.success(request, f'Loaded preset "{preset_name}" with {rules_created} rules')
+                    demo_preset = f"{preset_name}_demo"
+                    call_command("anon_load_yaml", preset_name, preset_name=demo_preset, stdout=StringIO())
+                    rules_count = MaskingPreset.objects.get(name=demo_preset).rules.count()
+                    messages.success(request, f'Loaded preset "{preset_name}" with {rules_count} rules')
                 except Exception as e:
                     messages.error(request, f"Error loading preset: {e!s}")
 

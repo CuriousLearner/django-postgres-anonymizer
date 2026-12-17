@@ -3,6 +3,7 @@
 These tests verify management command behavior with actual database operations.
 """
 
+import shutil
 import tempfile
 from io import StringIO
 from pathlib import Path
@@ -25,7 +26,8 @@ def clean_anon_state():
     MaskingRule.objects.all().delete()
     MaskingLog.objects.all().delete()
     yield
-    # Clean up after test
+    # Clean up after test, including security labels that transactional tests committed
+    call_command("anon_drop", "--confirm", stdout=StringIO())
     MaskingRule.objects.all().delete()
     MaskingLog.objects.all().delete()
 
@@ -41,13 +43,7 @@ def test_user():
 @pytest.fixture
 def initialized_extension(clean_anon_state):
     """Ensure anon extension is initialized"""
-    try:
-        call_command("anon_init", "--force")
-        yield
-    except CommandError as e:
-        if "extension" in str(e).lower():
-            pytest.skip(f"PostgreSQL anon extension not available: {e}")
-        raise
+    call_command("anon_init", "--force", stdout=StringIO())
 
 
 class TestAnonInitCommand:
@@ -58,36 +54,25 @@ class TestAnonInitCommand:
         """Command installs and initializes the anon extension"""
         out = StringIO()
 
-        try:
-            call_command("anon_init", "--force", stdout=out)
-            output = out.getvalue()
+        call_command("anon_init", "--force", stdout=out)
+        output = out.getvalue()
 
-            assert "✅ Anonymizer initialized successfully!" in output
-            assert "Version:" in output
+        assert "✅ Anonymizer initialized successfully!" in output
+        assert "Version:" in output
 
-            # Verify extension is now available
-            assert validate_anon_extension() is True
+        # Verify extension is now available
+        assert validate_anon_extension() is True
 
-            # Verify log created
-            log = MaskingLog.objects.filter(operation="init", success=True).first()
-            assert log is not None
-            assert "version" in log.details
-
-        except CommandError as e:
-            if "extension" in str(e).lower():
-                pytest.skip(f"PostgreSQL anon extension not available: {e}")
-            raise
+        # Verify log created
+        log = MaskingLog.objects.filter(operation="init", success=True).first()
+        assert log is not None
+        assert "version" in log.details
 
     @pytest.mark.django_db(transaction=True)
     def test_init_already_exists(self, clean_anon_state):
         """Command handles case when extension already exists"""
         # First initialization
-        try:
-            call_command("anon_init", "--force")
-        except CommandError as e:
-            if "extension" in str(e).lower():
-                pytest.skip(f"PostgreSQL anon extension not available: {e}")
-            raise
+        call_command("anon_init", "--force", stdout=StringIO())
 
         # Second initialization without force
         out = StringIO()
@@ -305,50 +290,22 @@ class TestAnonDumpCommand:
     """Test anon_dump command with real database dumping"""
 
     @pytest.mark.django_db(transaction=True)
-    def test_dump_with_anonymization(self, initialized_extension, test_user):
+    def test_dump_with_anonymization(self, initialized_extension, test_user, tmp_path):
         """Create anonymized database dump"""
-        # Create and apply anonymization rules
+        if not shutil.which("pg_dump"):
+            pytest.skip("pg_dump is not installed")
         baker.make(
             MaskingRule, table_name="auth_user", column_name="email", function_expr="anon.fake_email()", enabled=True
         )
+        call_command("anon_apply", stdout=StringIO())
+        dump_file = tmp_path / "dump.sql"
+        out = StringIO()
 
-        # Apply the rule
-        call_command("anon_apply")
+        call_command("anon_dump", str(dump_file), stdout=out)
 
-        with tempfile.NamedTemporaryFile(suffix=".sql", delete=False) as f:
-            dump_file = f.name
-
-        try:
-            out = StringIO()
-            # The dump command may fail due to pg_dump compatibility or authentication issues
-            # We expect it to handle masking rule application but may fail on actual pg_dump
-            try:
-                call_command("anon_dump", dump_file, stdout=out)
-                output = out.getvalue()
-
-                # Check that masking rules were applied successfully
-                assert "Applied rule" in output or "masking rules applied" in output.lower()
-
-                # If file was created, verify it has content
-                if Path(dump_file).exists():
-                    assert Path(dump_file).stat().st_size > 0
-
-                    # Verify log created
-                    log = MaskingLog.objects.filter(operation="dump").first()
-                    if log:
-                        assert log.details.get("anonymized") is True
-
-            except CommandError as e:
-                # Expected failures due to pg_dump compatibility or role permissions
-                error_msg = str(e)
-                if any(x in error_msg.lower() for x in ["pg_dump", "authentication", "role", "permission"]):
-                    pytest.skip(f"pg_dump compatibility issue: {e}")
-                else:
-                    # Re-raise unexpected errors
-                    raise
-
-        finally:
-            Path(dump_file).unlink(missing_ok=True)
+        assert "All masking rules applied successfully" in out.getvalue()
+        assert test_user.email not in dump_file.read_text()
+        assert MaskingLog.objects.get(operation="dump").details["anonymized"] is True
 
     @pytest.mark.django_db(transaction=True)
     def test_dump_refuses_without_rules(self, initialized_extension, test_user, tmp_path):
@@ -421,6 +378,8 @@ class TestCommandIntegration:
     @pytest.mark.django_db(transaction=True)
     def test_full_anonymization_workflow(self, clean_anon_state, test_user):
         """Test complete workflow: init -> load -> apply -> dump -> drop"""
+        if not shutil.which("pg_dump"):
+            pytest.skip("pg_dump is not installed")
         # Step 1: Initialize
         call_command("anon_init", "--force")
 
@@ -448,26 +407,15 @@ class TestCommandIntegration:
             out = StringIO()
             call_command("anon_status", stdout=out)
             output = out.getvalue()
-            assert "Applied 1" in output or "1 rules" in output
+            assert "auth_user: 1 rules" in output
 
-            # Step 6: Create dump (may fail due to pg_dump availability)
+            # Step 6: Create dump
             with tempfile.NamedTemporaryFile(suffix=".sql", delete=False) as dump_f:
                 dump_file = dump_f.name
 
             try:
-                # Try dump but don't fail test if pg_dump not available
-                try:
-                    call_command("anon_dump", dump_file)
-                    if Path(dump_file).exists():
-                        assert Path(dump_file).stat().st_size > 0
-                except CommandError as e:
-                    error_msg = str(e).lower()
-                    if any(
-                        x in error_msg for x in ["pg_dump", "command not found", "authentication", "role", "permission"]
-                    ):
-                        pytest.skip(f"pg_dump compatibility issue: {e}")
-                    else:
-                        raise
+                call_command("anon_dump", dump_file, stdout=StringIO())
+                assert test_user.email not in Path(dump_file).read_text()
             finally:
                 Path(dump_file).unlink(missing_ok=True)
 

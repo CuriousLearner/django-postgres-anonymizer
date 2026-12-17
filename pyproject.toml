@@ -143,23 +143,6 @@ filterwarnings = [
     "ignore::PendingDeprecationWarning",
     "ignore::RuntimeWarning",
 ]
-markers = [
-    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
-    "integration: marks tests as integration tests requiring PostgreSQL with anon extension",
-    "requires_db: marks tests that require database access",
-    "requires_anon: marks tests that require PostgreSQL anonymizer extension",
-    "api: marks tests for REST API endpoints",
-    "middleware: marks tests for middleware functionality",
-    "commands: marks tests for management commands",
-    "models: marks tests for Django models",
-    "utils: marks tests for utility functions",
-    "security: marks tests for security-related functionality",
-    "performance: marks tests that measure performance",
-    "unit: marks tests as unit tests (isolated, fast)",
-    "functional: marks tests as functional tests (end-to-end behavior)",
-    "smoke: marks tests as smoke tests (basic functionality)",
-    "regression: marks tests that prevent regression of specific bugs",
-]
 
 # Bandit security linting configuration
 [tool.bandit]

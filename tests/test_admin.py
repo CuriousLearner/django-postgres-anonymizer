@@ -271,14 +271,9 @@ def test_admin_mark_for_application_action_provides_feedback(admin_setup):
     request.user = user
     add_messages_to_request(request)
 
-    # Try the action - should provide feedback regardless of implementation
-    try:
-        admin.mark_rules_for_application(request, queryset)
-        messages = list(get_messages(request))
-        assert len(messages) > 0  # Should provide some feedback
-    except AttributeError:
-        # Method might not exist - that's acceptable
-        pass
+    admin.mark_rules_for_application(request, queryset)
+
+    assert any("No enabled rules selected" in str(msg) for msg in get_messages(request))
 
 
 # Integration behavior tests

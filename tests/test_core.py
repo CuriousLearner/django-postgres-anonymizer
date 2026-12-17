@@ -107,39 +107,37 @@ class TestMaskingRuleBehavior:
         """Rules validate required fields and function syntax"""
         rule = MaskingRule(table_name="users", column_name="email", function_expr="anon.fake_email()")
 
-        # Should not raise validation error for valid data
-        try:
-            rule.clean()
-        except ValidationError:
-            pytest.fail("Valid rule should not raise ValidationError")
+        rule.clean()
 
-        # Test behavior with empty fields
         empty_rule = MaskingRule(table_name="", column_name="", function_expr="")
-        try:
+        with pytest.raises(ValidationError, match="Column name cannot be empty"):
             empty_rule.clean()
-        except ValidationError:
-            pass  # Expected for empty fields
 
-    @pytest.mark.django_db
     @pytest.mark.parametrize(
         "function_expr",
         [
             "anon.fake_email()",
             "anon.fake_first_name()",
-            "anon.fake_last_name()",
-            "anon.fake_phone()",
-            "anon.fake_company()",
-            'anon.partial({col}, 2, "***", 2)',
+            "anon.dummy_phone_number()",
+            "anon.partial({col}, 2, '***', 2)",
             "anon.hash({col})",
             "anon.noise({col}, 0.1)",
             "anon.random_string(10)",
             "anon.lorem_ipsum()",
         ],
     )
-    def test_anonymization_functions(self, function_expr):
-        """Common anonymization functions are supported"""
-        rule = baker.make(MaskingRule, function_expr=function_expr)
-        assert rule.function_expr == function_expr
+    def test_common_functions_pass_rule_validation(self, function_expr):
+        MaskingRule(table_name="users", column_name="email", function_expr=function_expr).clean()
+
+    def test_rule_validation_rejects_invalid_functions_unless_disabled(self, settings):
+        rule = MaskingRule(table_name="users", column_name="email", function_expr="DROP TABLE users")
+
+        with pytest.raises(ValidationError) as excinfo:
+            rule.clean()
+        assert "function_expr" in excinfo.value.message_dict
+
+        settings.POSTGRES_ANON = {**settings.POSTGRES_ANON, "VALIDATE_FUNCTIONS": False}
+        rule.clean()
 
 
 class TestMaskingPresetBehavior:
@@ -155,64 +153,6 @@ class TestMaskingPresetBehavior:
         assert preset.name == "Test Preset"
         assert preset.rules.count() == 1
         assert rule in preset.rules.all()
-
-    @pytest.mark.django_db
-    def test_preset_yaml_loading(self):
-        """Users can load presets from YAML configuration"""
-        import os
-        import tempfile
-
-        yaml_content = """- table: users
-  column: email
-  function: anon.fake_email()
-  enabled: true
-"""
-
-        # Create temporary YAML file
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-            f.write(yaml_content)
-            yaml_path = f.name
-
-        try:
-            preset, rules_created = MaskingPreset.load_from_yaml(yaml_path, preset_name="YAML Test")
-
-            assert preset.name == "YAML Test"
-            assert preset.rules.count() == 1
-            assert rules_created == 1
-
-            rule = preset.rules.first()
-            assert rule.table_name == "users"
-            assert rule.column_name == "email"
-        finally:
-            os.unlink(yaml_path)
-
-    @pytest.mark.django_db
-    def test_preset_yaml_loading_uses_filename_as_default_name(self):
-        """When no preset name provided, uses filename as preset name"""
-        import os
-        import tempfile
-
-        yaml_content = """- table: users
-  column: name
-  function: anon.fake_name()
-  enabled: true
-"""
-
-        # Create temporary YAML file with specific name
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False, prefix="my_preset_") as f:
-            f.write(yaml_content)
-            yaml_path = f.name
-
-        try:
-            # Don't provide preset_name - should use filename
-            preset, _rules_created = MaskingPreset.load_from_yaml(yaml_path)
-
-            # Should use the filename (without extension) as preset name
-            expected_name = os.path.splitext(os.path.basename(yaml_path))[0]
-            assert preset.name == expected_name
-            assert "my_preset_" in preset.name
-        finally:
-            os.unlink(yaml_path)
 
     @pytest.mark.django_db
     def test_preset_string_representation(self):

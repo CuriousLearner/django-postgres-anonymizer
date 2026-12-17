@@ -1,11 +1,16 @@
 import logging
 
 from django.core.management.base import BaseCommand, CommandError
-from django.db import connection
+from django.db import connection, transaction
 from django.db.models import Count
 
 from django_postgres_anon.models import MaskedRole, MaskingPreset, MaskingRule
-from django_postgres_anon.utils import create_operation_log, generate_remove_anonymization_sql, validate_anon_extension
+from django_postgres_anon.utils import (
+    _table_ref,
+    create_operation_log,
+    generate_remove_anonymization_sql,
+    validate_anon_extension,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -34,15 +39,10 @@ class Command(BaseCommand):
         if options["column"] and not options["table"]:
             raise CommandError("--column requires --table to be specified")
 
-        # Check if confirmation is required
-        if not options["force"] and not options["dry_run"]:
-            # For dangerous operations, require explicit confirmation
-            if not options["confirm"]:
-                # When no --confirm is provided, require interactive confirmation or error
-                if options["remove_extension"] or options["remove_data"] or not options["table"]:
-                    raise CommandError("This action requires confirmation. Use --confirm or --force to proceed.")
-                else:
-                    self._confirm_operation(options)
+        # Database-wide removal, data removal and dropping the extension need explicit confirmation
+        dangerous = options["remove_extension"] or options["remove_data"] or not options["table"]
+        if dangerous and not (options["force"] or options["confirm"] or options["dry_run"]):
+            raise CommandError("This action requires confirmation. Use --confirm or --force to proceed.")
 
         self.stdout.write("🗑️ Starting anonymization removal...")
 
@@ -95,28 +95,6 @@ class Command(BaseCommand):
             create_operation_log(operation="drop", success=False, error_message=str(e))
             raise CommandError(f"Failed to remove anonymization: {e}")
 
-    def _confirm_operation(self, options):
-        """Confirm dangerous operations"""
-        warnings = []
-
-        if options["remove_extension"]:
-            warnings.append("⚠️ DANGEROUS: This will remove the PostgreSQL Anonymizer extension entirely!")
-
-        if options["remove_data"]:
-            warnings.append("⚠️ This will permanently delete masking rules and presets from Django")
-
-        if not options["table"]:
-            warnings.append("⚠️ This will remove ALL anonymization from the database")
-
-        if warnings:
-            self.stdout.write(self.style.ERROR("WARNING:"))
-            for warning in warnings:
-                self.stdout.write(f"  {warning}")
-
-            response = input("\nAre you sure you want to continue? Type 'yes' to confirm: ")
-            if response.lower() != "yes":
-                raise CommandError("Operation cancelled")
-
     def _remove_security_labels(self, options, errors):
         """Remove SECURITY LABEL statements from database columns"""
         removed_labels = []
@@ -126,43 +104,25 @@ class Command(BaseCommand):
 
         try:
             with connection.cursor() as cursor:
-                # Get all columns with anon labels
+                # Get masked columns
                 if options["table"] and options["column"]:
                     # Specific column
                     table_column_pairs = [(options["table"], options["column"])]
-                elif options["table"]:
-                    # All columns in specific table
-                    cursor.execute(
-                        """
-                        SELECT t.tablename, c.column_name
-                        FROM pg_catalog.pg_tables t
-                        JOIN information_schema.columns c ON c.table_name = t.tablename
-                        JOIN pg_catalog.pg_seclabels s ON s.objoid = (
-                            SELECT c.oid FROM pg_catalog.pg_class c
-                            WHERE c.relname = t.tablename
-                        )
-                        WHERE t.schemaname = 'public'
-                        AND t.tablename = %s
-                        AND s.provider = 'anon'
-                    """,
-                        [options["table"]],
-                    )
-                    table_column_pairs = cursor.fetchall()
                 else:
-                    # All columns with anon labels
-                    cursor.execute(
-                        """
-                        SELECT t.tablename, c.column_name
-                        FROM pg_catalog.pg_tables t
-                        JOIN information_schema.columns c ON c.table_name = t.tablename
-                        JOIN pg_catalog.pg_seclabels s ON s.objoid = (
-                            SELECT c.oid FROM pg_catalog.pg_class c
-                            WHERE c.relname = t.tablename
-                        )
-                        WHERE t.schemaname = 'public'
-                        AND s.provider = 'anon'
+                    # Every column label (the extension also labels its own schemas and functions)
+                    query = """
+                        SELECT n.nspname || '.' || c.relname, a.attname
+                        FROM pg_seclabel l
+                        JOIN pg_class c ON c.oid = l.objoid
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        JOIN pg_attribute a ON a.attrelid = l.objoid AND a.attnum = l.objsubid
+                        WHERE l.provider = 'anon' AND l.classoid = 'pg_class'::regclass AND l.objsubid > 0
                     """
-                    )
+                    params = []
+                    if options["table"]:
+                        query += " AND l.objoid = to_regclass(%s)"
+                        params.append(_table_ref(options["table"]))
+                    cursor.execute(query, params)
                     table_column_pairs = cursor.fetchall()
 
                 # Remove labels
@@ -173,7 +133,9 @@ class Command(BaseCommand):
                         if options["dry_run"]:
                             self.stdout.write(f"Would remove: {table_name}.{column_name}")
                         else:
-                            cursor.execute(sql)
+                            # Savepoint: one failed removal must not abort the caller's transaction
+                            with transaction.atomic():
+                                cursor.execute(sql)
                             removed_labels.append(f"{table_name}.{column_name}")
                             self.stdout.write(f"✅ Removed label: {table_name}.{column_name}")
 

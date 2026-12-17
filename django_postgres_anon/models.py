@@ -1,13 +1,13 @@
 import logging
-import os
 
-import yaml
+from django.core.exceptions import ValidationError
 from django.db import DatabaseError, connection, models, transaction
 from django.db.models.signals import post_save, pre_save
 from django.dispatch import receiver
 from django.utils import timezone
 
-from django_postgres_anon.utils import generate_remove_anonymization_sql, quote_ident
+from django_postgres_anon.config import get_anon_setting
+from django_postgres_anon.utils import generate_remove_anonymization_sql, quote_ident, validate_function_syntax
 
 
 class MaskingRule(models.Model):
@@ -44,9 +44,10 @@ class MaskingRule(models.Model):
         """Validate the masking rule"""
         # Check for problematic column names that could cause SQL issues
         if not self.column_name or not self.column_name.strip():
-            from django.core.exceptions import ValidationError
-
             raise ValidationError("Column name cannot be empty or whitespace only")
+        # Same check as loading and applying rules, so the admin form rejects what apply would refuse
+        if get_anon_setting("VALIDATE_FUNCTIONS") and not validate_function_syntax(self.function_expr):
+            raise ValidationError({"function_expr": "Invalid anonymization function expression"})
 
     def get_rendered_function(self) -> str:
         """Get function expression with {col} placeholder replaced"""
@@ -62,9 +63,6 @@ class MaskedRole(models.Model):
     """Database roles for dynamic masking"""
 
     role_name = models.CharField(max_length=64, unique=True, default="masked_reader")
-    inherits_from = models.CharField(
-        max_length=64, default="postgres", help_text="Parent role to inherit permissions from"
-    )
     is_applied = models.BooleanField(default=False)
     description = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -84,6 +82,8 @@ class MaskingPreset(models.Model):
         ("ecommerce", "E-commerce"),
         ("finance", "Financial Data"),
         ("healthcare", "Healthcare/Medical"),
+        ("education", "Education"),
+        ("social_media", "Social Media"),
         ("custom", "Custom"),
     ]
 
@@ -100,38 +100,6 @@ class MaskingPreset(models.Model):
     class Meta:
         ordering = ["name"]
 
-    @classmethod
-    def load_from_yaml(cls, yaml_path: str, preset_name: str | None = None) -> tuple["MaskingPreset", int]:
-        """Load rules from YAML file and create preset"""
-        with open(yaml_path) as f:
-            data = yaml.safe_load(f)
-
-        if not preset_name:
-            preset_name = os.path.splitext(os.path.basename(yaml_path))[0]
-
-        preset, _created = cls.objects.get_or_create(
-            name=preset_name, defaults={"description": f"Loaded from {yaml_path}"}
-        )
-
-        rules_created = 0
-        for rule_data in data:
-            rule, rule_created = MaskingRule.objects.update_or_create(
-                table_name=rule_data["table"],
-                column_name=rule_data["column"],
-                defaults={
-                    "function_expr": rule_data["function"],
-                    "enabled": rule_data.get("enabled", True),
-                    "notes": rule_data.get("notes", ""),
-                    "depends_on_unique": rule_data.get("depends_on_unique", False),
-                    "performance_heavy": rule_data.get("performance_heavy", False),
-                },
-            )
-            preset.rules.add(rule)
-            if rule_created:
-                rules_created += 1
-
-        return preset, rules_created
-
 
 class MaskingLog(models.Model):
     """Log of anonymization operations"""
@@ -141,8 +109,8 @@ class MaskingLog(models.Model):
         ("apply", "Rules Applied"),
         ("drop", "Rules Dropped"),
         ("dump", "Anonymous Dump Created"),
-        ("static_mask", "Static Masking Applied"),
-        ("role_create", "Masked Role Created"),
+        ("validate", "Rules Validated"),
+        ("load_yaml", "Rules Loaded from YAML"),
     ]
 
     operation = models.CharField(max_length=20, choices=OPERATION_CHOICES)

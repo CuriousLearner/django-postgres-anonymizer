@@ -60,7 +60,8 @@ class Command(BaseCommand):
         cursor.execute("SELECT 1 FROM pg_settings WHERE name = 'anon.transparent_dynamic_masking'")
         if cursor.fetchone() is None:
             raise CommandError(
-                "The anon library is not loaded. Add 'anon' to shared_preload_libraries and restart PostgreSQL."
+                "The anon library is not loaded. Add 'anon' to shared_preload_libraries (then restart PostgreSQL) "
+                "or session_preload_libraries."
             )
         cursor.execute("SELECT current_database()")
         database = cursor.fetchone()[0]
