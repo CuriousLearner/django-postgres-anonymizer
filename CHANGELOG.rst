@@ -6,95 +6,102 @@ All notable changes to this project will be documented in this file.
 The format is based on `Keep a Changelog <https://keepachangelog.com/en/1.0.0/>`_,
 and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0.html>`_.
 
-Unreleased
-----------
+0.1.0b2 - 2026-12-18
+--------------------
+
+⚠️ **Beta Release** - Dynamic masking did not mask data in 0.1.0b1 and the published wheel was missing
+the ``anon_*`` commands and migrations. Upgrade before relying on either.
+
+**Upgrade notes**
+
+* Load the ``anon`` library through ``shared_preload_libraries`` or ``session_preload_libraries``, then
+  run ``python manage.py migrate`` and ``python manage.py anon_init`` as a database superuser
+* Run ``ALTER ROLE masked_reader NOLOGIN`` for masked roles created by 0.1.0b1. Roles that can log in are
+  no longer set up automatically
+* Masked access now raises ``AnonymizationError`` (a 500 from the middleware) when masking can't be
+  guaranteed, instead of returning real data
+* ``psycopg2-binary`` is no longer a dependency: install the PostgreSQL driver your project uses
+  (psycopg 3 is recommended)
+* If the application connects as a regular user, see the production guide for the one-time setup a
+  superuser runs
 
 **Fixed**
 
-* Built wheels now include the ``management`` and ``migrations`` packages. The 0.1.0b1 wheel shipped
-  without them, so the ``anon_*`` commands and the app's tables were missing after ``pip install``
-* Masked access now masks data with PostgreSQL Anonymizer 2.0+. The middleware, ``anonymized_data()``,
+* Built wheels include the ``management`` and ``migrations`` packages. The 0.1.0b1 wheel shipped without
+  them, so the ``anon_*`` commands and the app's tables were missing after ``pip install``
+* Masked access masks data with PostgreSQL Anonymizer 2.0+. The middleware, ``anonymized_data()``,
   ``@use_anonymized_data`` and ``AnonymizedDataMixin`` returned real data the first time a role was used
-  (the role was created but never switched to) and failed with permission errors afterwards. Masked roles
-  are now labeled ``MASKED`` and granted ``pg_read_all_data``, and ``anon_init`` turns on
+  (the role was created but never switched to) and failed with permission errors afterwards. Masked
+  roles are now labeled ``MASKED`` and granted ``pg_read_all_data``, and ``anon_init`` turns on
   ``anon.transparent_dynamic_masking`` for the database
-* Masked access raises ``AnonymizationError`` when masking cannot be guaranteed instead of continuing with
-  real data, and the middleware no longer runs a view twice when it raises a database error
-* Nested ``anonymized_data()`` blocks restore the previous role, so the outer block stays masked
+* Masked access raises ``AnonymizationError`` whenever masking can't be guaranteed: masking inactive, a
+  role that isn't set up, a query on another database alias, async views, generators and async
+  streaming responses. The middleware no longer runs a view twice after a database error, and raises
+  ``ImproperlyConfigured`` when it runs before ``AuthenticationMiddleware``
+* Masked blocks run in a transaction and switch roles with ``SET LOCAL ROLE``, so the role never outlives
+  the block, including behind transaction-mode connection poolers and with psycopg server-side binding.
+  Nested blocks restore the previous role, so the outer block stays masked
 * Template responses and streaming bodies from masked views are produced as the masked role. With
   ``AnonymizedDataMixin`` on a ``ListView``, Django rendered the template after ``dispatch()`` returned,
-  so the page showed real data; a ``StreamingHttpResponse`` streamed real data the same way. Async
-  streaming responses are refused for masked users
-* ``AnonRoleMiddleware`` raises ``ImproperlyConfigured`` when it runs before ``AuthenticationMiddleware``,
-  instead of silently masking nobody
-* Masked blocks run in a transaction and switch roles with ``SET LOCAL ROLE``, so the role never outlives
-  the block, including behind transaction-mode connection poolers and with psycopg server-side binding
-* Queries on database aliases other than ``default`` inside a masked block raise ``AnonymizationError``
-  instead of returning real data, and async views and generators are refused for the same reason
-* The masking check reads ``pg_settings``, so a server that doesn't load the ``anon`` library (through
-  ``shared_preload_libraries`` or ``session_preload_libraries``) is reported instead of passing with an
-  inactive setting, and ``anon_init`` refuses to run there
+  so the page showed real data; a ``StreamingHttpResponse`` streamed real data the same way
+* The masking check reads ``pg_settings``, so a server that doesn't load the ``anon`` library is reported
+  instead of passing with an inactive setting, and ``anon_init`` refuses to run there
 * ``create_masked_role()`` refuses roles that can log in, superusers and the connected user, and
   serializes concurrent creation of the same role
-* ``anon_validate --fix`` resolves schema-qualified table names, so it no longer disables valid rules and
-  removes their masking
-* ``anon_apply`` exits non-zero when a rule fails, and ``anon_dump`` refuses to run without enabled rules
-  instead of writing a dump of real data
-* ``anon_status`` reports masked columns instead of counting the extension's own labels on its schemas
-  and functions (about 90) as applied rules
-* ``anon_drop`` removes exactly the masked columns. It used to target every column of a labeled table,
-  once per label, fail when another schema had a table with the same name, and miss tables outside
-  ``public``. Each removal runs in its own savepoint
-* The admin rule form validates the function expression, as loading and applying rules already did
-* The example project starts on a fresh clone and defaults to the ``postgres`` database user, and the
-  Docker development setup works with PostgreSQL 18 images and ships a matching ``pg_dump``
 * Rule SQL quotes identifiers and escapes the masking expression. Expressions with string arguments such
   as ``anon.random_date_between('1985-01-01', '2010-12-31')`` failed to apply, and quotes in rule fields
   could inject SQL
 * Presets used 26 functions the extension does not provide (for example ``anon.fake_phone()`` and
   ``anon.fake_ssn()``), so masked queries on those columns failed. They now use existing functions
-* ``anon_dump`` connects as the configured database user and reads through the masked role with
-  ``pg_dump --role``, uses ``DEFAULT_MASKED_ROLE`` from ``POSTGRES_ANON`` and renders ``{col}`` in rules.
-  It used to fail authenticating as the masked role
 * The admin applies each rule in its own savepoint, so one failing rule no longer rolls back the others
   while they are reported as applied. Actions that change rules or the database require the change
-  permission
+  permission, and the rule form validates the function expression
 * Disabling a rule removes its security label in every environment, including when pytest is installed
+* ``anon_dump`` connects as the configured database user and reads through the masked role with
+  ``pg_dump --role``; it used to fail authenticating as the masked role. It uses ``DEFAULT_MASKED_ROLE``
+  from ``POSTGRES_ANON``, renders ``{col}`` in rules, and refuses to run without enabled rules instead of
+  writing a dump of real data
+* ``anon_apply`` exits non-zero when a rule fails
+* ``anon_validate --fix`` resolves schema-qualified table names, so it no longer disables valid rules and
+  removes their masking
+* ``anon_status`` reports masked columns instead of counting the extension's own labels on its schemas
+  and functions (about 90) as applied rules
+* ``anon_drop`` removes exactly the masked columns. It used to target every column of a labeled table,
+  once per label, fail when another schema had a table with the same name, and miss tables outside
+  ``public``
 * ``anon_load_yaml --disable-existing`` no longer disables the rules being loaded and removes the labels
   of the rules it disables, and ``--preset-name`` takes precedence over the name in the file
 * ``ENABLE_LOGGING`` applies to every command, and ``VALIDATE_FUNCTIONS`` is honoured by ``anon_load_yaml``,
   ``anon_apply``, ``anon_dump`` and the admin
 * ``from django_postgres_anon import *`` no longer raises ``AttributeError``
+* The example project starts on a fresh clone, and the Docker development setup works with PostgreSQL 18
+  images and ships a matching ``pg_dump``
 
 **Changed**
 
 * Require Python 3.11+ and Django 5.2+ (dropped end-of-life Python 3.8 to 3.10 and Django 3.2 to 5.1)
-* Test against Python 3.11 to 3.15 and Django 5.2, 6.0 and 6.1
-* ``psycopg2-binary`` is no longer a dependency. Install the PostgreSQL driver your project uses
-  (psycopg 3 is recommended)
-* ``pip-audit`` replaces the deprecated ``safety check`` for dependency audits
+* Tested against Python 3.11 to 3.15, Django 5.2, 6.0 and 6.1, and PostgreSQL Anonymizer 2.0 and 3.4
+* Masked roles are created without ``LOGIN``
 * ``MaskingLog`` records ``validate`` and ``load_yaml`` operations, the unused ``static_mask`` and
   ``role_create`` types are gone, and presets can be typed ``education`` or ``social_media``
   (migration ``0002``)
-* Masked roles are created without ``LOGIN``. Roles created by 0.1.0b1 can log in, so the package no
-  longer sets them up: run ``ALTER ROLE masked_reader NOLOGIN`` (or drop the role) and ``anon_init``
-  after upgrading
+* ``pip-audit`` replaces the deprecated ``safety check`` for dependency audits
 * Upgraded pre-commit hooks, GitHub Actions and documentation dependencies
 
 **Removed**
 
-* Unused black, isort, flake8 and mypy configuration (Ruff covers linting and formatting)
-* ``requirements.txt``. Install development dependencies with ``pip install -e ".[dev]"``
-* ``anon_apply --force`` and ``anon_load_yaml --validate``, which had no effect
+* ``MaskedRole.inherits_from``, which was never used and defaulted to the ``postgres`` superuser
+* ``MaskingPreset.load_from_yaml()``. Use ``anon_load_yaml``, which also validates functions
+* ``anon_apply --force`` and ``anon_load_yaml --validate``, which had no effect, and ``anon_drop``'s
+  interactive prompt, which could not be reached
 * The undocumented ``ANON_AUTO_INIT`` setting, which ran ``anon_init`` from ``AppConfig.ready()``
 * ``check_dependencies()``, ``get_version()``, ``get_version_info()``, ``version_info`` and
   ``PACKAGE_CONFIG``. Package metadata already enforces the Python and Django versions
-* ``MaskedRole.inherits_from``, which was never used and defaulted to the ``postgres`` superuser
-* ``MaskingPreset.load_from_yaml()``. Use ``anon_load_yaml``, which also validates functions
-* ``anon_drop``'s interactive prompt, which could not be reached
 * ``utils.reset_role()``, ``utils.get_database_connection_params()``, ``utils.get_anon_extension_info()``,
   the ``inherit_from`` argument of ``create_masked_role()``, and the never-raised
   ``AnonymizationValidationError`` and ``AnonymizationDatabaseError``
+* Unused black, isort, flake8 and mypy configuration (Ruff covers linting and formatting) and
+  ``requirements.txt``. Install development dependencies with ``pip install -e ".[dev]"``
 
 0.1.0b1 - 2025-10-05
 --------------------
