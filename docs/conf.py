@@ -23,7 +23,7 @@ django.setup()
 project = "Django PostgreSQL Anonymizer"
 copyright_text = "2025, Sanyam Khurana"
 author = "Sanyam Khurana"
-release = "0.1.0b1"
+release = "0.1.0b2"
 version = "0.1.0"
 
 # Sphinx expects 'copyright' variable
