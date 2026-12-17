@@ -177,7 +177,7 @@ class MaskingRuleAdmin(admin.ModelAdmin):
 
 @admin.register(MaskedRole)
 class MaskedRoleAdmin(admin.ModelAdmin):
-    list_display = ("role_name", "inherits_from", "is_applied", "created_at")
+    list_display = ("role_name", "is_applied", "created_at")
     list_filter = ("is_applied",)
     readonly_fields = ("created_at",)
 
@@ -274,7 +274,7 @@ class MaskingLogAdmin(admin.ModelAdmin):
     def operation_display(self, obj: MaskingLog) -> str:
         """Display operation with appropriate icon for better UX"""
         # Simple icon mapping
-        icons = {"init": "🔧", "apply": "✅", "drop": "🗑️", "dump": "📁"}
+        icons = {"init": "🔧", "apply": "✅", "drop": "🗑️", "dump": "📁", "validate": "🔍", "load_yaml": "📥"}
         icon = icons.get(obj.operation, "❓")
         return f"{icon} {obj.get_operation_display()}"
 

@@ -7,12 +7,11 @@ FROM python:3.13-slim AS base
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
 
-# Install system dependencies
-RUN apt-get update && apt-get install -y \
-    postgresql-client \
-    build-essential \
-    libpq-dev \
-    git \
+# PostgreSQL client from the PostgreSQL apt repository: pg_dump must be at least as new as the server
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends postgresql-common ca-certificates curl git \
+    && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
+    && apt-get install -y --no-install-recommends postgresql-client \
     && rm -rf /var/lib/apt/lists/*
 
 # Create app directory

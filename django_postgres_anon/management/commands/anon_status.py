@@ -29,16 +29,17 @@ class Command(BaseCommand):
                 privacy_default = cursor.fetchone()[0]
                 self.stdout.write(f"Privacy by default: {privacy_default}")
 
-                # Count masking labels
+                # Count masked columns; the extension also labels its own schemas and functions
                 cursor.execute(
                     """
                     SELECT COUNT(*)
                     FROM pg_seclabel
-                    WHERE provider = 'anon'
+                    WHERE provider = 'anon' AND classoid = 'pg_class'::regclass AND objsubid > 0
+                      AND label LIKE 'MASKED%'
                 """
                 )
                 labels_count = cursor.fetchone()[0]
-                self.stdout.write(f"Applied security labels: {labels_count}")
+                self.stdout.write(f"Masked columns: {labels_count}")
 
         except Exception as e:
             self.stdout.write(f"Database error: {e}")

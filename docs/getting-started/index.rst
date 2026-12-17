@@ -80,7 +80,8 @@ Step 4: Initialize
    python manage.py migrate
    python manage.py anon_init
 
-``anon_init`` must run as a database superuser, with ``anon`` in ``shared_preload_libraries``. It
+``anon_init`` must run as a database superuser, with the ``anon`` library loaded through
+``shared_preload_libraries`` or ``session_preload_libraries``. It
 installs the extension and turns on ``anon.transparent_dynamic_masking`` for the database, which the
 masked role needs to see masked values. Masked access raises ``AnonymizationError`` instead of
 returning real data until this is done.

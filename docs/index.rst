@@ -203,8 +203,9 @@ automatic, middleware-based anonymization that just works.
 - **Django** 5.2+
 - **PostgreSQL** 14+ (15+ with Django 6.1) with the `Anonymizer
   extension <https://postgresql-anonymizer.readthedocs.io/>`__ 2.0+,
-  loaded through ``shared_preload_libraries``. Use its latest release,
-  which fixes several masking bypasses.
+  loaded through ``shared_preload_libraries`` or
+  ``session_preload_libraries``. Use its latest release, which fixes
+  several masking bypasses.
 - A PostgreSQL driver for Django:
   `psycopg <https://www.psycopg.org/psycopg3/>`__ 3 (recommended) or
   psycopg2
