@@ -1,4 +1,4 @@
-from typing import ClassVar
+import logging
 
 import yaml
 from django.contrib import admin, messages
@@ -6,12 +6,17 @@ from django.db.models import QuerySet
 from django.http import HttpRequest, HttpResponse
 from django.utils.html import format_html
 
-from django_postgres_anon.admin_base import BaseAnonymizationAdmin, BaseLogAdmin
 from django_postgres_anon.models import MaskedRole, MaskingLog, MaskingPreset, MaskingRule
+from django_postgres_anon.utils import apply_rules, create_operation_log, validate_anon_extension
+
+logger = logging.getLogger(__name__)
+
+# Number of failed rules listed in the admin message; the rest are summarised
+MAX_ERRORS_SHOWN = 3
 
 
 @admin.register(MaskingRule)
-class MaskingRuleAdmin(BaseAnonymizationAdmin):
+class MaskingRuleAdmin(admin.ModelAdmin):
     """
     Admin interface for managing anonymization rules.
 
@@ -28,6 +33,12 @@ class MaskingRuleAdmin(BaseAnonymizationAdmin):
     list_filter = ("enabled", "depends_on_unique", "performance_heavy", "table_name")
     search_fields = ("table_name", "column_name", "function_expr")
     readonly_fields = ("applied_at", "created_at", "updated_at")
+    actions = (
+        "enable_selected_rules",
+        "disable_selected_rules",
+        "apply_rules_to_database",
+        "mark_rules_for_application",
+    )
 
     fieldsets = (
         (
@@ -55,13 +66,13 @@ class MaskingRuleAdmin(BaseAnonymizationAdmin):
         ),
     )
 
+    @admin.display(description="Rule Status")
     def enabled_status(self, obj: MaskingRule) -> str:
         if obj.enabled:
             return format_html('<span style="color: green;">{}</span>', "✅ Enabled")
         return format_html('<span style="color: orange;">{}</span>', "⏸️ Disabled")
 
-    enabled_status.short_description = "Rule Status"
-
+    @admin.display(description="Database Status")
     def applied_status(self, obj: MaskingRule) -> str:
         if obj.applied_at:
             return format_html(
@@ -72,25 +83,40 @@ class MaskingRuleAdmin(BaseAnonymizationAdmin):
         else:
             return format_html('<span style="color: gray;">{}</span>', "⏸️ Disabled")
 
-    applied_status.short_description = "Database Status"
-
-    actions: ClassVar = [
-        "enable_selected_rules",
-        "disable_selected_rules",
-        "apply_rules_to_database",
-        "mark_rules_for_application",
-    ]
-
+    @admin.action(description="Enable selected rules (mark as ready to apply)", permissions=["change"])
     def enable_selected_rules(self, request: HttpRequest, queryset: QuerySet) -> None:
-        self.enable_rules_operation(request, queryset)
+        count = queryset.filter(enabled=False).update(enabled=True)
+        if count > 0:
+            self.message_user(request, f"✅ Enabled {count} rule(s) - ready to apply to database")
+        else:
+            self.message_user(request, "No rules were enabled", level=messages.WARNING)
 
-    enable_selected_rules.short_description = "Enable selected rules (mark as ready to apply)"
-
+    @admin.action(description="Disable selected rules (removes from database if applied)", permissions=["change"])
     def disable_selected_rules(self, request: HttpRequest, queryset: QuerySet) -> None:
-        self.disable_rules_operation(request, queryset)
+        disabled_count = 0
+        failed_count = 0
 
-    disable_selected_rules.short_description = "Disable selected rules (removes from database if applied)"
+        for rule in queryset.filter(enabled=True):
+            try:
+                rule.enabled = False
+                rule.save()  # This triggers the signal to remove security label
+                disabled_count += 1
+            except Exception as e:
+                failed_count += 1
+                logger.error(f"Failed to disable rule {rule}: {e}")
 
+        if disabled_count > 0:
+            message = f"⏸️ Disabled {disabled_count} rule(s) (removed from database if applied)"
+            if failed_count > 0:
+                message += f" ({failed_count} failed)"
+            self.message_user(request, message)
+        else:
+            self.message_user(request, "No rules were disabled", level=messages.WARNING)
+
+    @admin.action(
+        description="🚀 Apply selected rules to database (⚠️ modifies database - only enabled rules)",
+        permissions=["change"],
+    )
     def apply_rules_to_database(self, request: HttpRequest, queryset: QuerySet) -> None:
         """Apply selected enabled rules to the database"""
         enabled_rules = queryset.filter(enabled=True)
@@ -98,14 +124,38 @@ class MaskingRuleAdmin(BaseAnonymizationAdmin):
             self.message_user(request, "❌ No enabled rules selected. Please enable rules first.", level=messages.ERROR)
             return
 
-        self.execute_database_operation(
-            request=request, operation_name="apply", rules=enabled_rules, operation_func=self.apply_rule_operation
+        if not validate_anon_extension():
+            self.message_user(
+                request,
+                "❌ PostgreSQL Anonymizer extension is not available. Please run 'python manage.py anon_init' first.",
+                level=messages.ERROR,
+            )
+            return
+
+        applied, errors = apply_rules(enabled_rules)
+
+        if applied:
+            self.message_user(request, f"Applied {len(applied)} rule(s) to the database")
+        if errors:
+            summary = "; ".join(errors[:MAX_ERRORS_SHOWN])
+            if len(errors) > MAX_ERRORS_SHOWN:
+                summary += f"; and {len(errors) - MAX_ERRORS_SHOWN} more"
+            self.message_user(request, f"❌ Failed to apply {len(errors)} rule(s): {summary}", level=messages.ERROR)
+
+        create_operation_log(
+            operation="apply",
+            user=request.user.get_username(),
+            details={
+                "applied_count": len(applied),
+                "errors": errors,
+                "source": "admin_interface",
+                "rules_selected": list(enabled_rules.values_list("id", flat=True)),
+            },
+            success=not errors,
+            error_message=errors[0] if errors else "",
         )
 
-    apply_rules_to_database.short_description = (
-        "🚀 Apply selected rules to database (⚠️ modifies database - only enabled rules)"
-    )
-
+    @admin.action(description="Check rules ready for database application")
     def mark_rules_for_application(self, request: HttpRequest, queryset: QuerySet) -> None:
         enabled_count = queryset.filter(enabled=True).count()
         total_count = queryset.count()
@@ -124,28 +174,6 @@ class MaskingRuleAdmin(BaseAnonymizationAdmin):
                 level=messages.INFO,
             )
 
-    mark_rules_for_application.short_description = "Check rules ready for database application"
-
-    def changelist_view(self, request: HttpRequest, extra_context: dict | None = None) -> HttpResponse:
-        """Add helpful context to the changelist view"""
-        extra_context = extra_context or {}
-
-        # Count enabled vs disabled rules
-        enabled_count = MaskingRule.objects.filter(enabled=True).count()
-        total_count = MaskingRule.objects.count()
-        applied_count = MaskingRule.objects.filter(applied_at__isnull=False).count()
-
-        extra_context.update(
-            {
-                "enabled_rules_count": enabled_count,
-                "total_rules_count": total_count,
-                "applied_rules_count": applied_count,
-                "rules_ready_for_application": enabled_count - applied_count if enabled_count > applied_count else 0,
-            }
-        )
-
-        return super().changelist_view(request, extra_context=extra_context)
-
 
 @admin.register(MaskedRole)
 class MaskedRoleAdmin(admin.ModelAdmin):
@@ -160,14 +188,13 @@ class MaskingPresetAdmin(admin.ModelAdmin):
     list_filter = ("preset_type", "is_active")
     filter_horizontal = ("rules",)
     readonly_fields = ("created_at",)
+    actions = ("export_preset_yaml", "activate_preset")
 
+    @admin.display(description="Rules")
     def rules_count(self, obj: MaskingPreset) -> int:
         return obj.rules.count()
 
-    rules_count.short_description = "Rules"
-
-    actions: ClassVar = ["export_preset_yaml", "activate_preset"]
-
+    @admin.action(description="Export preset as YAML")
     def export_preset_yaml(self, request: HttpRequest, queryset: QuerySet) -> HttpResponse | None:
         if not self._require_single_selection(request, queryset, "export"):
             return None
@@ -176,16 +203,13 @@ class MaskingPresetAdmin(admin.ModelAdmin):
         yaml_content = self._generate_preset_yaml(preset)
         return self._create_yaml_response(yaml_content, preset.name)
 
-    export_preset_yaml.short_description = "Export preset as YAML"
-
+    @admin.action(description="Activate preset (deactivates others)", permissions=["change"])
     def activate_preset(self, request: HttpRequest, queryset: QuerySet) -> None:
         if not self._require_single_selection(request, queryset, "activate"):
             return
 
         preset = self._activate_single_preset(queryset.first())
         self.message_user(request, f"Activated preset: {preset.name}")
-
-    activate_preset.short_description = "Activate preset (deactivates others)"
 
     def _require_single_selection(self, request: HttpRequest, queryset: QuerySet, action: str) -> bool:
         """Validate that exactly one preset is selected for the given action"""
@@ -196,7 +220,7 @@ class MaskingPresetAdmin(admin.ModelAdmin):
 
     def _generate_preset_yaml(self, preset: MaskingPreset) -> str:
         """Generate YAML content for a preset's rules"""
-        rules_data = [self._serialize_rule(rule) for rule in preset.rules.select_related()]
+        rules_data = [self._serialize_rule(rule) for rule in preset.rules.all()]
         return yaml.dump(rules_data, default_flow_style=False)
 
     def _serialize_rule(self, rule: MaskingRule) -> dict:
@@ -229,12 +253,24 @@ class MaskingPresetAdmin(admin.ModelAdmin):
 
 
 @admin.register(MaskingLog)
-class MaskingLogAdmin(BaseLogAdmin):
+class MaskingLogAdmin(admin.ModelAdmin):
+    """Read-only audit log: entries are created by operations and never edited or deleted"""
+
     list_display = ("timestamp", "operation_display", "success_status", "user", "short_details")
     list_filter = ("operation", "success", "timestamp")
     readonly_fields = ("operation", "details", "success", "error_message", "user", "timestamp")
     search_fields = ("user", "error_message")
 
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description="Operation")
     def operation_display(self, obj: MaskingLog) -> str:
         """Display operation with appropriate icon for better UX"""
         # Simple icon mapping
@@ -242,16 +278,14 @@ class MaskingLogAdmin(BaseLogAdmin):
         icon = icons.get(obj.operation, "❓")
         return f"{icon} {obj.get_operation_display()}"
 
-    operation_display.short_description = "Operation"
-
+    @admin.display(description="Status")
     def success_status(self, obj: MaskingLog) -> str:
         """Display success status with colored indicators"""
         if obj.success:
             return format_html('<span style="color: green;">{}</span>', "✅ Success")
         return format_html('<span style="color: red;">{}</span>', "❌ Failed")
 
-    success_status.short_description = "Status"
-
+    @admin.display(description="Details")
     def short_details(self, obj: MaskingLog) -> str:
         """Display truncated details for list view readability"""
         if obj.details:
@@ -260,5 +294,3 @@ class MaskingLogAdmin(BaseLogAdmin):
                 details_str += "..."
             return details_str
         return "-"
-
-    short_details.short_description = "Details"

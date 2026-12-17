@@ -38,7 +38,9 @@ Pattern 1: Middleware (Automatic)
 
    # settings.py
    MIDDLEWARE = [
-       # ... other middleware
+       # ... other middleware, including
+       'django.contrib.auth.middleware.AuthenticationMiddleware',
+       # Must come after AuthenticationMiddleware, which sets request.user
        'django_postgres_anon.middleware.AnonRoleMiddleware',
    ]
 
@@ -93,7 +95,7 @@ Pattern 2: Context Manager (Manual)
 
    # Use a specific masked role
    with anonymized_data('custom_masked_role'):
-       sensitive_data = SensitiveModel.objects.all()
+       sensitive_data = list(SensitiveModel.objects.all())
 
 Pattern 3: Decorator (View-Level)
 ----------------------------------
@@ -176,11 +178,9 @@ Common Patterns
    def smart_view(request):
        if should_anonymize(request):
            with anonymized_data():
-               data = get_data()
-       else:
-           data = get_data()
-
-       return render(request, 'template.html', {'data': data})
+               # Render inside the block: querysets run when they're evaluated
+               return render(request, 'template.html', {'data': get_data()})
+       return render(request, 'template.html', {'data': get_data()})
 
 **Pattern: Multiple Roles**
 
@@ -191,11 +191,32 @@ Common Patterns
            data = SensitiveModel.objects.all()  # Real data
        elif request.user.groups.filter(name='limited_access').exists():
            with anonymized_data():
-               data = SensitiveModel.objects.all()  # Anonymized
+               data = list(SensitiveModel.objects.all())  # Anonymized: evaluated inside the block
        else:
            data = SensitiveModel.objects.none()  # No access
 
        return render(request, 'data.html', {'data': data})
+
+How Masked Access Works
+-----------------------
+
+Each masked block runs in a transaction on the ``default`` database and switches it to the masked role
+with ``SET LOCAL ROLE``. The role ends with the transaction, so this is safe with connection poolers such
+as PgBouncer in transaction mode. Some consequences:
+
+- **Querysets are lazy.** A queryset runs its query when it's evaluated, not when it's built. One built
+  inside ``anonymized_data()`` but evaluated after the block exits returns **real** data, so evaluate it
+  inside the block (``list(...)``, ``render(...)``). Template and streaming responses returned by views
+  using the decorator, the mixin or the middleware are rendered and streamed as the masked role.
+- **Only the default database is masked.** A query on another database alias inside a masked block,
+  for example a read replica picked by a database router, raises ``AnonymizationError``.
+- **The middleware only sees users set by AuthenticationMiddleware.** Users authenticated later inside
+  the view, such as with Django REST framework token or JWT authentication, are not masked by the
+  middleware.
+- **Async views, generators and async streaming responses are refused**, because their code would run
+  after the masked block exits.
+- Masked roles cannot write, and ``transaction.atomic(durable=True)`` cannot be used inside a masked
+  block.
 
 Troubleshooting
 ---------------
@@ -209,6 +230,12 @@ Troubleshooting
 
    if not validate_anon_extension():
        print("PostgreSQL Anonymizer extension not installed!")
+
+**Issue: AnonymizationError "Dynamic masking is not active for this database"**
+
+Masked access refuses to run rather than return real data. Add ``anon`` to ``shared_preload_libraries``,
+restart PostgreSQL, and run ``python manage.py anon_init`` as a database superuser to turn on
+``anon.transparent_dynamic_masking``.
 
 **Issue: Permission errors**
 

@@ -1,6 +1,6 @@
 """Class-based view mixins for Django PostgreSQL Anonymizer"""
 
-from django_postgres_anon.context_managers import anonymized_data
+from django_postgres_anon.context_managers import anonymized_data, mask_lazy_response
 
 
 class AnonymizedDataMixin:
@@ -28,4 +28,5 @@ class AnonymizedDataMixin:
     def dispatch(self, request, *args, **kwargs):
         """Override dispatch to use anonymized data context"""
         with anonymized_data(role_name=self.anonymized_role, auto_create=self.auto_create_role):
-            return super().dispatch(request, *args, **kwargs)
+            response = super().dispatch(request, *args, **kwargs)
+            return mask_lazy_response(response, self.anonymized_role, self.auto_create_role)

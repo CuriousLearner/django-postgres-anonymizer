@@ -1,12 +1,12 @@
-import logging
-
 from django.core.management.base import BaseCommand, CommandError
-from django.db import connection
 
-from django_postgres_anon.models import MaskingLog, MaskingRule
-from django_postgres_anon.utils import create_operation_log, generate_anonymization_sql, validate_anon_extension
-
-logger = logging.getLogger(__name__)
+from django_postgres_anon.models import MaskingRule
+from django_postgres_anon.utils import (
+    apply_rules,
+    create_operation_log,
+    generate_anonymization_sql,
+    validate_anon_extension,
+)
 
 
 class Command(BaseCommand):
@@ -17,14 +17,10 @@ class Command(BaseCommand):
         parser.add_argument(
             "--dry-run", action="store_true", help="Show what would be applied without actually applying"
         )
-        parser.add_argument("--force", action="store_true", help="Apply even if validation fails")
 
     def handle(self, *_args, **options):
-        # Validate anon extension first
-        try:
-            validate_anon_extension()
-        except Exception as e:
-            raise CommandError(str(e))
+        if not validate_anon_extension():
+            raise CommandError("PostgreSQL Anonymizer extension is not installed. Run 'python manage.py anon_init'.")
 
         rules = MaskingRule.objects.filter(enabled=True)
 
@@ -37,51 +33,31 @@ class Command(BaseCommand):
 
         self.stdout.write(f"Found {rules.count()} rules to apply")
 
-        applied_count = 0
-        errors = []
+        if options["dry_run"]:
+            for rule in rules:
+                self.stdout.write(f"Would apply: {generate_anonymization_sql(rule)}")
+            self.stdout.write(self.style.SUCCESS(f"Dry run complete - {rules.count()} rules would be applied"))
+            return
 
-        try:
-            with connection.cursor() as cursor:
-                for rule in rules:
-                    try:
-                        sql = generate_anonymization_sql(rule)
+        applied, errors = apply_rules(rules)
+        for rule in applied:
+            self.stdout.write(f"✅ Applied: {rule}")
 
-                        if options["dry_run"]:
-                            self.stdout.write(f"Would apply: {sql}")
-                        else:
-                            cursor.execute(sql)
-                            rule.mark_applied()
-                            applied_count += 1
-                            self.stdout.write(f"✅ Applied: {rule}")
+        create_operation_log(
+            operation="apply",
+            details={
+                "applied_count": len(applied),
+                "errors": errors,
+                "table_filter": options.get("table"),
+                "dry_run": False,
+            },
+            success=not errors,
+        )
 
-                    except Exception as e:
-                        error_msg = f"Failed to apply {rule}: {e}"
-                        errors.append(error_msg)
-                        logger.error(error_msg)
-                        if not options["force"]:
-                            continue
-
-            if not options["dry_run"]:
-                create_operation_log(
-                    operation="apply",
-                    details={
-                        "applied_count": applied_count,
-                        "errors": errors,
-                        "table_filter": options.get("table"),
-                        "dry_run": False,
-                    },
-                    success=len(errors) == 0,
-                )
-
-                self.stdout.write(self.style.SUCCESS(f"Applied {applied_count} masking rules"))
-            else:
-                self.stdout.write(self.style.SUCCESS(f"Dry run complete - {rules.count()} rules would be applied"))
-
-            if errors:
-                self.stdout.write(self.style.ERROR(f"{len(errors)} errors occurred"))
-                for error in errors:
-                    self.stdout.write(f"  - {error}")
-
-        except Exception as e:
-            MaskingLog.objects.create(operation="apply", success=False, error_message=str(e))
-            raise CommandError(f"Failed to apply rules: {e}")
+        self.stdout.write(self.style.SUCCESS(f"Applied {len(applied)} masking rules"))
+        if errors:
+            self.stdout.write(self.style.ERROR(f"{len(errors)} errors occurred"))
+            for error in errors:
+                self.stdout.write(f"  - {error}")
+            # Exit non-zero so deploy scripts notice columns that are still unmasked
+            raise CommandError(f"{len(errors)} masking rules failed to apply")

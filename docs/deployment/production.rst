@@ -40,6 +40,23 @@ Prerequisites
 3. **Anonymization rules** tested and validated
 4. **Backup strategy** that includes rule data
 
+Application Database User Without Superuser
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``anon_init`` and the automatic role setup need a superuser. If the application connects as a regular
+user, run this once per database as a superuser instead:
+
+.. code-block:: sql
+
+   ALTER DATABASE myapp SET anon.transparent_dynamic_masking = on;
+   CREATE ROLE masked_reader;
+   SECURITY LABEL FOR anon ON ROLE masked_reader IS 'MASKED';
+   GRANT pg_read_all_data TO masked_reader;
+   -- Lets the application SET ROLE without inheriting read access to every table (PostgreSQL 16+)
+   GRANT masked_reader TO myapp_user WITH INHERIT FALSE;
+
+Without the last grant, switching to the masked role fails with ``permission denied to set role``.
+
 Deployment Process
 ------------------
 

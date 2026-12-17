@@ -1,10 +1,7 @@
 """Tests for edge cases and boundary conditions"""
 
 import pytest
-from django.contrib.auth.models import User
-from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.exceptions import ValidationError
-from django.test import RequestFactory
 from model_bakery import baker
 
 from django_postgres_anon.models import MaskingLog, MaskingPreset, MaskingRule
@@ -347,37 +344,6 @@ def test_configuration_system_provides_reasonable_defaults():
 
 
 # Removed factory test - factories were part of over-engineering cleanup
-
-
-@pytest.mark.django_db
-def test_admin_validation_handles_empty_and_invalid_selections():
-    """
-    Admin interface should handle edge cases in user selections gracefully
-
-    Users may select no rules, or invalid operations, and the admin
-    should provide clear feedback in these cases.
-    """
-    from django_postgres_anon.admin_base import BaseAnonymizationAdmin
-
-    # Set up admin and request
-    admin = BaseAnonymizationAdmin(MaskingRule, None)
-    factory = RequestFactory()
-    request = factory.post("/admin/")
-    request.user = baker.make(User, is_staff=True)
-    request.session = {}
-    request._messages = FallbackStorage(request)
-
-    # Test 1: Empty rule selection
-    empty_queryset = MaskingRule.objects.none()
-    result = admin._validate_operation_preconditions(request, empty_queryset, "apply")
-
-    assert result is False
-
-    # Test 2: Invalid operation type
-    rules_queryset = MaskingRule.objects.all()
-    result = admin._validate_operation_preconditions(request, rules_queryset, "invalid_operation_type")
-
-    assert result is False
 
 
 @pytest.mark.django_db

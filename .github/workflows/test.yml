@@ -47,10 +47,11 @@ jobs:
           -p 5432:5432 \
           registry.gitlab.com/dalibo/postgresql_anonymizer:stable
 
-        # Wait for PostgreSQL to be ready (with timeout)
+        # Wait for PostgreSQL to be ready (with timeout). Check over TCP: the image's temporary
+        # init server only listens on the unix socket and is restarted after initialization.
         echo "Waiting for PostgreSQL to be ready..."
         for i in {1..30}; do
-          if docker exec postgres-anon pg_isready -U postgres; then
+          if docker exec postgres-anon pg_isready -h localhost -U postgres; then
             echo "PostgreSQL is ready!"
             break
           fi
@@ -59,7 +60,7 @@ jobs:
         done
 
         # Final check
-        docker exec postgres-anon pg_isready -U postgres
+        docker exec postgres-anon pg_isready -h localhost -U postgres
 
     - name: Install dependencies
       run: |
@@ -67,16 +68,14 @@ jobs:
         # ~= pins the minor series and picks its latest patch release
         pip install -e ".[test]" "Django~=${{ matrix.django-version }}.0"
 
-    - name: Setup test database
+    - name: Install PostgreSQL client
       run: |
-        # Install PostgreSQL client for local psql commands
-        sudo apt-get update && sudo apt-get install -y postgresql-client
-
-        # Create the anonymizer extension
-        PGPASSWORD=postgres psql -h localhost -U postgres -d test_db -c "CREATE EXTENSION IF NOT EXISTS anon CASCADE;"
-
-        # Verify extension was created
-        PGPASSWORD=postgres psql -h localhost -U postgres -d test_db -c "SELECT name, installed_version FROM pg_available_extensions WHERE name = 'anon';"
+        # anon_dump tests need a pg_dump at least as new as the server, so use the PostgreSQL apt repository
+        sudo apt-get update
+        sudo apt-get install -y postgresql-common
+        sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+        sudo apt-get install -y postgresql-client
+        pg_dump --version
 
     - name: Run tests
       env:

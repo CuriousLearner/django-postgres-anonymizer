@@ -351,32 +351,14 @@ class TestAnonDumpCommand:
             Path(dump_file).unlink(missing_ok=True)
 
     @pytest.mark.django_db(transaction=True)
-    def test_dump_warns_no_rules(self, initialized_extension, test_user):
-        """Warn when dumping without anonymization rules"""
-        with tempfile.NamedTemporaryFile(suffix=".sql", delete=False) as f:
-            dump_file = f.name
+    def test_dump_refuses_without_rules(self, initialized_extension, test_user, tmp_path):
+        """Without enabled rules the dump would contain real data, so the command refuses"""
+        dump_file = tmp_path / "dump.sql"
 
-        try:
-            out = StringIO()
-            # The dump command may fail due to pg_dump compatibility issues
-            try:
-                call_command("anon_dump", dump_file, stdout=out)
-                output = out.getvalue()
+        with pytest.raises(CommandError, match="No enabled masking rules"):
+            call_command("anon_dump", str(dump_file), stdout=StringIO())
 
-                # Check that warning appears or command handles no rules case
-                assert "No enabled" in output or "rules found" in output or "original data" in output
-
-            except CommandError as e:
-                # Expected failures due to pg_dump compatibility or role permissions
-                error_msg = str(e)
-                if any(x in error_msg.lower() for x in ["pg_dump", "authentication", "role", "permission"]):
-                    pytest.skip(f"pg_dump compatibility issue: {e}")
-                else:
-                    # Re-raise unexpected errors
-                    raise
-
-        finally:
-            Path(dump_file).unlink(missing_ok=True)
+        assert not dump_file.exists()
 
 
 class TestAnonDropCommand:
@@ -507,8 +489,9 @@ class TestCommandIntegration:
             enabled=True,
         )
 
-        # Apply should handle errors gracefully
-        call_command("anon_apply")
+        # Apply reports the failure and exits non-zero
+        with pytest.raises(CommandError, match="1 masking rules failed to apply"):
+            call_command("anon_apply", stdout=StringIO())
 
         # Check that error was logged
         log = MaskingLog.objects.filter(operation="apply", success=False).first()

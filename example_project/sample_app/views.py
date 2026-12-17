@@ -232,7 +232,7 @@ def anonymization_demo(request: HttpRequest) -> HttpResponse:
                     table_name="sample_app_customer",
                     column_name="ssn",
                     defaults={
-                        "function_expr": "anon.fake_ssn()",
+                        "function_expr": "anon.random_number_with_format('###-##-####')",
                         "notes": "Anonymize customer SSN",
                         "depends_on_unique": True,
                     },
@@ -244,7 +244,10 @@ def anonymization_demo(request: HttpRequest) -> HttpResponse:
                 rule, created = MaskingRule.objects.get_or_create(
                     table_name="sample_app_customer",
                     column_name="phone",
-                    defaults={"function_expr": "anon.fake_phone()", "notes": "Anonymize customer phone numbers"},
+                    defaults={
+                        "function_expr": "anon.dummy_phone_number()",
+                        "notes": "Anonymize customer phone numbers",
+                    },
                 )
                 if created:
                     rules_created.append(str(rule))

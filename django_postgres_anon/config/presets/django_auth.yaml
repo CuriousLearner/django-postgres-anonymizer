@@ -17,6 +17,6 @@
 
 - table: auth_user
   column: username
-  function: anon.fake_username()
+  function: anon.dummy_username()
   enabled: false
   notes: "Disabled by default - may break login"

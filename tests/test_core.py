@@ -322,6 +322,18 @@ class TestAnonConfiguration:
         assert default_role is not None
         assert isinstance(default_role, str)
 
+    def test_environment_variables_override_django_settings(self, monkeypatch):
+        """POSTGRES_ANON_* environment variables win over settings.POSTGRES_ANON"""
+        monkeypatch.setenv("POSTGRES_ANON_ENABLED", "off")
+        monkeypatch.setenv("POSTGRES_ANON_ALLOW_CUSTOM_FUNCTIONS", "Yes")
+        monkeypatch.setenv("POSTGRES_ANON_MASKED_GROUPS", " analysts, qa_team ,")
+        monkeypatch.setenv("POSTGRES_ANON_DEFAULT_MASKED_ROLE", "env_role")
+
+        assert get_anon_setting("ENABLED") is False
+        assert get_anon_setting("ALLOW_CUSTOM_FUNCTIONS") is True
+        assert get_anon_setting("MASKED_GROUPS") == ["analysts", "qa_team"]
+        assert get_anon_setting("DEFAULT_MASKED_ROLE") == "env_role"
+
 
 # =============================================================================
 # INTEGRATION TESTS

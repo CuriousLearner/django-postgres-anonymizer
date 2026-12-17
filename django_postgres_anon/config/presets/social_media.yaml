@@ -10,13 +10,13 @@
 
 - table: users
   column: username
-  function: anon.fake_username()
+  function: anon.dummy_username()
   enabled: false
   notes: "Disabled - may break references"
 
 - table: users
   column: display_name
-  function: anon.fake_name()
+  function: anon.dummy_name()
   enabled: true
 
 - table: users
@@ -31,7 +31,7 @@
 
 - table: users
   column: phone
-  function: anon.fake_phone()
+  function: anon.dummy_phone_number()
   enabled: true
 
 - table: users
@@ -52,12 +52,12 @@
 
 - table: users
   column: website
-  function: anon.fake_website()
+  function: anon.random_string(12)
   enabled: true
 
 - table: users
   column: ip_address
-  function: anon.fake_ip()
+  function: anon.dummy_ipv4()
   enabled: true
 
 # User Profile Details
@@ -73,12 +73,12 @@
 
 - table: user_profiles
   column: state
-  function: anon.fake_state()
+  function: anon.dummy_state_name()
   enabled: true
 
 - table: user_profiles
   column: zip_code
-  function: anon.fake_zipcode()
+  function: anon.dummy_zip_code()
   enabled: true
 
 - table: user_profiles
@@ -88,7 +88,7 @@
 
 - table: user_profiles
   column: job_title
-  function: anon.fake_job_title()
+  function: anon.dummy_profession()
   enabled: true
 
 # Posts and Content
@@ -105,7 +105,7 @@
 
 - table: posts
   column: slug
-  function: anon.fake_slug()
+  function: anon.random_string(12)
   enabled: true
   depends_on_unique: true
 
@@ -118,7 +118,7 @@
 
 - table: comments
   column: author_ip
-  function: anon.fake_ip()
+  function: anon.dummy_ipv4()
   enabled: true
 
 - table: comments
@@ -155,14 +155,14 @@
 
 - table: threads
   column: slug
-  function: anon.fake_slug()
+  function: anon.random_string(12)
   enabled: true
   depends_on_unique: true
 
 # Groups/Communities
 - table: groups
   column: name
-  function: anon.fake_group_name()
+  function: anon.dummy_company_name()
   enabled: true
 
 - table: groups
@@ -179,7 +179,7 @@
 # Events
 - table: events
   column: name
-  function: anon.fake_event_name()
+  function: anon.lorem_ipsum(0, 3)
   enabled: true
 
 - table: events
@@ -195,13 +195,13 @@
 # Social Media Specific
 - table: hashtags
   column: name
-  function: anon.fake_hashtag()
+  function: anon.random_string(8)
   enabled: false
   notes: "May want to preserve hashtags for analytics"
 
 - table: mentions
   column: mentioned_user
-  function: anon.fake_username()
+  function: anon.dummy_username()
   enabled: false
   notes: "Disabled - may break user relationships"
 
@@ -214,12 +214,12 @@
 
 - table: user_sessions
   column: ip_address
-  function: anon.fake_ip()
+  function: anon.dummy_ipv4()
   enabled: true
 
 - table: user_sessions
   column: user_agent
-  function: anon.fake_user_agent()
+  function: anon.dummy_user_agent()
   enabled: true
 
 - table: page_views
@@ -229,18 +229,18 @@
 
 - table: page_views
   column: ip_address
-  function: anon.fake_ip()
+  function: anon.dummy_ipv4()
   enabled: true
 
 # Media/File uploads
 - table: media_files
   column: original_filename
-  function: anon.fake_filename()
+  function: anon.dummy_file_name()
   enabled: true
 
 - table: media_files
   column: uploaded_by_ip
-  function: anon.fake_ip()
+  function: anon.dummy_ipv4()
   enabled: true
 
 # Notifications

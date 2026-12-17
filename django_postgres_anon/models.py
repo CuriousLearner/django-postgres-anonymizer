@@ -2,11 +2,12 @@ import logging
 import os
 
 import yaml
-from django.conf import settings
-from django.db import DatabaseError, OperationalError, connection, models
+from django.db import DatabaseError, connection, models, transaction
 from django.db.models.signals import post_save, pre_save
 from django.dispatch import receiver
 from django.utils import timezone
+
+from django_postgres_anon.utils import generate_remove_anonymization_sql, quote_ident
 
 
 class MaskingRule(models.Model):
@@ -49,8 +50,7 @@ class MaskingRule(models.Model):
 
     def get_rendered_function(self) -> str:
         """Get function expression with {col} placeholder replaced"""
-        function_expr = self.function_expr.replace("{col}", f'"{self.column_name}"')
-        return function_expr
+        return self.function_expr.replace("{col}", quote_ident(self.column_name))
 
     def mark_applied(self) -> None:
         """Mark rule as applied"""
@@ -101,7 +101,7 @@ class MaskingPreset(models.Model):
         ordering = ["name"]
 
     @classmethod
-    def load_from_yaml(cls, yaml_path: str, preset_name: str | None = None) -> "MaskingPreset":
+    def load_from_yaml(cls, yaml_path: str, preset_name: str | None = None) -> tuple["MaskingPreset", int]:
         """Load rules from YAML file and create preset"""
         with open(yaml_path) as f:
             data = yaml.safe_load(f)
@@ -193,25 +193,11 @@ def handle_rule_disabled(sender, instance, created, **kwargs):
     if instance.applied_at:
         MaskingRule.objects.filter(pk=instance.pk).update(applied_at=None)
 
-    # Skip if we're in a test environment with fake table names
-    import sys
-
-    # Check various test indicators
-    if (hasattr(settings, "TESTING") and settings.TESTING) or "test" in sys.argv or "pytest" in sys.modules:
-        return
-
     try:
-        with connection.cursor() as cursor:
-            # Rule was disabled - remove security label if it exists
-            from django_postgres_anon.utils import generate_remove_anonymization_sql
-
-            sql = generate_remove_anonymization_sql(instance.table_name, instance.column_name)
-            cursor.execute(sql)
-            logger.info(f"Removed security label for disabled rule {instance.table_name}.{instance.column_name}")
-
-    except (DatabaseError, OperationalError) as e:
-        logger.error(
-            f"Failed to remove security label for disabled rule {instance.table_name}.{instance.column_name}: {e}"
-        )
-        # Don't raise exception to avoid breaking the save operation
-        # In test environments or when tables don't exist, this is expected
+        # Savepoint: a failed statement must not abort the transaction the rule is saved in
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(generate_remove_anonymization_sql(instance.table_name, instance.column_name))
+        logger.info("Removed security label for disabled rule %s", instance)
+    except DatabaseError as e:
+        # Don't break the save; the table or column may no longer exist
+        logger.error("Failed to remove security label for disabled rule %s: %s", instance, e)

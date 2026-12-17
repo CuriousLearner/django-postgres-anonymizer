@@ -17,7 +17,7 @@
 
 - table: customers
   column: phone
-  function: anon.fake_phone()
+  function: anon.dummy_phone_number()
   enabled: true
 
 - table: orders
@@ -32,6 +32,6 @@
 
 - table: payment_methods
   column: card_number
-  function: anon.partial({col}, 4, "****-****-****-", 4)
+  function: anon.partial({col}, 0, 'XXXX-XXXX-XXXX-', 4)
   enabled: true
   notes: "Show only last 4 digits of card"

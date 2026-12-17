@@ -5,20 +5,15 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.test import TestCase
 
-from django_postgres_anon.context_managers import anonymized_data
 from django_postgres_anon.decorators import use_anonymized_data
 from django_postgres_anon.mixins import AnonymizedDataMixin
 from django_postgres_anon.utils import (
     check_table_exists,
-    create_masked_role,
     generate_anonymization_sql,
     generate_remove_anonymization_sql,
-    get_anon_extension_info,
-    get_database_connection_params,
     get_table_columns,
-    reset_role,
+    quote_ident,
     suggest_anonymization_functions,
-    switch_to_role,
     validate_anon_extension,
     validate_function_syntax,
 )
@@ -99,7 +94,7 @@ class TestAnonymizationUtilities(TestCase):
 
         # Financial fields
         suggestions = suggest_anonymization_functions("varchar", "ssn")
-        assert any("ssn" in s.lower() for s in suggestions)
+        assert "anon.random_number_with_format('###-##-####')" in suggestions
 
         suggestions = suggest_anonymization_functions("text", "credit_card")
         assert any("card" in s.lower() for s in suggestions)
@@ -131,48 +126,26 @@ class TestAnonymizationUtilities(TestCase):
         assert any("noise" in s.lower() for s in suggestions)
 
     def test_generates_correct_sql(self):
-        """Users need correct SQL generation"""
-        # Test anonymization SQL
+        """Identifiers are quoted and the masking expression is escaped inside the label literal"""
         rule = MagicMock()
         rule.table_name = "users"
         rule.column_name = "email"
-        rule.get_rendered_function.return_value = "anon.fake_email()"
+        rule.get_rendered_function.return_value = "anon.partial(\"email\", 2, '***', 2)"
 
-        sql = generate_anonymization_sql(rule)
-        expected = "SECURITY LABEL FOR anon ON COLUMN users.email IS 'MASKED WITH FUNCTION anon.fake_email()';"
-        assert sql == expected
+        assert generate_anonymization_sql(rule) == (
+            'SECURITY LABEL FOR anon ON COLUMN "users"."email" '
+            "IS 'MASKED WITH FUNCTION anon.partial(\"email\", 2, ''***'', 2)'"
+        )
+        assert generate_remove_anonymization_sql("users", "email") == (
+            'SECURITY LABEL FOR anon ON COLUMN "users"."email" IS NULL'
+        )
+        assert generate_remove_anonymization_sql("app.users", "email") == (
+            'SECURITY LABEL FOR anon ON COLUMN "app"."users"."email" IS NULL'
+        )
 
-        # Test removal SQL
-        sql = generate_remove_anonymization_sql("users", "email")
-        expected = "SECURITY LABEL FOR anon ON COLUMN users.email IS NULL;"
-        assert sql == expected
-
-    def test_utility_functions_provide_data(self):
-        """Utility functions provide expected data structures"""
-        # Get extension info
-        info = get_anon_extension_info()
-        assert isinstance(info, dict)
-        assert "installed" in info
-
-    @patch("django_postgres_anon.utils.settings")
-    def test_extracts_database_connection_params(self, mock_settings):
-        """Users need connection params for external tools"""
-        mock_settings.DATABASES = {
-            "default": {
-                "NAME": "test_db",
-                "USER": "test_user",
-                "PASSWORD": "test_pass",
-                "HOST": "localhost",
-                "PORT": "5432",
-            }
-        }
-
-        params = get_database_connection_params()
-        assert params["dbname"] == "test_db"
-        assert params["user"] == "test_user"
-        assert params["password"] == "test_pass"
-        assert params["host"] == "localhost"
-        assert params["port"] == "5432"
+    def test_quote_ident_escapes_embedded_quotes(self):
+        assert quote_ident("email") == '"email"'
+        assert quote_ident('we"ird') == '"we""ird"'
 
 
 class TestDatabaseOperations(TestCase):
@@ -180,9 +153,7 @@ class TestDatabaseOperations(TestCase):
 
     def test_checks_extension_availability(self):
         """Users need to know if PostgreSQL anonymizer is available"""
-        # Test with real database - extension may or may not be installed
-        result = validate_anon_extension()
-        assert isinstance(result, bool)
+        assert validate_anon_extension() is True
 
     def test_table_operations_error_handling(self):
         """Database operations handle errors gracefully"""
@@ -197,56 +168,6 @@ class TestDatabaseOperations(TestCase):
             result = get_table_columns("any_table")
             assert result == []  # Should return empty list on exception
 
-    def test_role_operations_with_inheritance(self):
-        """Role creation supports different inheritance models"""
-        # Test with real database - may fail if role exists or permissions lacking
-        # Using a unique role name to avoid conflicts
-        import uuid
-
-        role_name = f"test_role_{uuid.uuid4().hex[:8]}"
-        result = create_masked_role(role_name, inherit_from="postgres")
-        # Result depends on database permissions
-        assert isinstance(result, bool)
-
-    def test_create_masked_role_success(self):
-        """create_masked_role succeeds with proper permissions"""
-        with patch("django_postgres_anon.utils.connection.cursor") as mock_cursor:
-            mock_cursor_instance = MagicMock()
-            mock_cursor.return_value.__enter__.return_value = mock_cursor_instance
-            # Simulate role doesn't exist initially
-            mock_cursor_instance.fetchone.return_value = None
-            # Simulate successful execution
-            result = create_masked_role("test_role")
-            assert result is True
-            # Should execute: check if role exists, create role, plus permission grants
-            # With the new permission fixes, we have exactly 9 SQL calls:
-            # 1. Check if role exists
-            # 2. Create role
-            # 3. Grant usage on schema public
-            # 4. Grant select on all tables in schema public
-            # 5. Grant usage on mask schema
-            # 6. Grant select on all tables in mask schema
-            # 7. Grant select on django_postgres_anon_maskingrule
-            # 8. Grant select on django_postgres_anon_maskedrole
-            # 9. Grant select on django_postgres_anon_maskingpreset
-            assert mock_cursor_instance.execute.call_count == 9
-
-    def test_role_switch_auto_create_failure(self):
-        """Role switching handles auto-create failures"""
-        # Test with real database - switch to role may fail if permissions lacking
-        import uuid
-
-        role_name = f"test_switch_role_{uuid.uuid4().hex[:8]}"
-        result = switch_to_role(role_name, auto_create=True)
-        # Result depends on database permissions
-        assert isinstance(result, bool)
-
-    def test_handles_missing_extension_gracefully(self):
-        """System handles missing extension without crashing"""
-        # Test with real database - just ensure it doesn't crash
-        result = validate_anon_extension()
-        assert isinstance(result, bool)
-
     def test_validate_anon_extension_handles_db_error(self):
         """validate_anon_extension handles database errors gracefully"""
         with patch("django_postgres_anon.utils.connection.cursor") as mock_cursor:
@@ -254,49 +175,11 @@ class TestDatabaseOperations(TestCase):
             result = validate_anon_extension()
             assert result is False  # Should return False on exception
 
-    def test_database_role_operations(self):
-        """Users can manage database roles"""
-        import uuid
-
-        role_name = f"test_role_{uuid.uuid4().hex[:8]}"
-
-        # Test role creation
-        result = create_masked_role(role_name)
-        assert isinstance(result, bool)
-
-        # Test role switching (if role was created)
-        if result:
-            switch_result = switch_to_role(role_name)
-            assert isinstance(switch_result, bool)
-
-        # Test role reset
-        result = reset_role()
-        assert isinstance(result, bool)
-
-    def test_switch_to_role_success(self):
-        """switch_to_role succeeds with existing role"""
-        with patch("django_postgres_anon.utils.connection.cursor") as mock_cursor:
-            mock_cursor_instance = MagicMock()
-            mock_cursor.return_value.__enter__.return_value = mock_cursor_instance
-            result = switch_to_role("existing_role", auto_create=False)
-            assert result is True
-            mock_cursor_instance.execute.assert_called_with("SET ROLE existing_role")
-
-    def test_reset_role_success(self):
-        """reset_role succeeds normally"""
-        with patch("django_postgres_anon.utils.connection.cursor") as mock_cursor:
-            mock_cursor_instance = MagicMock()
-            mock_cursor.return_value.__enter__.return_value = mock_cursor_instance
-            result = reset_role()
-            assert result is True
-            mock_cursor_instance.execute.assert_called_with("RESET ROLE")
-
     def test_table_operations(self):
         """Users can check table existence and get columns"""
         # Test with real database tables
         # auth_user table should exist in Django
-        result = check_table_exists("auth_user")
-        assert isinstance(result, bool)
+        assert check_table_exists("auth_user") is True
 
         # Test non-existent table
         result = check_table_exists("nonexistent_table_xyz")
@@ -304,26 +187,7 @@ class TestDatabaseOperations(TestCase):
 
         # Test get columns - auth_user should have columns
         columns = get_table_columns("auth_user")
-        assert isinstance(columns, list)
-
-    def test_handles_database_errors_gracefully(self):
-        """System doesn't crash on database errors"""
-        # Test operations that might fail but shouldn't crash
-        result = validate_anon_extension()
-        assert isinstance(result, bool)
-
-        result = check_table_exists("nonexistent_xyz_table")
-        assert result is False
-
-        # Try creating role with existing name (should return True as it already exists)
-        result = create_masked_role("masked_reader")  # This role already exists
-        assert result is True  # Should return True for existing role
-
-        import uuid
-
-        nonexistent = f"nonexistent_{uuid.uuid4().hex[:8]}"
-        result = switch_to_role(nonexistent, auto_create=False)
-        assert result is False
+        assert "email" in [column["column_name"] for column in columns]
 
     def test_check_table_exists_handles_db_error(self):
         """check_table_exists handles database errors gracefully"""
@@ -335,42 +199,18 @@ class TestDatabaseOperations(TestCase):
     def test_function_suggestions_for_username_columns(self):
         """System suggests appropriate functions for username patterns"""
         suggestions = suggest_anonymization_functions("varchar", "user_name")
-        assert "anon.fake_username()" in suggestions
+        assert "anon.dummy_username()" in suggestions
 
     def test_function_suggestions_for_generic_name_columns(self):
         """System suggests name functions for generic name columns"""
         suggestions = suggest_anonymization_functions("varchar", "full_name")
-        assert "anon.fake_name()" in suggestions
+        assert "anon.dummy_name()" in suggestions
 
     def test_function_suggestions_for_text_fields_with_generic_content(self):
         """System suggests appropriate functions for generic text fields"""
         suggestions = suggest_anonymization_functions("text", "content")
         assert "anon.random_string(10)" in suggestions
-        assert 'anon.partial({col}, 2, "***", 2)' in suggestions
-
-    def test_role_switch_auto_create_when_role_missing(self):
-        """Role switching attempts auto-creation when role doesn't exist"""
-        import uuid
-
-        role_name = f"auto_create_role_{uuid.uuid4().hex[:8]}"
-
-        # Try to switch to non-existent role with auto_create=True
-        result = switch_to_role(role_name, auto_create=True)
-        assert isinstance(result, bool)
-
-    def test_role_switch_returns_false_when_auto_create_fails(self):
-        """Role switching returns False when auto-creation also fails"""
-        # Use invalid role name that can't be created
-        result = switch_to_role("invalid-role-name!", auto_create=True)
-        assert result is False
-
-    def test_role_switch_returns_false_when_auto_create_disabled(self):
-        """Role switching returns False when auto-creation is disabled"""
-        import uuid
-
-        nonexistent_role = f"nonexistent_{uuid.uuid4().hex[:8]}"
-        result = switch_to_role(nonexistent_role, auto_create=False)
-        assert result is False
+        assert "anon.partial({col}, 2, '***', 2)" in suggestions
 
     @pytest.mark.django_db
     def test_operation_log_creation_with_defaults(self):
@@ -408,170 +248,6 @@ class TestDatabaseOperations(TestCase):
 
         log = create_operation_log("test_operation", user=None)
         assert log.user == ""  # None should be converted to empty string
-
-
-# =============================================================================
-# CONTEXT MANAGERS TESTS
-# =============================================================================
-
-
-class TestAnonymizedDataContext(TestCase):
-    """Test anonymized data context manager"""
-
-    @patch("django_postgres_anon.context_managers.switch_to_role")
-    @patch("django_postgres_anon.context_managers.reset_role")
-    def test_switches_to_masked_role_during_context(self, mock_reset, mock_switch):
-        """Users expect data to be anonymized within the context"""
-        mock_switch.return_value = True
-        mock_reset.return_value = True
-
-        with anonymized_data():
-            pass
-
-        mock_switch.assert_called_once()
-        mock_reset.assert_called_once()
-
-    @patch("django_postgres_anon.context_managers.connection")
-    @patch("django_postgres_anon.context_managers.switch_to_role")
-    @patch("django_postgres_anon.context_managers.reset_role")
-    def test_handles_transaction_state_outside_atomic_block(self, mock_reset, mock_switch, mock_connection):
-        """Context manager works correctly outside database transactions"""
-        mock_switch.return_value = True
-        mock_reset.return_value = True
-        # Simulate not being in atomic block
-        mock_connection.in_atomic_block = False
-
-        with anonymized_data():
-            pass
-
-        mock_switch.assert_called_once()
-        mock_reset.assert_called_once()
-
-    @patch("django_postgres_anon.context_managers.connection")
-    @patch("django_postgres_anon.context_managers.switch_to_role")
-    @patch("django_postgres_anon.context_managers.reset_role")
-    def test_captures_transaction_isolation_level_when_in_transaction(self, mock_reset, mock_switch, mock_connection):
-        """Context manager preserves transaction isolation level"""
-        mock_switch.return_value = True
-        mock_reset.return_value = True
-        # Simulate being in atomic block
-        mock_connection.in_atomic_block = True
-
-        mock_cursor = MagicMock()
-        mock_cursor.fetchone.return_value = ("READ COMMITTED",)
-        mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
-
-        with anonymized_data():
-            pass
-
-        mock_switch.assert_called_once()
-        mock_reset.assert_called_once()
-
-    @patch("django_postgres_anon.context_managers.switch_to_role")
-    @patch("django_postgres_anon.context_managers.reset_role")
-    def test_uses_custom_role_name(self, mock_reset, mock_switch):
-        """Users can specify custom role names"""
-        mock_switch.return_value = True
-        mock_reset.return_value = True
-
-        with anonymized_data(role_name="custom_masked"):
-            pass
-
-        mock_switch.assert_called_once_with("custom_masked", auto_create=True)
-
-    @patch("django_postgres_anon.context_managers._restore_original_state")
-    @patch("django_postgres_anon.context_managers._setup_masked_role")
-    def test_handles_role_switch_failure_gracefully(self, mock_setup, mock_restore):
-        """System handles role switch failures"""
-        mock_setup.side_effect = RuntimeError("Failed to switch to masked role: test_role")
-
-        with pytest.raises(RuntimeError), anonymized_data():
-            pass
-
-        mock_restore.assert_called_once()
-
-    @patch("django_postgres_anon.context_managers.switch_to_role")
-    @patch("django_postgres_anon.context_managers.reset_role")
-    def test_always_resets_role_even_on_exception(self, mock_reset, mock_switch):
-        """Role is reset even if code in context raises exception"""
-        mock_switch.return_value = True
-        mock_reset.return_value = True
-
-        with pytest.raises(ValueError), anonymized_data():
-            raise ValueError("Test exception")
-
-        mock_reset.assert_called_once()
-
-
-class TestDatabaseRoleContext(TestCase):
-    """Test database role context manager"""
-
-    @patch("django_postgres_anon.context_managers.switch_to_role")
-    def test_raises_error_when_role_switch_fails_in_masked_context(self, mock_switch):
-        """Anonymized data context raises error when role switch fails"""
-        mock_switch.return_value = False
-
-        with pytest.raises(RuntimeError, match="Failed to switch to masked role: test_role"):
-            with anonymized_data(role_name="test_role"):
-                pass
-
-    @patch("django_postgres_anon.context_managers._verify_role_switch")
-    @patch("django_postgres_anon.context_managers._update_masked_role_record")
-    @patch("django_postgres_anon.context_managers.switch_to_role")
-    @patch("django_postgres_anon.context_managers.reset_role")
-    def test_updates_masked_role_record_when_existing_role_found(
-        self, mock_reset, mock_switch, mock_update, mock_verify
-    ):
-        """Context manager updates existing masked role record when found"""
-        mock_switch.return_value = True
-        mock_reset.return_value = True
-        mock_update.return_value = None
-        mock_verify.return_value = None
-
-        with anonymized_data(role_name="test_role"):
-            pass
-
-        mock_update.assert_called_once_with("test_role")
-
-    @patch("django_postgres_anon.context_managers.logger")
-    @patch("django_postgres_anon.context_managers._verify_role_switch")
-    @patch("django_postgres_anon.context_managers._update_masked_role_record")
-    @patch("django_postgres_anon.context_managers.switch_to_role")
-    def test_logs_error_when_state_restoration_fails(self, mock_switch, mock_update, mock_verify, mock_logger):
-        """Context manager logs errors during state restoration without raising"""
-        mock_switch.return_value = True
-        mock_update.return_value = None
-        mock_verify.return_value = None
-
-        with patch("django_postgres_anon.context_managers.reset_role") as mock_reset:
-            mock_reset.side_effect = Exception("Reset failed")
-
-            with anonymized_data():
-                pass
-
-        mock_logger.error.assert_called_once()
-        assert "Error restoring original state" in mock_logger.error.call_args[0][0]
-
-    @patch("django_postgres_anon.context_managers._verify_role_switch")
-    @patch("django_postgres_anon.context_managers.switch_to_role")
-    @patch("django_postgres_anon.context_managers.reset_role")
-    def test_marks_existing_role_as_applied_when_not_applied(self, mock_reset, mock_switch, mock_verify):
-        """Context manager marks existing unapplied role as applied"""
-        from django_postgres_anon.models import MaskedRole
-
-        mock_switch.return_value = True
-        mock_reset.return_value = True
-        mock_verify.return_value = None
-
-        # Create an existing masked role that's not applied
-        role = MaskedRole.objects.create(role_name="existing_role", is_applied=False)
-
-        with anonymized_data(role_name="existing_role"):
-            pass
-
-        # Check that the role was marked as applied
-        role.refresh_from_db()
-        assert role.is_applied is True
 
 
 # =============================================================================
@@ -672,21 +348,6 @@ class TestAnonymizedDataMixin(TestCase):
 
 class TestAnonymizationIntegration(TestCase):
     """Test integration between anonymization components"""
-
-    @patch("django_postgres_anon.context_managers.switch_to_role")
-    @patch("django_postgres_anon.context_managers.reset_role")
-    def test_nested_contexts_work_correctly(self, mock_reset, mock_switch):
-        """Users can nest anonymization contexts"""
-        mock_switch.return_value = True
-        mock_reset.return_value = True
-
-        with anonymized_data("role1"):
-            with anonymized_data("role2"):
-                pass
-
-        # Should have switched roles and reset appropriately
-        assert mock_switch.call_count >= 2
-        assert mock_reset.call_count >= 2
 
     @patch("django_postgres_anon.decorators.anonymized_data")
     def test_decorator_works_with_class_methods(self, mock_context):

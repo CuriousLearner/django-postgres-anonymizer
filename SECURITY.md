@@ -37,14 +37,11 @@ validate_function_syntax("custom_function()")  # False (unless enabled)
 Database-level security isolation using PostgreSQL roles:
 
 ``` sql
--- Masked role has limited permissions
+-- What anon_init and the masked role setup do
+ALTER DATABASE myapp SET anon.transparent_dynamic_masking = on;
 CREATE ROLE masked_reader;
-
--- Grant only SELECT on anonymized views
-GRANT SELECT ON anon.masked_view TO masked_reader;
-
--- Revoke access to original tables
-REVOKE ALL ON sensitive_table FROM masked_reader;
+SECURITY LABEL FOR anon ON ROLE masked_reader IS 'MASKED';
+GRANT pg_read_all_data TO masked_reader;  -- reads through the masking rules, never writes
 ```
 
 **Role Isolation Benefits:**
@@ -130,14 +127,10 @@ DATABASES = {
 **1. Role Permissions:**
 
 ``` sql
--- Minimal permissions for masked role
+-- The masked role cannot log in; the application switches to it with SET ROLE
 CREATE ROLE masked_reader NOLOGIN;
-GRANT CONNECT ON DATABASE myapp TO masked_reader;
-GRANT USAGE ON SCHEMA anon TO masked_reader;
-GRANT SELECT ON anon.masked_views TO masked_reader;
-
--- Explicit revocation
-REVOKE ALL ON ALL TABLES IN SCHEMA public FROM masked_reader;
+SECURITY LABEL FOR anon ON ROLE masked_reader IS 'MASKED';
+GRANT pg_read_all_data TO masked_reader;
 ```
 
 **2. Connection Security:**

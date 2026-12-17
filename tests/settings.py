@@ -85,6 +85,9 @@ if database_url:
         "PORT": url.port or 5432,
     }
 
+# A second alias for the same database, to check that masked blocks refuse queries on other databases
+DATABASES["other"] = {**DATABASES["default"], "TEST": {"MIRROR": "default"}}
+
 # Password validation
 AUTH_PASSWORD_VALIDATORS = []
 

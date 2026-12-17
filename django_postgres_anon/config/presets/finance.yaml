@@ -4,7 +4,7 @@
 # Customer Information
 - table: customers
   column: ssn
-  function: anon.fake_ssn()
+  function: anon.random_number_with_format('###-##-####')
   enabled: true
   notes: "Social Security Number"
   performance_heavy: false
@@ -12,7 +12,7 @@
 
 - table: customers
   column: tax_id
-  function: anon.fake_tax_id()
+  function: anon.random_number_with_format('##-#######')
   enabled: true
   notes: "Tax ID/EIN number"
   depends_on_unique: true
@@ -24,7 +24,7 @@
 
 - table: customers
   column: phone
-  function: anon.fake_phone()
+  function: anon.dummy_phone_number()
   enabled: true
 
 - table: customers
@@ -45,13 +45,13 @@
 # Account Information
 - table: accounts
   column: account_number
-  function: anon.fake_account_number()
+  function: anon.random_number_with_format('############')
   enabled: true
   depends_on_unique: true
 
 - table: accounts
   column: routing_number
-  function: anon.fake_routing_number()
+  function: anon.random_number_with_format('#########')
   enabled: true
 
 - table: accounts
@@ -82,7 +82,7 @@
 # Credit Card Information
 - table: credit_cards
   column: card_number
-  function: anon.fake_credit_card_number()
+  function: anon.dummy_credit_card_number()
   enabled: true
   depends_on_unique: true
 

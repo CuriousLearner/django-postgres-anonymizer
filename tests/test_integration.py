@@ -11,6 +11,7 @@ import tempfile
 import pytest
 from django.contrib.auth.models import User
 from django.core.management import call_command
+from django.core.management.base import CommandError
 
 from django_postgres_anon.models import MaskingLog, MaskingPreset, MaskingRule
 
@@ -121,20 +122,6 @@ def test_preset_loading_integration(clean_database):
 
     finally:
         os.unlink(yaml_file)
-
-
-@pytest.mark.django_db(transaction=True)
-def test_database_connection_params():
-    """Test database connection parameter extraction"""
-    from django_postgres_anon.utils import get_database_connection_params
-
-    params = get_database_connection_params()
-
-    # Should return a dictionary with connection parameters
-    assert isinstance(params, dict)
-    assert "dbname" in params or "database" in params
-    assert "host" in params
-    assert "port" in params
 
 
 @pytest.mark.django_db(transaction=True)
@@ -252,13 +239,14 @@ def test_backup_and_restore_workflow(clean_database, test_user):
 def test_error_handling_integration():
     """Test error handling in integration scenarios"""
 
-    # Test with invalid table name - this should not raise an exception but should log errors
+    # A rule for a missing table fails to apply
     MaskingRule.objects.create(
         table_name="nonexistent_table", column_name="nonexistent_column", function_expr="anon.fake_email()"
     )
 
-    # anon_apply should complete without raising an exception, but log the error
-    call_command("anon_apply")
+    # anon_apply logs the error and exits non-zero so deploy scripts notice
+    with pytest.raises(CommandError, match="failed to apply"):
+        call_command("anon_apply")
 
     # Verify error was logged - the apply operation should be marked as failed due to errors
     error_logs = MaskingLog.objects.filter(operation="apply", success=False)

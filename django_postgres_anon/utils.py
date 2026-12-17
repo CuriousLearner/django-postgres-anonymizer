@@ -1,13 +1,16 @@
 import logging
-from typing import Any
 
-from django.conf import settings
-from django.db import DatabaseError, OperationalError, connection
+from django.db import DatabaseError, connection, transaction
 
 from django_postgres_anon.config import get_anon_setting
-from django_postgres_anon.constants import DEFAULT_POSTGRES_PORT
+from django_postgres_anon.exceptions import AnonymizationError
 
 logger = logging.getLogger(__name__)
+
+
+def quote_ident(name: str) -> str:
+    """Quote a PostgreSQL identifier, escaping embedded double quotes."""
+    return '"' + name.replace('"', '""') + '"'
 
 
 def validate_anon_extension():
@@ -22,16 +25,18 @@ def validate_anon_extension():
 
 
 def get_table_columns(table_name):
-    """Get list of columns for a table"""
+    """Get list of columns for a table ("table" in the current schema, or "schema.table")"""
+    schema, _, table = table_name.rpartition(".")
     try:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
                 SELECT column_name, data_type, is_nullable, column_default
                 FROM information_schema.columns
-                WHERE table_name = %s ORDER BY ordinal_position
+                WHERE table_schema = COALESCE(NULLIF(%s, ''), current_schema()) AND table_name = %s
+                ORDER BY ordinal_position
             """,
-                [table_name],
+                [schema, table],
             )
             return [
                 {
@@ -78,120 +83,98 @@ def validate_function_syntax(function_expr: str) -> bool:
 
 
 def check_table_exists(table_name):
-    """Check if table exists in database"""
+    """Check if a table exists, resolving its name the same way the rule SQL does"""
     try:
         with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                SELECT 1 FROM information_schema.tables
-                WHERE table_name = %s LIMIT 1
-            """,
-                [table_name],
-            )
-            return cursor.fetchone() is not None
+            cursor.execute("SELECT to_regclass(%s) IS NOT NULL", [_table_ref(table_name)])
+            return cursor.fetchone()[0]
     except Exception:
         # Keep as generic Exception since this is a utility function that should never crash
         return False
 
 
-def create_masked_role(role_name, inherit_from=None):
-    """Create a PostgreSQL role for masked data access"""
+def create_masked_role(role_name: str) -> bool:
+    """Create the role if needed and set it up to see masked data.
+
+    The role is labeled MASKED for the anon extension and granted read access to all data,
+    so queries run as this role return masked values instead of failing on permissions.
+    Roles that can log in, superusers and the connected user are refused, since labeling
+    them or granting them read access to every table would affect real accounts.
+    """
+    from django_postgres_anon.models import MaskedRole
+
+    role = quote_ident(role_name)
+    try:
+        with transaction.atomic(), connection.cursor() as cursor:
+            # Concurrent first requests would otherwise race to create the same role
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", [role_name])
+            cursor.execute(
+                "SELECT rolcanlogin OR rolsuper OR rolname IN (session_user, current_user) FROM pg_roles"
+                " WHERE rolname = %s",
+                [role_name],
+            )
+            row = cursor.fetchone()
+            if row is None:
+                cursor.execute(f"CREATE ROLE {role}")
+            elif row[0]:
+                logger.warning("Refusing to set up %s as a masked role: it can log in or is a superuser", role_name)
+                return False
+            cursor.execute(f"SECURITY LABEL FOR anon ON ROLE {role} IS 'MASKED'")
+            cursor.execute(f"GRANT pg_read_all_data TO {role}")
+            MaskedRole.objects.update_or_create(role_name=role_name, defaults={"is_applied": True})
+    except DatabaseError as e:
+        logger.warning("Failed to set up masked role %s: %s", role_name, e)
+        return False
+    return True
+
+
+def switch_to_role(role_name: str, auto_create: bool = True) -> str:
+    """Switch the current transaction to a masked role and return the role to restore afterwards.
+
+    Call it inside a transaction: the role is set with SET LOCAL, so it never outlives the
+    transaction, even with connection poolers. Raises AnonymizationError rather than continuing
+    as the current role, so callers never receive real data when they asked for masked data.
+    """
+    with connection.cursor() as cursor:
+        # pg_settings only lists the setting while the anon library is loaded. current_setting()
+        # would return the value saved by ALTER DATABASE even when masking is inactive.
+        cursor.execute(
+            """
+            SELECT current_user,
+                   (SELECT setting FROM pg_settings WHERE name = 'anon.transparent_dynamic_masking'),
+                   EXISTS (
+                       SELECT 1 FROM pg_shseclabel l JOIN pg_roles r ON r.oid = l.objoid
+                       WHERE l.classoid = 'pg_authid'::regclass AND l.provider = 'anon'
+                         AND l.label = 'MASKED' AND r.rolname = %s
+                   )
+            """,
+            [role_name],
+        )
+        previous_role, transparent_masking, is_masked = cursor.fetchone()
+
+    if transparent_masking != "on":
+        raise AnonymizationError(
+            "Dynamic masking is not active for this database. Add 'anon' to shared_preload_libraries "
+            "and run `python manage.py anon_init`."
+        )
+    if not is_masked and not (auto_create and create_masked_role(role_name)):
+        raise AnonymizationError(
+            f"Role {role_name!r} is not set up for masking. Run `anon_fix_permissions` as a superuser."
+        )
+
+    with connection.cursor() as cursor:
+        cursor.execute(f"SET LOCAL ROLE {quote_ident(role_name)}")
+    return previous_role
+
+
+def restore_role(role_name: str) -> None:
+    """Switch the transaction back to ``role_name``, for nested masked blocks."""
     try:
         with connection.cursor() as cursor:
-            # Check if role already exists
-            cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", [role_name])
-            role_exists = cursor.fetchone() is not None
-
-            if not role_exists:
-                # Create role with LOGIN capability
-                cursor.execute(f"CREATE ROLE {connection.ops.quote_name(role_name)} WITH LOGIN INHERIT")
-
-                # Grant inheritance from a base role if specified and it exists
-                if inherit_from:
-                    cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", [inherit_from])
-                    if cursor.fetchone():
-                        cursor.execute(
-                            f"GRANT {connection.ops.quote_name(inherit_from)} TO {connection.ops.quote_name(role_name)}"
-                        )
-                    else:
-                        logger.debug(f"Base role {inherit_from} does not exist, skipping inheritance")
-
-            # Always ensure the role has proper permissions to django_postgres_anon tables
-            # This is needed for the role to access the app's models even when switching contexts
-            django_postgres_anon_tables = [
-                "django_postgres_anon_maskingrule",
-                "django_postgres_anon_maskingpreset",
-                "django_postgres_anon_maskingpreset_rules",
-                "django_postgres_anon_maskedrole",
-                "django_postgres_anon_maskinglog",
-            ]
-
-            for table in django_postgres_anon_tables:
-                try:
-                    # Check if table exists first
-                    cursor.execute("SELECT 1 FROM information_schema.tables WHERE table_name = %s", [table])
-                    if cursor.fetchone():
-                        # Grant SELECT permissions on django_postgres_anon tables
-                        cursor.execute(
-                            f"GRANT SELECT ON TABLE {connection.ops.quote_name(table)} TO {connection.ops.quote_name(role_name)}"
-                        )
-
-                        # For the MaskedRole table, also grant INSERT and UPDATE permissions
-                        # so roles can update their own status
-                        if table == "django_postgres_anon_maskedrole":
-                            try:
-                                cursor.execute(
-                                    f"GRANT INSERT, UPDATE ON TABLE {connection.ops.quote_name(table)} TO {connection.ops.quote_name(role_name)}"
-                                )
-                                # Also grant usage on the sequence for auto-increment ID
-                                cursor.execute(
-                                    f"GRANT USAGE ON SEQUENCE {connection.ops.quote_name(table + '_id_seq')} TO {connection.ops.quote_name(role_name)}"
-                                )
-                                logger.debug(
-                                    f"Granted INSERT, UPDATE, and USAGE on sequence for {table} to {role_name}"
-                                )
-                            except (DatabaseError, OperationalError) as write_error:
-                                logger.warning(f"Failed to grant write permissions on {table}: {write_error}")
-
-                        logger.debug(f"Granted SELECT on {table} to {role_name}")
-                    else:
-                        logger.debug(f"Table {table} does not exist, skipping permission grant")
-                except (DatabaseError, OperationalError) as table_error:
-                    logger.warning(f"Failed to grant permissions on {table} to {role_name}: {table_error}")
-
-            # Grant CONNECT permission on database
-            try:
-                cursor.execute(
-                    f"GRANT CONNECT ON DATABASE {connection.ops.quote_name(connection.settings_dict['NAME'])} TO {connection.ops.quote_name(role_name)}"
-                )
-                logger.debug(f"Granted CONNECT on database to {role_name}")
-            except (DatabaseError, OperationalError) as db_error:
-                logger.warning(f"Failed to grant CONNECT permission: {db_error}")
-
-            # Grant USAGE on schema
-            try:
-                cursor.execute(f"GRANT USAGE ON SCHEMA public TO {connection.ops.quote_name(role_name)}")
-                logger.debug(f"Granted USAGE on schema public to {role_name}")
-            except (DatabaseError, OperationalError) as schema_error:
-                logger.warning(f"Failed to grant USAGE on schema: {schema_error}")
-
-            return True
-    except (DatabaseError, OperationalError) as e:
-        logger.debug(f"Failed to create role {role_name}: {e}")
-        return False
-
-
-def get_database_connection_params() -> dict[str, str]:
-    """Extract database connection parameters from Django settings"""
-    db_config = settings.DATABASES["default"]
-
-    return {
-        "dbname": db_config.get("NAME", ""),
-        "user": db_config.get("USER", ""),
-        "password": db_config.get("PASSWORD", ""),
-        "host": db_config.get("HOST", "localhost"),
-        "port": str(db_config.get("PORT", DEFAULT_POSTGRES_PORT)),
-    }
+            cursor.execute(f"SET LOCAL ROLE {quote_ident(role_name)}")
+    except DatabaseError:
+        # The transaction is aborted; rolling it back resets the role
+        logger.debug("Could not restore database role %s; the transaction rollback resets it", role_name)
 
 
 def suggest_anonymization_functions(data_type: str, column_name: str) -> list[str]:
@@ -262,9 +245,9 @@ def _check_personal_info_patterns(column_lower: str) -> str | None:
     if any(x in column_lower for x in ["last_name", "lname", "surname", "family_name"]):
         return "anon.fake_last_name()"
     if "name" in column_lower and "user" in column_lower:
-        return "anon.fake_username()"
+        return "anon.dummy_username()"
     if "name" in column_lower:
-        return "anon.fake_name()"
+        return "anon.dummy_name()"
 
     return None
 
@@ -272,7 +255,7 @@ def _check_personal_info_patterns(column_lower: str) -> str | None:
 def _check_contact_patterns(column_lower: str) -> str | None:
     """Check for contact information column patterns."""
     if any(x in column_lower for x in ["phone", "tel", "mobile", "cell"]):
-        return "anon.fake_phone()"
+        return "anon.dummy_phone_number()"
     return None
 
 
@@ -283,9 +266,9 @@ def _check_location_patterns(column_lower: str) -> str | None:
     if "city" in column_lower:
         return "anon.fake_city()"
     if "state" in column_lower:
-        return "anon.fake_state()"
+        return "anon.dummy_state_name()"
     if any(x in column_lower for x in ["zip", "postal"]):
-        return "anon.fake_zipcode()"
+        return "anon.dummy_zip_code()"
     if "country" in column_lower:
         return "anon.fake_country()"
     return None
@@ -294,9 +277,9 @@ def _check_location_patterns(column_lower: str) -> str | None:
 def _check_financial_patterns(column_lower: str) -> str | None:
     """Check for financial information column patterns."""
     if "ssn" in column_lower or "social_security" in column_lower:
-        return "anon.fake_ssn()"
+        return "anon.random_number_with_format('###-##-####')"
     if any(x in column_lower for x in ["card", "credit", "debit"]):
-        return "anon.fake_credit_card_number()"
+        return "anon.dummy_credit_card_number()"
     if "iban" in column_lower:
         return "anon.fake_iban()"
     return None
@@ -311,15 +294,15 @@ def _get_suggestions_by_data_type(data_type: str, column_lower: str) -> list[str
         if any(x in column_lower for x in ["note", "comment", "description", "message"]):
             suggestions.append("anon.lorem_ipsum()")
         else:
-            suggestions.append(f"anon.random_string({10})")
-            suggestions.append('anon.partial({col}, 2, "***", 2)')
+            suggestions.append("anon.random_string(10)")
+            suggestions.append("anon.partial({col}, 2, '***', 2)")
 
     elif data_type in ["integer", "bigint", "smallint"]:
-        suggestions.append(f"anon.random_int_between({1}, {1000})")
+        suggestions.append("anon.random_int_between(1, 1000)")
         suggestions.append("anon.noise({col}, 0.1)")
 
     elif data_type in ["numeric", "decimal", "real", "double precision"]:
-        suggestions.append(f"anon.noise({{col}}, {0.05})")
+        suggestions.append("anon.noise({col}, 0.05)")
 
     elif data_type in ["date", "timestamp", "timestamptz"]:
         suggestions.append("anon.random_date_between('2020-01-01', '2026-12-31')")
@@ -327,19 +310,51 @@ def _get_suggestions_by_data_type(data_type: str, column_lower: str) -> list[str
     return suggestions
 
 
-def get_anon_extension_info() -> dict[str, Any]:
-    """Get detailed information about the anon extension"""
-    return {"installed": validate_anon_extension()}
+def _table_ref(table_name: str) -> str:
+    # table_name may be schema-qualified ("schema.table")
+    return ".".join(quote_ident(part) for part in table_name.split("."))
+
+
+def _column_ref(table_name: str, column_name: str) -> str:
+    return f"{_table_ref(table_name)}.{quote_ident(column_name)}"
 
 
 def generate_anonymization_sql(rule):
-    """Generate SQL for applying anonymization rule to a column"""
-    return f"SECURITY LABEL FOR anon ON COLUMN {rule.table_name}.{rule.column_name} IS 'MASKED WITH FUNCTION {rule.get_rendered_function()}';"
+    """Generate the SECURITY LABEL statement that masks a rule's column"""
+    # The expression is embedded in a string literal, so double any single quotes it contains
+    expression = rule.get_rendered_function().replace("'", "''")
+    return (
+        f"SECURITY LABEL FOR anon ON COLUMN {_column_ref(rule.table_name, rule.column_name)} "
+        f"IS 'MASKED WITH FUNCTION {expression}'"
+    )
 
 
 def generate_remove_anonymization_sql(table_name, column_name):
-    """Generate SQL for removing anonymization from a column"""
-    return f"SECURITY LABEL FOR anon ON COLUMN {table_name}.{column_name} IS NULL;"
+    """Generate the SECURITY LABEL statement that removes masking from a column"""
+    return f"SECURITY LABEL FOR anon ON COLUMN {_column_ref(table_name, column_name)} IS NULL"
+
+
+def apply_rules(rules) -> tuple[list, list[str]]:
+    """Apply each rule's security label and mark it applied.
+
+    Every rule runs in its own savepoint, so a failing rule never undoes the ones before it.
+    Returns the applied rules and one error message per failed rule.
+    """
+    applied, errors = [], []
+    validate = get_anon_setting("VALIDATE_FUNCTIONS")
+    for rule in rules:
+        if validate and not validate_function_syntax(rule.function_expr):
+            errors.append(f"{rule}: invalid function expression {rule.function_expr!r}")
+            continue
+        try:
+            with transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute(generate_anonymization_sql(rule))
+                rule.mark_applied()
+        except DatabaseError as e:
+            errors.append(f"{rule}: {e}")
+        else:
+            applied.append(rule)
+    return applied, errors
 
 
 def create_operation_log(operation, user=None, **kwargs):
@@ -362,47 +377,3 @@ def create_operation_log(operation, user=None, **kwargs):
     return MaskingLog.objects.create(
         operation=operation, user=user, details=details, success=success, error_message=error_message, **kwargs
     )
-
-
-def switch_to_role(role_name: str, auto_create: bool = True):
-    """
-    Utility function to switch to a database role with error handling.
-
-    Args:
-        role_name: Name of the role to switch to
-        auto_create: Whether to create the role if it doesn't exist
-
-    Returns:
-        bool: True if successful, False otherwise
-    """
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute(f"SET ROLE {role_name}")
-
-            # For masked roles, also set the search path to prioritize mask schema
-            if "mask" in role_name.lower():
-                cursor.execute("SET search_path = mask, public")
-                logger.debug(f"Set search_path to 'mask, public' for role {role_name}")
-
-            return True
-    except (DatabaseError, OperationalError) as e:
-        logger.debug(f"Failed to switch to role {role_name}: {e}")
-        if auto_create:
-            return create_masked_role(role_name)
-        return False
-
-
-def reset_role():
-    """
-    Utility function to reset database role to default.
-
-    Returns:
-        bool: True if successful, False otherwise
-    """
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute("RESET ROLE")
-            return True
-    except Exception as e:
-        logger.debug(f"Failed to reset role: {e}")
-        return False

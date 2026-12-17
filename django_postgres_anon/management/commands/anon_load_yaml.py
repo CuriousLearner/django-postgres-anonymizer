@@ -5,6 +5,7 @@ from pathlib import Path
 import yaml
 from django.core.management.base import BaseCommand, CommandError
 
+from django_postgres_anon import get_preset_path
 from django_postgres_anon.config import get_anon_setting
 from django_postgres_anon.models import MaskingPreset, MaskingRule
 from django_postgres_anon.utils import create_operation_log, validate_function_syntax
@@ -22,18 +23,15 @@ class Command(BaseCommand):
         parser.add_argument("--overwrite", action="store_true", help="Overwrite existing rules")
         parser.add_argument("--disable-existing", action="store_true", help="Disable existing rules for same tables")
         parser.add_argument("--dry-run", action="store_true", help="Show what would be loaded without actually loading")
-        parser.add_argument("--validate", action="store_true", help="Validate rules before loading", default=True)
 
     def handle(self, *args, **options):
         file_path = options["file_path"]
 
         # Check if it's a preset name or file path
         if not os.path.exists(file_path):
-            # Try to find it in the presets directory
-            preset_path = self._find_preset_file(file_path)
-            if preset_path:
-                file_path = preset_path
-            else:
+            try:
+                file_path = get_preset_path(file_path)
+            except FileNotFoundError:
                 raise CommandError(f"File not found: {file_path}")
 
         self.stdout.write(f"📥 Loading rules from: {file_path}")
@@ -80,23 +78,6 @@ class Command(BaseCommand):
                 operation="load_yaml", success=False, error_message=str(e), details={"file_path": file_path}
             )
             raise CommandError(f"Failed to load YAML: {e}")
-
-    def _find_preset_file(self, preset_name):
-        """Find preset file in the config/presets directory"""
-        base_dir = Path(__file__).parent.parent.parent
-        presets_dir = base_dir / "config" / "presets"
-
-        # Try with .yaml extension
-        preset_file = presets_dir / f"{preset_name}.yaml"
-        if preset_file.exists():
-            return str(preset_file)
-
-        # Try with .yml extension
-        preset_file = presets_dir / f"{preset_name}.yml"
-        if preset_file.exists():
-            return str(preset_file)
-
-        return None
 
     def _load_yaml_file(self, file_path):
         """Load and parse YAML file"""
@@ -155,9 +136,8 @@ class Command(BaseCommand):
                     )
                     continue
 
-                # Validate function syntax if enabled (command option or global setting)
-                should_validate = options["validate"] or get_anon_setting("VALIDATE_FUNCTIONS")
-                if should_validate:
+                # Validate function syntax if enabled
+                if get_anon_setting("VALIDATE_FUNCTIONS"):
                     if not validate_function_syntax(function_expr):
                         errors.append(f"Rule {i + 1}: Invalid function syntax: {function_expr}")
                         continue
@@ -188,14 +168,20 @@ class Command(BaseCommand):
         return validated_rules
 
     def _disable_existing_rules(self, rules_data):
-        """Disable existing rules for the same tables"""
+        """Disable existing rules for the same tables, except the columns being loaded"""
         table_names = {rule["table_name"] for rule in rules_data}
+        loaded_columns = {(rule["table_name"], rule["column_name"]) for rule in rules_data}
 
-        if table_names:
-            disabled_count = MaskingRule.objects.filter(table_name__in=table_names).update(enabled=False)
+        disabled_count = 0
+        for rule in MaskingRule.objects.filter(table_name__in=table_names, enabled=True):
+            if (rule.table_name, rule.column_name) in loaded_columns:
+                continue
+            rule.enabled = False
+            rule.save()  # Triggers the signal that removes the rule's security label
+            disabled_count += 1
 
-            if disabled_count > 0:
-                self.stdout.write(f"🔄 Disabled {disabled_count} existing rules for {len(table_names)} tables")
+        if disabled_count > 0:
+            self.stdout.write(f"🔄 Disabled {disabled_count} existing rules for {len(table_names)} tables")
 
     def _create_preset(self, options, file_path):
         """Create or update preset"""
@@ -203,8 +189,8 @@ class Command(BaseCommand):
         preset_metadata = options.get("_preset_metadata")
 
         if preset_metadata and preset_metadata.get("name"):
-            # Use name from YAML metadata
-            preset_name = preset_metadata["name"]
+            # Use name from YAML metadata unless --preset-name was given
+            preset_name = options.get("preset_name") or preset_metadata["name"]
             preset_type = preset_metadata.get("preset_type", "custom")
             description = preset_metadata.get("description", f"Loaded from {file_path}")
         else:
