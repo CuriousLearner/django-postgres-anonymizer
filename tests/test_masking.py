@@ -37,7 +37,7 @@ from django_postgres_anon.utils import apply_rules, create_masked_role, validate
 
 REAL_EMAIL = "alice@real.example"
 REAL_CARD = "4111111111111111"
-ROLE = "test_masked_reader"  # DEFAULT_MASKED_ROLE and ANONYMIZED_DATA_ROLE in tests/settings.py
+ROLE = "test_masked_reader"  # DEFAULT_MASKED_ROLE in tests/settings.py
 
 
 def create_people_table():
@@ -102,6 +102,13 @@ def test_first_use_creates_role_and_masks_data(email_rule):
     assert current_role() == original_role
     assert read() == REAL_EMAIL
     assert MaskedRole.objects.get(role_name=role).is_applied
+
+
+def test_uses_default_masked_role_when_no_role_is_given(db, settings):
+    settings.POSTGRES_ANON = {**settings.POSTGRES_ANON, "DEFAULT_MASKED_ROLE": "test_masked_default"}
+
+    with anonymized_data():
+        assert current_role() == "test_masked_default"
 
 
 def test_restores_original_role_when_block_raises(email_rule):

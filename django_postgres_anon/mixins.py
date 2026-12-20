@@ -14,7 +14,7 @@ class AnonymizedDataMixin:
         >>> class SensitiveReportView(AnonymizedDataMixin, ListView):
         ...     model = User
         ...     template_name = 'sensitive_report.html'
-        ...     anonymized_role = 'custom_masked_role'  # Optional
+        ...     anonymized_role = 'custom_masked_role'  # Optional, defaults to the DEFAULT_MASKED_ROLE setting
 
         >>> class APIView(AnonymizedDataMixin, View):
         ...     def get(self, request):

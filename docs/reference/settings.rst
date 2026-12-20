@@ -85,6 +85,35 @@ List of Django user groups that should automatically see anonymized data.
 - Empty list means no automatic anonymization
 - Case-sensitive group name matching
 
+DEFAULT_MASKED_ROLE
+~~~~~~~~~~~~~~~~~~~
+
+**Type:** ``str``
+**Default:** ``'masked_reader'``
+**Environment Variable:** ``POSTGRES_ANON_DEFAULT_MASKED_ROLE``
+
+The database role that masked queries run as.
+
+.. code-block:: python
+
+   POSTGRES_ANON = {
+       'DEFAULT_MASKED_ROLE': 'masked_reader',
+   }
+
+**Environment Variable Usage:**
+
+.. code-block:: bash
+
+   export POSTGRES_ANON_DEFAULT_MASKED_ROLE=masked_reader
+
+**Notes:**
+
+- The middleware switches users in ``MASKED_GROUPS`` to this role
+- ``anonymized_data()``, ``use_anonymized_data``, ``AnonymizedDataMixin`` and ``anon_dump`` use it unless
+  given another role
+- Set up automatically on first use when the application connects as a superuser; otherwise see
+  :doc:`../deployment/production`
+
 VALIDATE_FUNCTIONS
 ~~~~~~~~~~~~~~~~~~
 
@@ -247,6 +276,7 @@ All settings support environment variables following 12-factor principles:
    # .env file or environment
    POSTGRES_ANON_ENABLED=true
    POSTGRES_ANON_MASKED_GROUPS=analysts,qa_team
+   POSTGRES_ANON_DEFAULT_MASKED_ROLE=masked_reader
    POSTGRES_ANON_VALIDATE_FUNCTIONS=true
    POSTGRES_ANON_ALLOW_CUSTOM_FUNCTIONS=false
    POSTGRES_ANON_ENABLE_LOGGING=true
