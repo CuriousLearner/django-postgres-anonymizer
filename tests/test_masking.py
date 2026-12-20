@@ -438,6 +438,33 @@ def test_disabling_an_applied_rule_removes_its_label(email_rule):
     assert column_label("people", "email") is None
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("function_expr", "anon.partial({col}, 1, '***', 1)"), ("column_name", "card"), ("table_name", "auth_user")],
+)
+def test_editing_an_applied_rule_makes_it_ready_to_apply_again(email_rule, field, value):
+    """Saving a rule doesn't relabel the column, so a new target or function is not applied yet"""
+    setattr(email_rule, field, value)
+    email_rule.save()
+
+    email_rule.refresh_from_db()
+    assert email_rule.applied_at is None
+    assert "Ready to Apply" in MaskingRuleAdmin(MaskingRule, None).applied_status(email_rule)
+
+    _applied, errors = apply_rules([email_rule])
+    assert errors == []
+    email_rule.refresh_from_db()
+    assert email_rule.applied_at is not None
+
+
+def test_editing_notes_keeps_a_rule_applied(email_rule):
+    email_rule.notes = "Reviewed"
+    email_rule.save()
+
+    email_rule.refresh_from_db()
+    assert email_rule.applied_at is not None
+
+
 def test_validate_fix_keeps_valid_schema_qualified_rules(db):
     """--fix must not disable (and so unmask) a rule whose table lives in another schema"""
     with connection.cursor() as cursor:
