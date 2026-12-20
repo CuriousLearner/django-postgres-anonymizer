@@ -1,21 +1,6 @@
 """Pytest configuration and fixtures for django-postgres-anonymizer tests"""
 
-import os
-from unittest.mock import MagicMock
-
 import pytest
-
-
-def pytest_configure(config):
-    """Configure Django settings for pytest"""
-    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tests.settings")
-
-    import django
-    from django.conf import settings
-
-    if not settings.configured or not hasattr(django.apps.apps, "ready") or not django.apps.apps.ready:
-        django.setup()
-
 
 # Django models will be imported in fixtures to avoid import-time issues
 
@@ -34,41 +19,12 @@ def django_db_setup(django_db_setup, django_db_blocker):
 
 
 @pytest.fixture
-def user():
-    """Create a regular test user"""
-    from django.contrib.auth.models import User
-    from model_bakery import baker
-
-    return baker.make(User, email="user@example.com")
-
-
-@pytest.fixture
 def admin_user():
     """Create an admin user"""
     from django.contrib.auth.models import User
     from model_bakery import baker
 
     return baker.make(User, is_superuser=True, is_staff=True, email="admin@example.com")
-
-
-@pytest.fixture
-def masked_user():
-    """Create a user in the masked data group"""
-    from django.contrib.auth.models import Group, User
-    from model_bakery import baker
-
-    user = baker.make(User, email="masked@example.com")
-    group, _ = Group.objects.get_or_create(name="view_masked_data")
-    user.groups.add(group)
-    return user
-
-
-@pytest.fixture
-def request_factory():
-    """Django request factory"""
-    from django.test import RequestFactory
-
-    return RequestFactory()
 
 
 # Model fixtures using Model Bakery
@@ -95,67 +51,3 @@ def multiple_masking_rules():
         baker.make(MaskingRule, enabled=False),
         baker.make(MaskingRule, enabled=False),
     ]
-
-
-# Essential autouse fixtures
-@pytest.fixture(autouse=True)
-def _clear_caches():
-    """Clear all caches after each test"""
-    yield
-    try:
-        from django.core.cache import cache
-
-        cache.clear()
-
-        # Clear function caches
-        from django_postgres_anon.utils import get_table_columns
-
-        if hasattr(get_table_columns, "cache_clear"):
-            get_table_columns.cache_clear()
-    except Exception:
-        pass
-
-
-# Enhanced cleanup fixture
-@pytest.fixture(autouse=True)
-def cleanup_test_data():
-    """Auto-cleanup after each test with enhanced safety"""
-    yield
-
-    # Clean up test data after each test
-    try:
-        from django_postgres_anon.models import MaskedRole, MaskingLog, MaskingPreset, MaskingRule
-
-        # Clean up in reverse dependency order
-        MaskingRule.objects.filter(
-            table_name__in=["test_table", "auth_user", "orders", "customers", "sample_table"]
-        ).delete()
-
-        MaskingLog.objects.filter(operation__in=["test", "init", "apply"]).delete()
-        MaskedRole.objects.filter(role_name__startswith="test_").delete()
-        MaskingPreset.objects.filter(name__startswith="test_").delete()
-
-        # Clean up test users with more specific filters
-        from django.contrib.auth.models import Group, User
-
-        test_usernames = [
-            "testuser",
-            "masked_user",
-            "staff",
-            "test_user_1",
-            "test_user_2",
-            "admin_test",
-            "regular_test",
-        ]
-        User.objects.filter(username__in=test_usernames).delete()
-        User.objects.filter(email__contains="@example.com").exclude(is_superuser=True).delete()
-
-        # Clean up test groups
-        Group.objects.filter(name__in=["view_masked_data", "custom_masked_group", "test_group"]).delete()
-
-    except Exception as e:
-        # Log cleanup errors in development but don't fail tests
-        import logging
-
-        logging.getLogger("django_postgres_anon.tests").warning(f"Cleanup error: {e}")
-        pass

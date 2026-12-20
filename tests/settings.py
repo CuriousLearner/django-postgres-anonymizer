@@ -155,15 +155,3 @@ CACHES = {
         "BACKEND": "django.core.cache.backends.dummy.DummyCache",
     }
 }
-
-# Disable migrations in tests for speed unless explicitly testing them
-if "test" in os.sys.argv or os.environ.get("TESTING"):
-
-    class DisableMigrations:
-        def __contains__(self, item):
-            return True
-
-        def __getitem__(self, item):
-            return None
-
-    MIGRATION_MODULES = DisableMigrations()
