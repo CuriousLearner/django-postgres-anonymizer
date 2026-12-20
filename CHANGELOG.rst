@@ -6,6 +6,26 @@ All notable changes to this project will be documented in this file.
 The format is based on `Keep a Changelog <https://keepachangelog.com/en/1.0.0/>`_,
 and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0.html>`_.
 
+Unreleased
+----------
+
+**Fixed**
+
+* ``anon_status`` lists each table once. A table with several enabled rules was listed once per rule
+* ``anon_drop --dry-run`` no longer ends its summary with "Nothing to remove" after listing the labels it
+  would remove
+* ``anon_validate`` records the error, warning and fix counts in ``MaskingLog`` when validation fails, and
+  its error no longer repeats "Validation failed". A failed run was logged without those counts
+* The quick starts in the README, the docs index and the Django auth example add ``AnonRoleMiddleware`` to
+  ``MIDDLEWARE``. Without it, users in ``MASKED_GROUPS`` see real data
+* The production guide's setup for an application that doesn't connect as a superuser creates and
+  initializes the ``anon`` extension. Without those statements ``anon_apply`` reported a missing
+  extension, or ``anon.fake_*()`` masks returned NULL
+* The settings reference says that only the middleware reads ``ENABLED``, and the getting started guide no
+  longer builds ``MASKED_GROUPS`` from an environment variable in a way that masks nobody when it is unset
+* The usage guide lists caches, threads and background tasks among the things a masked block doesn't
+  cover, and the production guide says to run ``anon_apply`` after every ``migrate``
+
 0.1.0b3 - 2026-12-20
 --------------------
 

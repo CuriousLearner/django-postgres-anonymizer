@@ -1,5 +1,3 @@
-import logging
-
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
 from django.db.models import Count
@@ -11,8 +9,6 @@ from django_postgres_anon.utils import (
     generate_remove_anonymization_sql,
     validate_anon_extension,
 )
-
-logger = logging.getLogger(__name__)
 
 
 class Command(BaseCommand):
@@ -99,9 +95,6 @@ class Command(BaseCommand):
     def _remove_security_labels(self, options, errors):
         """Remove SECURITY LABEL statements from database columns"""
         removed_labels = []
-
-        if not validate_anon_extension():
-            return removed_labels
 
         try:
             with connection.cursor() as cursor:
@@ -260,7 +253,10 @@ class Command(BaseCommand):
             for error in errors:
                 self.stdout.write(f"  • {error}")
 
-        if not any([removed_labels, removed_rules, removed_presets, removed_roles]):
+        if options["dry_run"]:
+            # A dry run removes nothing, so the lists above are empty even when there is work to do
+            self.stdout.write("Nothing was changed")
+        elif not any([removed_labels, removed_rules, removed_presets, removed_roles]):
             self.stdout.write(self.style.WARNING("Nothing to remove"))
-        elif not options["dry_run"]:
+        else:
             self.stdout.write(self.style.SUCCESS("\n🧹 Anonymization removal completed!"))

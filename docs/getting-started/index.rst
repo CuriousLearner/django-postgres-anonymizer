@@ -59,7 +59,7 @@ Step 3: Configure Django
        'MASKED_GROUPS': ['analysts', 'qa_team'],
    }
 
-   # Optional: Add middleware for automatic anonymization
+   # Needed for group-based masking: without it, users in MASKED_GROUPS see real data
    MIDDLEWARE = [
        # ... other middleware, including AuthenticationMiddleware
        'django_postgres_anon.middleware.AnonRoleMiddleware',  # after AuthenticationMiddleware
@@ -185,11 +185,11 @@ Production:
 
 .. code-block:: python
 
-   import os
-
+   # The package reads POSTGRES_ANON_ENABLED and POSTGRES_ANON_MASKED_GROUPS from the
+   # environment itself, and they override these values
    POSTGRES_ANON = {
-       'ENABLED': os.getenv('POSTGRES_ANON_ENABLED', 'false').lower() == 'true',
-       'MASKED_GROUPS': os.getenv('POSTGRES_ANON_MASKED_GROUPS', '').split(','),
+       'ENABLED': True,
+       'MASKED_GROUPS': ['analysts', 'external_auditors'],
        'VALIDATE_FUNCTIONS': True,
        'ENABLE_LOGGING': True,
    }

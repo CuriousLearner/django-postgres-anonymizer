@@ -18,11 +18,15 @@ Setup
 
    python manage.py anon_apply
 
-**3. Configure user groups:**
+**3. Add the middleware and configure user groups:**
 
 .. code-block:: python
 
    # settings.py
+   MIDDLEWARE = [
+       # ... other middleware, including AuthenticationMiddleware
+       'django_postgres_anon.middleware.AnonRoleMiddleware',  # after AuthenticationMiddleware
+   ]
    POSTGRES_ANON = {
        'ENABLED': True,
        'MASKED_GROUPS': ['analysts', 'qa_team'],
@@ -98,6 +102,8 @@ Add custom anonymization beyond the preset:
        function_expr='anon.dummy_phone_number()',
        enabled=True
    )
+
+A rule masks nothing until it is applied, so run ``python manage.py anon_apply`` afterwards.
 
 Verification
 ------------

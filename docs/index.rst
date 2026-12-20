@@ -51,6 +51,10 @@ development workflows, safe data sharing, and reducing privacy risks.
 
    # settings.py
    INSTALLED_APPS = ["django_postgres_anon"]
+   MIDDLEWARE = [
+       # ... other middleware, including AuthenticationMiddleware
+       "django_postgres_anon.middleware.AnonRoleMiddleware",  # after AuthenticationMiddleware
+   ]
    POSTGRES_ANON = {
        "ENABLED": True,
        "MASKED_GROUPS": ["analysts", "qa_team"],

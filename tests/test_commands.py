@@ -114,6 +114,17 @@ def test_anon_status_command():
     assert "auth_user: 1 rules" in output
 
 
+@pytest.mark.django_db
+def test_anon_status_lists_a_table_once_however_many_rules_it_has():
+    for column in ("email", "first_name", "last_name"):
+        baker.make(MaskingRule, enabled=True, table_name="auth_user", column_name=column)
+
+    output = call_command_with_output("anon_status")
+
+    assert output.count("auth_user:") == 1
+    assert "auth_user: 3 rules" in output
+
+
 # anon_validate command tests
 @pytest.mark.django_db
 def test_anon_validate_no_rules():
@@ -134,6 +145,18 @@ def test_anon_validate_with_rules():
 
     assert "Validating auth_user.email" in output
     assert "All validations passed" in output
+
+
+@pytest.mark.django_db
+def test_anon_validate_logs_the_details_of_a_failed_run():
+    baker.make(MaskingRule, table_name="missing_table", column_name="email", function_expr="anon.fake_email()")
+
+    with pytest.raises(CommandError, match="^Validation failed with errors$"):
+        call_command("anon_validate", stdout=StringIO())
+
+    log = MaskingLog.objects.get(operation="validate")
+    assert not log.success
+    assert log.details["errors"] == 1
 
 
 # anon_load_yaml command tests
@@ -501,6 +524,7 @@ def test_anon_drop_dry_run():
 
     assert "DRY RUN SUMMARY" in output
     assert "Would remove: public.auth_user.email" in output
+    assert "Nothing to remove" not in output
     assert ("public.auth_user", "email") in masked_columns()
 
 

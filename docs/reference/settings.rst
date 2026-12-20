@@ -32,7 +32,7 @@ ENABLED
 **Default:** ``False``
 **Environment Variable:** ``POSTGRES_ANON_ENABLED``
 
-Controls whether anonymization is active throughout the application.
+Controls whether ``AnonRoleMiddleware`` masks requests from users in ``MASKED_GROUPS``.
 
 .. code-block:: python
 
@@ -51,8 +51,9 @@ Controls whether anonymization is active throughout the application.
 
 **Notes:**
 
-- When disabled, all anonymization features are bypassed
-- Middleware, context managers, and decorators become no-ops
+- When disabled, users in ``MASKED_GROUPS`` see real data
+- Only the middleware reads this setting. ``anonymized_data()``, ``@use_anonymized_data``,
+  ``AnonymizedDataMixin`` and the management commands work the same either way
 - Useful for development environments where you need real data
 - Can be toggled without code changes using environment variables
 

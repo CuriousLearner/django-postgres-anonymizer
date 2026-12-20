@@ -218,6 +218,11 @@ as PgBouncer in transaction mode. Some consequences:
 - **The middleware only sees users set by AuthenticationMiddleware.** Users authenticated later inside
   the view, such as with Django REST framework token or JWT authentication, are not masked by the
   middleware.
+- **Caches are not masked.** A cached page, template fragment or value is served as it was stored, so
+  data cached during an unmasked request is shown to masked users. Keep masked requests out of shared
+  caches, or vary the cache key.
+- **Only the current thread's connection is masked.** Threads, Celery tasks and other processes started
+  inside a masked block use their own connections and read real data.
 - **Async views, generators and async streaming responses are refused**, because their code would run
   after the masked block exits.
 - Masked roles cannot write, and ``transaction.atomic(durable=True)`` cannot be used inside a masked
