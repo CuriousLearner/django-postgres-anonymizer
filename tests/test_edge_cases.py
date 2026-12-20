@@ -171,28 +171,26 @@ def test_system_handles_concurrent_rule_applications_safely():
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    "dangerous_expr",
+    "invalid_expr",
     [
         "not_anon.fake_email()",  # Wrong namespace
-        "anon.fake_email();DROP TABLE users;",  # SQL injection attempt
-        "anon.fake_email()--comment",  # SQL comment injection
-        "anon.fake_email()/*comment*/",  # SQL block comment injection
+        "anon.fake_email() -- )",  # Line comment, which breaks masked reads
         "anon.",  # Incomplete function syntax
         "anon()",  # Invalid function syntax
         "",  # Empty function
         None,  # None value
     ],
 )
-def test_system_rejects_dangerous_function_expressions_for_security(dangerous_expr):
+def test_system_rejects_invalid_function_expressions(invalid_expr):
     """
-    System should reject potentially dangerous function expressions
+    System should reject malformed function expressions and line comments
 
-    Users may accidentally or maliciously enter SQL injection attempts,
-    and the system should protect against these security risks.
+    The extension validates each rule itself when it is applied, but accepts a
+    trailing -- comment that then breaks masked reads of the table.
     """
-    result = validate_function_syntax(dangerous_expr)
+    result = validate_function_syntax(invalid_expr)
 
-    assert result is False, f"Dangerous expression '{dangerous_expr}' should be rejected for security"
+    assert result is False, f"Invalid expression '{invalid_expr}' should be rejected"
 
 
 @pytest.mark.django_db
@@ -392,10 +390,10 @@ def test_allow_custom_functions_setting():
         assert validate_function_syntax(anon_function) is True
         assert validate_function_syntax(custom_function) is True
 
-    # Dangerous patterns should still be blocked even with ALLOW_CUSTOM_FUNCTIONS=True
+    # Malformed expressions and line comments are still rejected with ALLOW_CUSTOM_FUNCTIONS=True
     with override_settings(POSTGRES_ANON={"ALLOW_CUSTOM_FUNCTIONS": True}):
         assert validate_function_syntax("DROP TABLE users;") is False
-        assert validate_function_syntax("my_func(); DROP TABLE users;") is False
+        assert validate_function_syntax("my_func() -- )") is False
 
 
 @pytest.mark.django_db

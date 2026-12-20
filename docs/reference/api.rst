@@ -176,9 +176,8 @@ Validate anonymization rules and database setup.
 Checks:
 
 * PostgreSQL Anonymizer extension is installed
-* All masking functions are valid
-* No SQL injection patterns in rules
-* Database permissions are correct
+* Each rule's table and column exist
+* Each rule's function syntax is valid (when ``VALIDATE_FUNCTIONS`` is enabled)
 
 anon_dump
 ~~~~~~~~~

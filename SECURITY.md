@@ -8,19 +8,21 @@ security issues.
 
 ### Function Validation
 
-All anonymization functions are validated to prevent SQL injection:
+The PostgreSQL Anonymizer extension validates each masking rule when it
+is applied, and refuses rules that chain statements, contain a subquery
+or call a function outside a trusted schema. Applying rules reports a
+refused rule as failed.
+
+The package also checks function expressions when rules are edited in
+the admin, loaded from YAML or applied, to catch mistakes early:
 
 ``` python
 from django_postgres_anon.utils import validate_function_syntax
 
-# Safe functions (allowed)
 validate_function_syntax("anon.fake_email()")  # True
-validate_function_syntax("anon.hash(column_name)")  # True
 validate_function_syntax("anon.partial(email, 2, '*', 2)")  # True
-
-# Dangerous functions (blocked)
-validate_function_syntax("DROP TABLE users;")  # False
-validate_function_syntax("anon.fake_email(); DROP")  # False
+validate_function_syntax("anon.random_in(ARRAY['CREATED', 'UPDATED'])")  # True
+validate_function_syntax("anon.fake_email() -- )")  # False
 validate_function_syntax("custom_function()")  # False (unless enabled)
 ```
 
@@ -28,9 +30,13 @@ validate_function_syntax("custom_function()")  # False (unless enabled)
 
 - Functions must be in the `anon` namespace (unless
   `ALLOW_CUSTOM_FUNCTIONS` is enabled)
-- No SQL injection patterns (semicolons, comments, etc.)
 - Proper PostgreSQL function syntax
-- No dangerous SQL keywords
+- No `--` comments, which the extension accepts but which break masked
+  reads of the table
+
+Masking rules decide what masked users see, so editing them is a
+privileged action. Only trusted administrators should create or change
+rules.
 
 ### Role-Based Access Control
 
@@ -245,7 +251,7 @@ def monitor_role_switches():
 
 ### SQL Injection Prevention
 
-**Issue:** Malicious function expressions
+**Issue:** Masking rules built from untrusted input
 
 ``` python
 # DANGEROUS - Don't do this
@@ -253,16 +259,11 @@ function_expr = request.POST.get("function")  # User input
 MaskingRule.objects.create(function_expr=function_expr)
 ```
 
-**Solution:** Always validate functions
-
-``` python
-# SAFE - Validate first
-function_expr = request.POST.get("function")
-if validate_function_syntax(function_expr):
-    MaskingRule.objects.create(function_expr=function_expr)
-else:
-    raise ValidationError("Invalid function syntax")
-```
+**Solution:** Treat editing rules as a privileged action, open only to
+trusted administrators (for example through the Django admin).
+`validate_function_syntax` catches mistakes; it does not make untrusted
+input safe. The package quotes rule fields in the SQL it runs, and the
+extension validates each rule when it is applied.
 
 ### Privilege Escalation
 
@@ -356,55 +357,26 @@ def monitor_query_performance():
 
 Test these scenarios:
 
-1. **SQL Injection Attempts:**
-
-    ``` python
-    # Test malicious function expressions
-    test_cases = [
-        "anon.fake_email(); DROP TABLE users;",
-        "'; DELETE FROM auth_user; --",
-        "UNION SELECT password FROM auth_user",
-    ]
-    ```
-
-2. **Privilege Escalation:**
+1. **Privilege Escalation:**
 
     ``` python
     # Test role permissions
-    with anonymized_data():
-        try:
-            # Should fail
-            User.objects.create(is_superuser=True)
-        except PermissionError:
-            pass  # Expected behavior
+    try:
+        with anonymized_data():
+            User.objects.create(is_superuser=True)  # Should fail
+    except DatabaseError:
+        pass  # Expected behavior
     ```
 
-3. **Data Extraction:**
+2. **Data Extraction:**
 
     ``` python
     # Test for data leakage
+    real_email = User.objects.first().email
     with anonymized_data():
         user = User.objects.first()
-        assert "@anonymizer.com" in user.email  # Should be anonymized
+        assert user.email != real_email  # Should be anonymized
     ```
-
-### Automated Security Testing
-
-``` python
-# Add to test suite
-class SecurityTestCase(TestCase):
-    def test_sql_injection_prevention(self):
-        """Test that malicious functions are rejected."""
-        malicious_functions = [
-            "DROP TABLE users;",
-            "'; DELETE FROM auth_user; --",
-            "UNION SELECT * FROM sensitive_table",
-        ]
-
-        for func in malicious_functions:
-            with self.assertRaises(ValidationError):
-                MaskingRule.objects.create(table_name="test_table", column_name="test_column", function_expr=func)
-```
 
 ## Compliance
 

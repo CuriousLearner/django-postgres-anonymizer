@@ -66,12 +66,9 @@ def validate_function_syntax(function_expr: str) -> bool:
     if "(" not in function_expr or ")" not in function_expr:
         return False
 
-    # Security check: reject SQL injection attempts
-    dangerous_patterns = [";", "--", "/*", "*/", "DROP", "DELETE", "INSERT", "UPDATE", "ALTER", "CREATE"]
-    function_upper = function_expr.upper()
-    for pattern in dangerous_patterns:
-        if pattern in function_upper:
-            return False
+    # The extension validates each label itself, but accepts a -- comment that breaks masked reads of the table
+    if "--" in function_expr:
+        return False
 
     # Should end with )
     if not function_expr.endswith(")"):

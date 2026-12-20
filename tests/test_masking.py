@@ -402,6 +402,32 @@ def test_rules_with_string_arguments_apply(email_rule):
         assert read("card") == "XXXX-XXXX-XXXX-1111"
 
 
+def test_rules_with_sql_keywords_in_string_arguments_apply(email_rule):
+    rule = MaskingRule.objects.create(
+        table_name="people", column_name="card", function_expr="anon.random_in(ARRAY['CREATED', 'UPDATED'])"
+    )
+
+    _applied, errors = apply_rules([rule])
+
+    assert errors == []
+    with anonymized_data(ROLE):
+        assert read("card") in ("CREATED", "UPDATED")
+
+
+def test_extension_refuses_chained_statements(email_rule):
+    rule = MaskingRule.objects.create(
+        table_name="people",
+        column_name="card",
+        function_expr="anon.fake_email(); DROP TABLE people; SELECT anon.fake_email()",
+    )
+
+    applied, errors = apply_rules([rule])
+
+    assert applied == []
+    assert "is not a valid label for a column" in errors[0]
+    assert column_label("people", "card") is None
+
+
 def test_rule_fields_cannot_inject_sql(email_rule, settings):
     settings.POSTGRES_ANON = {**settings.POSTGRES_ANON, "VALIDATE_FUNCTIONS": False}
     rules = [
