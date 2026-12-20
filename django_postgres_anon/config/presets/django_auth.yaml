@@ -16,6 +16,12 @@
   enabled: true
 
 - table: auth_user
+  column: password
+  function: anon.random_string(40)
+  enabled: true
+  notes: "Keeps password hashes out of masked data and dumps"
+
+- table: auth_user
   column: username
   function: anon.dummy_username()
   enabled: false

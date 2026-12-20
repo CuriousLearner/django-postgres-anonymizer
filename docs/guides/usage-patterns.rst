@@ -92,6 +92,8 @@ Pattern 2: Context Manager (Manual)
 
        return JsonResponse({'total': total_users})
 
+When ``auth_user.password`` is masked, as the ``django_auth`` preset does, read ``request.user`` before entering the block: Django checks the session against the password hash, so the check fails for a user first loaded inside it.
+
 **Advanced - Custom Role:**
 
 .. code-block:: python

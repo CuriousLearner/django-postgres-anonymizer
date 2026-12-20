@@ -195,6 +195,8 @@ Options:
 
 Creates a PostgreSQL dump with anonymized data using ``pg_dump`` with anonymizer.
 
+The dump keeps the ``django_session`` and ``django_admin_log`` tables but leaves out their rows: session keys are live logins on the source database, and admin log entries name the real objects they changed.
+
 anon_drop
 ~~~~~~~~~
 

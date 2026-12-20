@@ -4,6 +4,8 @@ import functools
 import logging
 from collections.abc import Callable
 
+from django.http import HttpRequest
+
 from django_postgres_anon.context_managers import anonymized_data, mask_lazy_response
 
 logger = logging.getLogger(__name__)
@@ -50,6 +52,9 @@ def use_anonymized_data(role_name: str | None = None, auto_create: bool = True):
     def decorator(func: Callable) -> Callable:
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
+            if args and isinstance(args[0], HttpRequest) and hasattr(args[0], "user"):
+                # Load the user as the real role: Django's session check compares the unmasked password hash
+                _ = args[0].user.is_authenticated
             with anonymized_data(role_name=role_name, auto_create=auto_create):
                 return mask_lazy_response(func(*args, **kwargs), role_name, auto_create)
 

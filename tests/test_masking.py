@@ -12,6 +12,8 @@ import pytest
 import yaml
 from asgiref.sync import async_to_sync, sync_to_async
 from django.contrib import admin
+from django.contrib.admin.models import ADDITION, LogEntry
+from django.contrib.auth import SESSION_KEY
 from django.contrib.auth.models import Group, User
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.models import Session
@@ -303,9 +305,21 @@ async def async_email_view(request):
     return HttpResponse(await sync_to_async(read)())
 
 
+@use_anonymized_data
+def decorated_username_view(request):
+    return HttpResponse(request.user.get_username())
+
+
+class MixinUsernameView(AnonymizedDataMixin, View):
+    def get(self, request):
+        return HttpResponse(request.user.get_username())
+
+
 urlpatterns = [
     path("sync/", lambda request: HttpResponse(read())),
     path("async/", async_email_view),
+    path("decorated/", decorated_username_view),
+    path("mixin/", MixinUsernameView.as_view()),
     path("accounts/", include("django.contrib.auth.urls")),
     path("admin/", admin.site.urls),
 ]
@@ -346,6 +360,26 @@ def test_masked_users_can_log_out(email_rule, settings, url, is_staff):
     assert is_fake_email(client.get("/sync/").content.decode())
     assert client.post(url).status_code == 200
     assert not session_row.exists()
+
+
+@pytest.mark.parametrize("url", ["/decorated/", "/mixin/"])
+def test_decorator_and_mixin_keep_sessions_when_passwords_are_masked(db, settings, url):
+    """Django checks the session against the password hash, which is masked inside the block"""
+    settings.ROOT_URLCONF = __name__
+    # With ENABLED off, AnonRoleMiddleware never reads request.user, so the view loads it first
+    settings.POSTGRES_ANON = {**settings.POSTGRES_ANON, "ENABLED": False}
+    call_command("anon_load_yaml", "django_auth", stdout=StringIO())
+    _applied, errors = apply_rules(MaskingRule.objects.filter(enabled=True))
+    assert errors == []
+    user = User.objects.create_user("session_user", password="correct horse battery staple")
+    client = Client()
+    client.force_login(user)
+
+    response = client.get(url)
+
+    assert response.status_code == 200
+    assert response.content == b"session_user"
+    assert client.session[SESSION_KEY] == str(user.pk)
 
 
 # Response bodies produced after the view returns
@@ -685,3 +719,27 @@ def test_anon_load_yaml_is_all_or_nothing(tmp_path):
     finally:
         with connection.cursor() as cursor:
             cursor.execute("DROP TABLE people")
+
+
+@pytest.mark.django_db(transaction=True)
+def test_anon_dump_leaves_out_sessions_password_hashes_and_admin_log(tmp_path):
+    if not shutil.which("pg_dump"):
+        pytest.skip("pg_dump is not installed")
+    call_command("anon_load_yaml", "django_auth", stdout=StringIO())
+    user = User.objects.create_user("dump_user", password="correct horse battery staple")
+    client = Client()
+    client.force_login(user)
+    LogEntry.objects.create(user=user, object_repr=REAL_EMAIL, action_flag=ADDITION)
+    output = tmp_path / "dump.sql"
+
+    try:
+        call_command("anon_dump", str(output), verbosity=0)
+    finally:
+        call_command("anon_drop", "--table", "auth_user", stdout=StringIO())
+
+    dump = output.read_text()
+    assert "COPY public.auth_user" in dump
+    assert "CREATE TABLE public.django_session" in dump
+    assert user.password not in dump
+    assert client.session.session_key not in dump
+    assert REAL_EMAIL not in dump

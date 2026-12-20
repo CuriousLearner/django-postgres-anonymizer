@@ -27,6 +27,9 @@ class AnonymizedDataMixin:
 
     def dispatch(self, request, *args, **kwargs):
         """Override dispatch to use anonymized data context"""
+        if hasattr(request, "user"):
+            # Load the user as the real role: Django's session check compares the unmasked password hash
+            _ = request.user.is_authenticated
         with anonymized_data(role_name=self.anonymized_role, auto_create=self.auto_create_role):
             response = super().dispatch(request, *args, **kwargs)
             return mask_lazy_response(response, self.anonymized_role, self.auto_create_role)
