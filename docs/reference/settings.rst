@@ -108,8 +108,10 @@ Whether to validate anonymization functions for security.
 
 **Security Impact:**
 
-- Prevents SQL injection through function expressions
-- Blocks dangerous SQL keywords and patterns
+- Rejects malformed function expressions and ``--`` comments, which the
+  extension accepts but which break masked reads of the table
+- The extension validates each rule itself when it is applied; editing
+  rules is still a privileged action
 - **Strongly recommended** for all environments
 - Disable only if you have custom validation logic
 

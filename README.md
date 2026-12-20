@@ -151,7 +151,7 @@ graph LR
 
 ## 🛡️ Security Features
 
-- **SQL Injection Prevention** - Function validation and sanitization
+- **SQL Injection Prevention** - Rule fields are quoted in generated SQL and the extension validates each masking rule. Editing rules is a privileged action.
 - **Role-based Access Control** - Database-level security isolation
 - **Audit Logging** - Complete operation tracking
 - **Zero Data Leakage** - Original data never leaves the database

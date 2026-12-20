@@ -206,7 +206,7 @@ The Django admin provides:
 This example project demonstrates security best practices:
 
 1. **Function Validation**: Only allow safe anonymization functions
-2. **SQL Injection Prevention**: Parameterized queries and validation
+2. **SQL Injection Prevention**: Rule fields are quoted in generated SQL and the extension validates each masking rule. Editing rules is a privileged action.
 3. **Role-Based Access**: Separate roles for anonymized data access
 4. **Audit Logging**: Track all anonymization operations
 5. **Constraint Awareness**: Handle unique constraints properly

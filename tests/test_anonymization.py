@@ -40,18 +40,15 @@ class TestAnonymizationUtilities(TestCase):
         assert not validate_function_syntax("anon.fake_email")  # Missing parentheses
         assert not validate_function_syntax("DROP TABLE users")
 
-    def test_function_validation_security_checks(self):
-        """Function validation rejects dangerous patterns"""
-        dangerous_patterns = [
-            "anon.fake_email();DROP",
-            "anon.fake_email()--comment",
-            "anon.fake_email()/*comment*/",
-            "anon.fake_email()DELETE",
+    def test_function_validation_rejects_line_comments_and_trailing_text(self):
+        """The extension accepts a -- comment, which would break masked reads of the table"""
+        invalid_expressions = [
+            "anon.fake_email() -- )",
             "anon.fake_email(args) extra",  # doesn't end with )
         ]
 
-        for pattern in dangerous_patterns:
-            assert not validate_function_syntax(pattern)
+        for expr in invalid_expressions:
+            assert not validate_function_syntax(expr)
 
     def test_suggests_appropriate_functions_for_data_types(self):
         """Users want smart suggestions for their data"""
