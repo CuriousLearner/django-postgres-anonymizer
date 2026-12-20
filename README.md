@@ -86,14 +86,16 @@ def sensitive_report(request):
     )
 ```
 
+Users in masked groups can't write, so views that save data fail for them. Logout still works: the middleware doesn't mask URLs named `logout`, such as Django's and the admin's logout views.
+
 ## 📚 Documentation
 
 **📖 [Full Documentation](https://django-postgres-anonymizer.readthedocs.io/)**
 
-- **[Installation Guide](https://django-postgres-anonymizer.readthedocs.io/en/latest/getting-started/installation.html)** - PostgreSQL setup and package installation
-- **[Quick Start](https://django-postgres-anonymizer.readthedocs.io/en/latest/getting-started/quick-start.html)** - Get running in 10 minutes
-- **[Configuration](https://django-postgres-anonymizer.readthedocs.io/en/latest/getting-started/configuration.html)** - 12-factor compliant settings
-- **[User Guides](https://django-postgres-anonymizer.readthedocs.io/en/latest/guides/middleware.html)** - Middleware, context managers, decorators
+- **[Installation Guide](https://django-postgres-anonymizer.readthedocs.io/en/latest/getting-started/index.html)** - PostgreSQL setup and package installation
+- **[Quick Start](https://django-postgres-anonymizer.readthedocs.io/en/latest/getting-started/index.html)** - Get running in 10 minutes
+- **[Configuration](https://django-postgres-anonymizer.readthedocs.io/en/latest/reference/settings.html)** - 12-factor compliant settings
+- **[User Guides](https://django-postgres-anonymizer.readthedocs.io/en/latest/guides/usage-patterns.html)** - Middleware, context managers, decorators
 - **[Examples](https://django-postgres-anonymizer.readthedocs.io/en/latest/examples/django-auth.html)** - Real-world use cases
 - **[API Reference](https://django-postgres-anonymizer.readthedocs.io/en/latest/reference/settings.html)** - Complete API documentation
 

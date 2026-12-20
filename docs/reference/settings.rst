@@ -292,8 +292,9 @@ Issue: Anonymization Not Working
 
    # Verify middleware is installed
    MIDDLEWARE = [
-       'django_postgres_anon.middleware.AnonymizationMiddleware',
-       # ... other middleware
+       # ... other middleware, including
+       'django.contrib.auth.middleware.AuthenticationMiddleware',
+       'django_postgres_anon.middleware.AnonRoleMiddleware',  # after AuthenticationMiddleware
    ]
 
 Issue: Permission Errors

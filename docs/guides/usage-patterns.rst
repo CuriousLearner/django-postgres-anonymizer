@@ -56,6 +56,9 @@ Pattern 1: Middleware (Automatic)
 3. If yes, switches to anonymized role for the entire request
 4. All queries automatically return anonymized data
 
+Masked roles can't write, so views that save data fail for users in ``MASKED_GROUPS``. Logout still works:
+the middleware doesn't mask URLs named ``logout``, such as Django's and the admin's logout views.
+
 **Example:**
 
 .. code-block:: python

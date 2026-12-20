@@ -99,15 +99,15 @@ development workflows, safe data sharing, and reducing privacy risks.
 Documentation <https://django-postgres-anonymizer.readthedocs.io/>`__
 
 - `Installation
-  Guide <https://django-postgres-anonymizer.readthedocs.io/en/latest/getting-started/installation.html>`__
+  Guide <https://django-postgres-anonymizer.readthedocs.io/en/latest/getting-started/index.html>`__
   - PostgreSQL setup and package installation
 - `Quick
-  Start <https://django-postgres-anonymizer.readthedocs.io/en/latest/getting-started/quick-start.html>`__
+  Start <https://django-postgres-anonymizer.readthedocs.io/en/latest/getting-started/index.html>`__
   - Get running in 10 minutes
-- `Configuration <https://django-postgres-anonymizer.readthedocs.io/en/latest/getting-started/configuration.html>`__
+- `Configuration <https://django-postgres-anonymizer.readthedocs.io/en/latest/reference/settings.html>`__
   - 12-factor compliant settings
 - `User
-  Guides <https://django-postgres-anonymizer.readthedocs.io/en/latest/guides/middleware.html>`__
+  Guides <https://django-postgres-anonymizer.readthedocs.io/en/latest/guides/usage-patterns.html>`__
   - Middleware, context managers, decorators
 - `Examples <https://django-postgres-anonymizer.readthedocs.io/en/latest/examples/django-auth.html>`__
   - Real-world use cases

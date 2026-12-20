@@ -11,8 +11,10 @@ from io import StringIO
 import pytest
 import yaml
 from asgiref.sync import async_to_sync, sync_to_async
+from django.contrib import admin
 from django.contrib.auth.models import Group, User
 from django.contrib.messages.storage.fallback import FallbackStorage
+from django.contrib.sessions.models import Session
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import DatabaseError, connection, connections
@@ -20,7 +22,7 @@ from django.http import HttpResponse, StreamingHttpResponse
 from django.template import engines
 from django.template.response import TemplateResponse
 from django.test import AsyncClient, Client, RequestFactory
-from django.urls import path
+from django.urls import include, path
 from django.views import View
 
 from django_postgres_anon import get_available_presets, get_preset_path
@@ -283,7 +285,12 @@ async def async_email_view(request):
     return HttpResponse(await sync_to_async(read)())
 
 
-urlpatterns = [path("sync/", lambda request: HttpResponse(read())), path("async/", async_email_view)]
+urlpatterns = [
+    path("sync/", lambda request: HttpResponse(read())),
+    path("async/", async_email_view),
+    path("accounts/", include("django.contrib.auth.urls")),
+    path("admin/", admin.site.urls),
+]
 
 
 @pytest.mark.django_db(transaction=True)
@@ -305,6 +312,22 @@ def test_requests_through_django_handlers_are_masked(settings):
             cursor.execute("DROP TABLE people")
 
     assert all(body and body.decode() != REAL_EMAIL for body in bodies), bodies
+
+
+@pytest.mark.parametrize("url, is_staff", [("/accounts/logout/", False), ("/admin/logout/", True)])
+def test_masked_users_can_log_out(email_rule, settings, url, is_staff):
+    """Logging out deletes the session row, which the masked role cannot do"""
+    settings.ROOT_URLCONF = __name__
+    user = User.objects.create_user("logout_user", is_staff=is_staff)
+    user.groups.add(Group.objects.create(name="view_masked_data"))
+    client = Client()
+    client.force_login(user)
+    session_row = Session.objects.filter(session_key=client.session.session_key)
+    assert session_row.exists()
+
+    assert client.get("/sync/").content.decode() != REAL_EMAIL
+    assert client.post(url).status_code == 200
+    assert not session_row.exists()
 
 
 # Response bodies produced after the view returns
