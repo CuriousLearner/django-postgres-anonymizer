@@ -14,6 +14,7 @@ from asgiref.sync import async_to_sync, sync_to_async
 from django.contrib.auth.models import Group, User
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import DatabaseError, connection, connections
 from django.http import HttpResponse, StreamingHttpResponse
 from django.template import engines
@@ -29,7 +30,7 @@ from django_postgres_anon.decorators import use_anonymized_data
 from django_postgres_anon.exceptions import AnonymizationError
 from django_postgres_anon.middleware import AnonRoleMiddleware
 from django_postgres_anon.mixins import AnonymizedDataMixin
-from django_postgres_anon.models import MaskedRole, MaskingLog, MaskingRule
+from django_postgres_anon.models import MaskedRole, MaskingLog, MaskingPreset, MaskingRule
 from django_postgres_anon.utils import apply_rules, create_masked_role, validate_function_syntax
 
 REAL_EMAIL = "alice@real.example"
@@ -532,3 +533,33 @@ def test_anon_dump_writes_masked_data(tmp_path):
     assert "COPY public.people" in dump
     assert REAL_EMAIL not in dump
     assert REAL_CARD in dump  # unmasked columns are dumped as-is
+
+
+@pytest.mark.django_db(transaction=True)
+def test_anon_load_yaml_is_all_or_nothing(tmp_path):
+    """A load that fails part way must not leave existing rules disabled and their columns unmasked"""
+    email_rule = create_people_table()
+    yaml_file = tmp_path / "rules.yaml"
+    yaml_file.write_text(
+        yaml.dump(
+            [
+                {"table": "people", "column": "card", "function": "anon.random_string(4)"},
+                # Longer than MaskingRule.column_name allows, so saving this rule fails
+                {"table": "people", "column": "x" * 200, "function": "anon.random_string(4)"},
+            ]
+        )
+    )
+
+    try:
+        with pytest.raises(CommandError, match="value too long"):
+            call_command("anon_load_yaml", str(yaml_file), "--disable-existing", stdout=StringIO())
+
+        email_rule.refresh_from_db()
+        assert email_rule.enabled
+        assert column_label("people", "email") is not None
+        assert list(MaskingRule.objects.all()) == [email_rule]
+        assert not MaskingPreset.objects.exists()
+        assert MaskingLog.objects.get(operation="load_yaml").success is False
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("DROP TABLE people")
