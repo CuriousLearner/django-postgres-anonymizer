@@ -212,7 +212,7 @@ Common Issues
    .. code-block:: bash
 
       # Fix database permissions
-      python manage.py anon_fix_permissions
+      python manage.py anon_fix_permissions --all
 
 3. **Configuration Issues**:
 

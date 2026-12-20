@@ -558,11 +558,9 @@ def test_anon_fix_permissions_command():
 
     from django_postgres_anon.models import MaskedRole
 
-    # Test with no arguments (should show error)
-    with patch("sys.stdout", new_callable=MagicMock) as mock_stdout:
+    # Test with no arguments (should fail)
+    with pytest.raises(CommandError, match="--role"):
         call_command("anon_fix_permissions")
-        output = str(mock_stdout.write.call_args_list)
-        assert "Please specify" in output or "--role" in output
 
     # Test with --role option
     with patch("django_postgres_anon.management.commands.anon_fix_permissions.create_masked_role") as mock_create:
@@ -579,44 +577,38 @@ def test_anon_fix_permissions_command():
         output = str(mock_stdout.write.call_args_list)
         assert "No roles found" in output or "no roles" in output.lower()
 
-    # Test with --all option when roles exist - test both success paths
+    # Test with --all option when roles exist
     MaskedRole.objects.create(role_name="test_role_1")
     MaskedRole.objects.create(role_name="test_role_2")
     MaskedRole.objects.create(role_name="test_role_3")
 
     with patch("django_postgres_anon.management.commands.anon_fix_permissions.create_masked_role") as mock_create:
-        # First two succeed, third fails - this covers the success_count increment
-        mock_create.side_effect = [True, True, False]
+        mock_create.return_value = True
         with patch("sys.stdout", new_callable=MagicMock) as mock_stdout:
             call_command("anon_fix_permissions", "--all")
-            assert mock_create.call_count == 3
             output = str(mock_stdout.write.call_args_list)
-            assert "Fixed permissions for 2/3 roles" in output
+            assert "Fixed permissions for 3/3 roles" in output
 
-    # Test with failed permission fix
+    # A failing role still lets the others be fixed, then fails the command
     with patch("django_postgres_anon.management.commands.anon_fix_permissions.create_masked_role") as mock_create:
-        mock_create.return_value = False
-        with patch("sys.stdout", new_callable=MagicMock) as mock_stdout:
-            call_command("anon_fix_permissions", "--role", "failing_role")
-            output = str(mock_stdout.write.call_args_list)
-            assert "Failed" in output or "failed" in output.lower()
-
-    # Test with database error in permission fix
-    from io import StringIO
-
-    from django.db import DatabaseError
-
-    with patch("django_postgres_anon.management.commands.anon_fix_permissions.create_masked_role") as mock_create:
-        mock_create.side_effect = DatabaseError("permission denied")
-
-        # Capture command output properly
-        out = StringIO()
-        call_command("anon_fix_permissions", "--role", "error_role", stdout=out, stderr=out)
-        output = out.getvalue()
-        assert "Error fixing permissions" in output or "permission denied" in output
+        mock_create.side_effect = [True, False, True]
+        with patch("sys.stdout", new_callable=MagicMock), pytest.raises(CommandError, match="1/3 roles"):
+            call_command("anon_fix_permissions", "--all")
+        assert mock_create.call_count == 3
 
     # Clean up
     MaskedRole.objects.all().delete()
+
+
+@pytest.mark.django_db
+def test_anon_fix_permissions_fails_for_role_it_cannot_set_up():
+    """Exits non-zero so deploy scripts stop: the connected user can never become a masked role"""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT session_user")
+        session_user = cursor.fetchone()[0]
+
+    with pytest.raises(CommandError, match=session_user):
+        call_command("anon_fix_permissions", "--role", session_user, stdout=StringIO())
 
 
 @pytest.mark.django_db

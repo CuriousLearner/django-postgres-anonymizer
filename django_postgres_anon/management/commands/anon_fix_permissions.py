@@ -2,8 +2,7 @@
 Management command to fix permissions for anonymized roles
 """
 
-from django.core.management.base import BaseCommand
-from django.db import DatabaseError, OperationalError
+from django.core.management.base import BaseCommand, CommandError
 
 from django_postgres_anon.models import MaskedRole
 from django_postgres_anon.utils import create_masked_role
@@ -28,10 +27,10 @@ class Command(BaseCommand):
         if options["role"]:
             # Fix specific role
             role_name = options["role"]
-            if self.fix_role_permissions(role_name):
+            if create_masked_role(role_name):
                 self.stdout.write(self.style.SUCCESS(f"Successfully fixed permissions for role: {role_name}"))
             else:
-                self.stdout.write(self.style.ERROR(f"Failed to fix permissions for role: {role_name}"))
+                raise CommandError(f"Failed to fix permissions for role: {role_name}")
         elif options["all"]:
             # Fix all known roles
             roles = MaskedRole.objects.all()
@@ -41,21 +40,14 @@ class Command(BaseCommand):
 
             success_count = 0
             for role in roles:
-                if self.fix_role_permissions(role.role_name):
+                if create_masked_role(role.role_name):
                     success_count += 1
                     self.stdout.write(f"Fixed permissions for: {role.role_name}")
                 else:
                     self.stdout.write(self.style.ERROR(f"Failed to fix permissions for: {role.role_name}"))
 
+            if success_count < len(roles):
+                raise CommandError(f"Failed to fix permissions for {len(roles) - success_count}/{len(roles)} roles")
             self.stdout.write(self.style.SUCCESS(f"Fixed permissions for {success_count}/{len(roles)} roles"))
         else:
-            self.stdout.write(self.style.ERROR("Please specify --role <name> or --all"))
-
-    def fix_role_permissions(self, role_name):
-        """Fix permissions for a specific role"""
-        try:
-            # Use the create_masked_role function which now includes permission fixing
-            return create_masked_role(role_name)
-        except (DatabaseError, OperationalError) as e:
-            self.stdout.write(self.style.ERROR(f"Error fixing permissions for {role_name}: {e}"))
-            return False
+            raise CommandError("Please specify --role <name> or --all")

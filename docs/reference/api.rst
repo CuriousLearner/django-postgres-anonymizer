@@ -238,9 +238,16 @@ Fix permissions for existing anonymized roles.
 
 .. code-block:: bash
 
-   python manage.py anon_fix_permissions
+   python manage.py anon_fix_permissions --role <name>
+   python manage.py anon_fix_permissions --all
 
-Repairs database role permissions if they become misconfigured.
+Options:
+
+* ``--role`` - Role to set up
+* ``--all`` - Every role recorded in ``MaskedRole``
+
+Repairs database role permissions if they become misconfigured. Run it as a database superuser; it exits
+with an error if any role can't be set up.
 
 See Also
 --------

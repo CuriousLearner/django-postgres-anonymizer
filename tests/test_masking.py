@@ -130,12 +130,18 @@ def test_refuses_to_run_when_dynamic_masking_is_off(email_rule):
 def test_refuses_role_not_set_up_for_masking(email_rule):
     with connection.cursor() as cursor:
         cursor.execute('CREATE ROLE "test_plain_role"')
+        cursor.execute("SELECT session_user")
+        session_user = cursor.fetchone()[0]
 
     with (
-        pytest.raises(AnonymizationError, match="test_plain_role"),
+        pytest.raises(AnonymizationError) as excinfo,
         anonymized_data("test_plain_role", auto_create=False),
     ):
         pytest.fail("The block must not run with real data")
+
+    # A non-superuser application also needs the grant before it can switch to the role
+    assert "anon_fix_permissions --role test_plain_role" in str(excinfo.value)
+    assert f'GRANT "test_plain_role" TO "{session_user}" WITH INHERIT FALSE' in str(excinfo.value)
 
 
 def test_decorator_and_mixin_return_masked_data(email_rule):
