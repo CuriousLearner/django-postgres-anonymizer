@@ -435,6 +435,22 @@ def test_anon_drop_remove_data():
 
 
 @pytest.mark.django_db
+def test_anon_drop_remove_data_for_one_table_keeps_other_data():
+    """With --table, --remove-data removes that table's rules and leaves roles and presets alone"""
+    baker.make(MaskingRule, table_name="auth_user", column_name="email")
+    other_rule = baker.make(MaskingRule, table_name="auth_group", column_name="name")
+    preset = baker.make(MaskingPreset, name="empty_preset")
+    role = baker.make(MaskedRole, role_name="test_role")
+
+    call_command_with_output("anon_drop", "--table", "auth_user", "--remove-data", "--confirm")
+
+    assert not MaskingRule.objects.filter(table_name="auth_user").exists()
+    assert MaskingRule.objects.filter(id=other_rule.id).exists()
+    assert MaskingPreset.objects.filter(id=preset.id).exists()
+    assert MaskedRole.objects.filter(id=role.id).exists()
+
+
+@pytest.mark.django_db
 def test_anon_drop_remove_extension():
     """--remove-extension drops the extension (rolled back with the test transaction)"""
     output = call_command_with_output("anon_drop", "--remove-extension", "--confirm")
@@ -714,6 +730,25 @@ def test_anon_load_yaml_overwrite_unmarks_rules_whose_function_changed(tmp_path)
     name.refresh_from_db()
     assert email.applied_at is None
     assert name.applied_at is not None
+
+
+@pytest.mark.django_db
+def test_anon_load_yaml_dry_run_counts_the_rules_disable_existing_disables(tmp_path):
+    """Already disabled rules and rules for the columns being loaded are not counted"""
+    MaskingRule.objects.create(table_name="auth_user", column_name="email", function_expr="anon.fake_email()")
+    MaskingRule.objects.create(table_name="auth_user", column_name="first_name", function_expr="anon.fake_first_name()")
+    MaskingRule.objects.create(
+        table_name="auth_user", column_name="last_name", function_expr="anon.fake_last_name()", enabled=False
+    )
+    yaml_file = write_yaml(
+        tmp_path / "rules.yaml", [{"table": "auth_user", "column": "email", "function": "anon.fake_email()"}]
+    )
+
+    dry_run = call_command_with_output("anon_load_yaml", yaml_file, "--disable-existing", "--dry-run")
+    real_run = call_command_with_output("anon_load_yaml", yaml_file, "--disable-existing")
+
+    assert "Would disable 1 existing rules" in dry_run
+    assert "Disabled 1 existing rules" in real_run
 
 
 @pytest.mark.django_db

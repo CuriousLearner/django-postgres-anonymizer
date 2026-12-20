@@ -168,21 +168,26 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(f"✅ Validated {len(validated_rules)} rules"))
         return validated_rules
 
+    def _rules_to_disable(self, rules_data):
+        """Enabled rules for the tables being loaded, except the columns being loaded"""
+        table_names = {rule["table_name"] for rule in rules_data}
+        loaded_columns = {(rule["table_name"], rule["column_name"]) for rule in rules_data}
+        return [
+            rule
+            for rule in MaskingRule.objects.filter(table_name__in=table_names, enabled=True)
+            if (rule.table_name, rule.column_name) not in loaded_columns
+        ]
+
     def _disable_existing_rules(self, rules_data):
         """Disable existing rules for the same tables, except the columns being loaded"""
         table_names = {rule["table_name"] for rule in rules_data}
-        loaded_columns = {(rule["table_name"], rule["column_name"]) for rule in rules_data}
-
-        disabled_count = 0
-        for rule in MaskingRule.objects.filter(table_name__in=table_names, enabled=True):
-            if (rule.table_name, rule.column_name) in loaded_columns:
-                continue
+        rules = self._rules_to_disable(rules_data)
+        for rule in rules:
             rule.enabled = False
             rule.save()  # Triggers the signal that removes the rule's security label
-            disabled_count += 1
 
-        if disabled_count > 0:
-            self.stdout.write(f"🔄 Disabled {disabled_count} existing rules for {len(table_names)} tables")
+        if rules:
+            self.stdout.write(f"🔄 Disabled {len(rules)} existing rules for {len(table_names)} tables")
 
     def _create_preset(self, options, file_path):
         """Create or update preset"""
@@ -267,8 +272,7 @@ class Command(BaseCommand):
             self.stdout.write(f"  {status} {rule['table_name']}.{rule['column_name']} -> {rule['function_expr']}")
 
         if options["disable_existing"]:
-            table_names = {rule["table_name"] for rule in rules_data}
-            existing_count = MaskingRule.objects.filter(table_name__in=table_names).count()
+            existing_count = len(self._rules_to_disable(rules_data))
             self.stdout.write(f"\nWould disable {existing_count} existing rules")
 
     def _print_summary(self, created_rules, preset, options):
