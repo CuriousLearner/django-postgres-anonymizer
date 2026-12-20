@@ -16,7 +16,7 @@ For more information, see: https://github.com/CuriousLearner/django-postgres-ano
 
 from pathlib import Path
 
-__version__ = "0.1.0b2"
+__version__ = "0.1.0b3"
 
 _PRESETS_DIR = Path(__file__).parent / "config" / "presets"
 
