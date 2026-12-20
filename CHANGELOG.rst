@@ -9,11 +9,80 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 Unreleased
 ----------
 
+**Upgrade notes**
+
+* Run ``python manage.py migrate``: migration ``0003`` drops ``MaskingPreset.is_active``,
+  ``MaskingRule.depends_on_unique`` and ``MaskingRule.performance_heavy``
+* Move ``ANONYMIZED_DATA_ROLE`` (``POSTGRES_ANON_ANONYMIZED_DATA_ROLE``) to ``DEFAULT_MASKED_ROLE``. The old
+  setting is no longer read, and every masked entry point uses ``DEFAULT_MASKED_ROLE``
+* Replace ``anon_drop --force`` with ``--confirm``
+* Boolean ``POSTGRES_ANON_*`` environment variables accept only ``true``/``1``/``yes``/``on`` and
+  ``false``/``0``/``no``/``off``, and ``POSTGRES_ANON_MASKED_GROUPS`` must name at least one group. Any other
+  value, including an empty one, raises ``ImproperlyConfigured``
+* Run ``python manage.py anon_load_yaml django_auth`` and ``python manage.py anon_apply`` again to mask
+  ``auth_user.password`` with the updated preset
+* A group role that 0.1.0b2 set up as a masked role keeps its ``MASKED`` label and its ``pg_read_all_data``
+  grant. Remove them with ``SECURITY LABEL FOR anon ON ROLE <role> IS NULL`` and
+  ``REVOKE pg_read_all_data FROM <role>``
+* ``anon_fix_permissions`` now exits non-zero when a role can't be set up or neither ``--role`` nor ``--all``
+  is given
+* ``suggest_anonymization_functions`` is no longer importable from ``django_postgres_anon.utils``
+
 **Fixed**
 
+* ``anon_dump`` leaves out the rows of ``django_session`` and ``django_admin_log``: session keys are live
+  logins on the source database, and admin log entries name real objects. The ``django_auth`` preset masks
+  ``auth_user.password``, and ``@use_anonymized_data`` and ``AnonymizedDataMixin`` load ``request.user``
+  before switching roles, so Django's session check still passes
+* ``create_masked_role()`` refuses an existing role unless it is already labeled ``MASKED``. A group role set
+  up as a masked role passed ``pg_read_all_data`` to its members, who read every table unmasked
+* ``anon_load_yaml`` loads in one transaction. With ``--disable-existing``, a load that failed part way left
+  the existing rules disabled and their columns unmasked, along with part of the file's rules
+* ``anon_validate`` looks up columns the same way it looks up tables. With a tenant schema ahead of
+  ``public`` in the ``search_path``, ``--fix`` disabled valid rules and removed their masking, and database
+  errors were reported as missing tables or columns
+* Unrecognised boolean ``POSTGRES_ANON_*`` environment values and an empty ``POSTGRES_ANON_MASKED_GROUPS``
+  raise ``ImproperlyConfigured``. A typo or an empty value from an unset variable turned masking off
+* Masked users can log out. Logging out deletes the session row, which the masked role can't do, so the
+  middleware leaves URLs named ``logout`` unmasked
+* ``anon_init`` runs ``anon.init()`` when the extension exists but isn't initialized, as in databases created
+  from the official Docker image's ``template1``. Columns masked with ``anon.fake_*()`` read as NULL there
+* Editing an applied rule's table, column or function clears its applied status, since the database keeps
+  the old label until the rule is applied again
+* The "not set up for masking" error gives the ``anon_fix_permissions`` command and the ``GRANT`` an
+  application that doesn't connect as a superuser needs to switch to the role
+* ``anon_dump`` connects with Django's database settings: ``OPTIONS`` such as ``sslmode``, client
+  certificates, ``service`` and ``passfile`` reach ``pg_dump``, and an empty ``HOST`` uses the Unix socket
+* Masking rules may contain SQL keywords, ``;`` and block comments, for example
+  ``anon.random_in(ARRAY['CREATED', 'UPDATED'])``. The extension validates each label itself
+* ``anon_load_yaml --dry-run --disable-existing`` reports the rules the real run disables, and
+  ``anon_drop --table <table> --remove-data`` no longer deletes masked roles and presets unrelated to the
+  table
+* The example project's apply-rule endpoint applies the rule instead of only marking it applied, and
+  refuses disabled rules
+* The settings reference names ``AnonRoleMiddleware`` and lists it after ``AuthenticationMiddleware``, the
+  README and docs index links point at pages that exist, and the ``anon_dump`` reference shows ``plain``
+  as the only format
 * The command reference lists every option the commands accept. It left out ``anon_init --force``,
   ``anon_apply --table``, ``anon_validate --table``, ``--fix`` and ``--strict``, and ``anon_dump --tables``,
   ``--exclude-tables`` and ``--masked-role``
+
+**Changed**
+
+* ``anonymized_data()``, ``@use_anonymized_data`` and ``AnonymizedDataMixin`` use ``DEFAULT_MASKED_ROLE``,
+  the setting the middleware and ``anon_dump`` already used
+* The docs no longer present the function validator as SQL injection protection: the extension validates
+  each label, and editing rules is a privileged action
+
+**Removed**
+
+* The ``ANONYMIZED_DATA_ROLE`` setting and ``POSTGRES_ANON_ANONYMIZED_DATA_ROLE``
+* ``anon_drop --force``, which did the same as ``--confirm``
+* The "Activate preset" and "Check rules ready for database application" admin actions, and the
+  ``MaskingPreset.is_active``, ``MaskingRule.depends_on_unique`` and ``MaskingRule.performance_heavy``
+  fields, which nothing read
+* ``suggest_anonymization_functions`` and its helpers from ``django_postgres_anon.utils``. The example
+  project keeps them
 
 0.1.0b2 - 2026-12-18
 --------------------
