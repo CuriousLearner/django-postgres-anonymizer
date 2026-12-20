@@ -197,7 +197,7 @@ python manage.py anon_drop [--confirm]
 The Django admin provides:
 
 - Rule management with bulk actions
-- Preset creation and activation
+- Preset creation and YAML export
 - Anonymization logs and monitoring
 - Schema introspection tools
 
@@ -209,7 +209,6 @@ This example project demonstrates security best practices:
 2. **SQL Injection Prevention**: Rule fields are quoted in generated SQL and the extension validates each masking rule. Editing rules is a privileged action.
 3. **Role-Based Access**: Separate roles for anonymized data access
 4. **Audit Logging**: Track all anonymization operations
-5. **Constraint Awareness**: Handle unique constraints properly
 
 ## Customization
 
@@ -264,14 +263,6 @@ POSTGRES_ANON = {
    ```
 
    Solution: Run as superuser or grant necessary permissions
-
-3. **Unique Constraint Violations**
-
-   ```
-   ERROR: duplicate key value violates unique constraint
-   ```
-
-   Solution: Use `depends_on_unique=True` in rule or different function
 
 ### Debugging
 

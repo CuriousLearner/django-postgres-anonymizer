@@ -107,7 +107,6 @@
   column: slug
   function: anon.random_string(12)
   enabled: true
-  depends_on_unique: true
 
 # Comments
 - table: comments
@@ -157,7 +156,6 @@
   column: slug
   function: anon.random_string(12)
   enabled: true
-  depends_on_unique: true
 
 # Groups/Communities
 - table: groups
@@ -174,7 +172,6 @@
   column: invitation_code
   function: anon.random_string(8)
   enabled: true
-  depends_on_unique: true
 
 # Events
 - table: events
@@ -210,7 +207,6 @@
   column: session_id
   function: anon.random_string(32)
   enabled: true
-  depends_on_unique: true
 
 - table: user_sessions
   column: ip_address

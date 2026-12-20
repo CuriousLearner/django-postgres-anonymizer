@@ -17,7 +17,7 @@ from django.views.generic import TemplateView
 from django_postgres_anon.context_managers import anonymized_data
 from django_postgres_anon.decorators import use_anonymized_data
 from django_postgres_anon.mixins import AnonymizedDataMixin
-from django_postgres_anon.models import MaskingPreset, MaskingRule
+from django_postgres_anon.models import MaskingRule
 from django_postgres_anon.utils import suggest_anonymization_functions, validate_function_syntax
 
 from .models import Customer
@@ -271,7 +271,6 @@ def anonymization_status_api(request: HttpRequest) -> JsonResponse:
         total_rules = MaskingRule.objects.count()
         enabled_rules = MaskingRule.objects.filter(enabled=True).count()
         applied_rules = MaskingRule.objects.filter(applied_at__isnull=False).count()
-        active_presets = MaskingPreset.objects.filter(is_active=True).count()
 
         # Get sample of recent rules
         recent_rules = MaskingRule.objects.order_by("-created_at")[:5].values(
@@ -285,7 +284,6 @@ def anonymization_status_api(request: HttpRequest) -> JsonResponse:
                     "total_rules": total_rules,
                     "enabled_rules": enabled_rules,
                     "applied_rules": applied_rules,
-                    "active_presets": active_presets,
                     "coverage_percentage": round((applied_rules / total_rules * 100) if total_rules > 0 else 0, 1),
                 },
                 "recent_rules": list(recent_rules),

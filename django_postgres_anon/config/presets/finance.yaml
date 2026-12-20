@@ -7,15 +7,12 @@
   function: anon.random_number_with_format('###-##-####')
   enabled: true
   notes: "Social Security Number"
-  performance_heavy: false
-  depends_on_unique: true
 
 - table: customers
   column: tax_id
   function: anon.random_number_with_format('##-#######')
   enabled: true
   notes: "Tax ID/EIN number"
-  depends_on_unique: true
 
 - table: customers
   column: email
@@ -47,7 +44,6 @@
   column: account_number
   function: anon.random_number_with_format('############')
   enabled: true
-  depends_on_unique: true
 
 - table: accounts
   column: routing_number
@@ -58,7 +54,6 @@
   column: iban
   function: anon.fake_iban()
   enabled: true
-  depends_on_unique: true
 
 # Transaction Data
 - table: transactions
@@ -66,7 +61,6 @@
   function: anon.noise({col}, 0.1)
   enabled: false
   notes: "Disabled by default - adds 10% noise to amounts"
-  performance_heavy: true
 
 - table: transactions
   column: description
@@ -77,14 +71,12 @@
   column: reference_number
   function: anon.random_string(12)
   enabled: true
-  depends_on_unique: true
 
 # Credit Card Information
 - table: credit_cards
   column: card_number
   function: anon.dummy_credit_card_number()
   enabled: true
-  depends_on_unique: true
 
 - table: credit_cards
   column: cvv
@@ -101,7 +93,6 @@
   column: loan_number
   function: anon.random_string(10)
   enabled: true
-  depends_on_unique: true
 
 - table: loans
   column: principal_amount
@@ -114,7 +105,6 @@
   column: portfolio_id
   function: anon.random_string(8)
   enabled: true
-  depends_on_unique: true
 
 - table: investments
   column: value

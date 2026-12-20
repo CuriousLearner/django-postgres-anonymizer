@@ -34,7 +34,6 @@ def index(request: HttpRequest) -> HttpResponse:
         "ticket_count": SupportTicket.objects.count(),
         "activity_count": UserActivity.objects.count(),
         "masking_rules_count": MaskingRule.objects.count(),
-        "active_presets_count": MaskingPreset.objects.filter(is_active=True).count(),
     }
     return render(request, "sample_app/index.html", context)
 
@@ -236,7 +235,6 @@ def anonymization_demo(request: HttpRequest) -> HttpResponse:
                     defaults={
                         "function_expr": "anon.random_number_with_format('###-##-####')",
                         "notes": "Anonymize customer SSN",
-                        "depends_on_unique": True,
                     },
                 )
                 if created:

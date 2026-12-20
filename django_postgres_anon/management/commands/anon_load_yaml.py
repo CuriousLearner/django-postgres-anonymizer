@@ -152,8 +152,6 @@ class Command(BaseCommand):
                     "function_expr": function_expr,
                     "enabled": rule_data.get("enabled", True),
                     "notes": rule_data.get("notes", ""),
-                    "depends_on_unique": rule_data.get("depends_on_unique", False),
-                    "performance_heavy": rule_data.get("performance_heavy", False),
                 }
 
                 validated_rules.append(validated_rule)
