@@ -99,7 +99,9 @@ def create_masked_role(role_name: str) -> bool:
     The role is labeled MASKED for the anon extension and granted read access to all data,
     so queries run as this role return masked values instead of failing on permissions.
     Roles that can log in, superusers and the connected user are refused, since labeling
-    them or granting them read access to every table would affect real accounts.
+    them or granting them read access to every table would affect real accounts. Any other
+    existing role is refused unless it is already labeled MASKED: it may be a group role,
+    and the label is not inherited, so its members would read every table unmasked.
     """
     from django_postgres_anon.models import MaskedRole
 
@@ -109,15 +111,32 @@ def create_masked_role(role_name: str) -> bool:
             # Concurrent first requests would otherwise race to create the same role
             cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", [role_name])
             cursor.execute(
-                "SELECT rolcanlogin OR rolsuper OR rolname IN (session_user, current_user) FROM pg_roles"
-                " WHERE rolname = %s",
+                """
+                SELECT rolcanlogin OR rolsuper OR rolname IN (session_user, current_user),
+                       EXISTS (
+                           SELECT 1 FROM pg_shseclabel l
+                           WHERE l.objoid = pg_roles.oid AND l.classoid = 'pg_authid'::regclass
+                             AND l.provider = 'anon' AND l.label = 'MASKED'
+                       )
+                FROM pg_roles WHERE rolname = %s
+                """,
                 [role_name],
             )
             row = cursor.fetchone()
             if row is None:
                 cursor.execute(f"CREATE ROLE {role}")
             elif row[0]:
-                logger.warning("Refusing to set up %s as a masked role: it can log in or is a superuser", role_name)
+                logger.warning(
+                    "Refusing to set up %s as a masked role: it can log in, is a superuser or is the connected user",
+                    role_name,
+                )
+                return False
+            elif not row[1]:
+                logger.warning(
+                    "Refusing to set up %s as a masked role: it already exists without the MASKED label,"
+                    " and any members would inherit read access to every table",
+                    role_name,
+                )
                 return False
             cursor.execute(f"SECURITY LABEL FOR anon ON ROLE {role} IS 'MASKED'")
             cursor.execute(f"GRANT pg_read_all_data TO {role}")
