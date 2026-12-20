@@ -3,6 +3,7 @@
 import os
 
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 
 
 def get_setting(key: str, default=None):
@@ -33,9 +34,13 @@ ENV_VAR_MAPPING = {
 }
 
 
-def _parse_env_bool(value: str) -> bool:
-    """Parse environment variable as boolean"""
-    return value.lower() in ("true", "1", "yes", "on")
+def _parse_env_bool(env_var: str, value: str) -> bool:
+    """Parse a boolean environment variable, rejecting unknown values so a typo cannot turn a setting off"""
+    if value.lower() in ("true", "1", "yes", "on"):
+        return True
+    if value.lower() in ("false", "0", "no", "off"):
+        return False
+    raise ImproperlyConfigured(f"Invalid value {value!r} for {env_var}: expected true/false, 1/0, yes/no or on/off.")
 
 
 def get_anon_setting(key: str):
@@ -46,10 +51,16 @@ def get_anon_setting(key: str):
         env_value = os.environ[env_var]
         # Handle boolean conversion for known boolean settings
         if key in ["ENABLED", "VALIDATE_FUNCTIONS", "ALLOW_CUSTOM_FUNCTIONS", "ENABLE_LOGGING"]:
-            return _parse_env_bool(env_value)
+            return _parse_env_bool(env_var, env_value)
         # Handle comma-separated groups
         if key == "MASKED_GROUPS":
-            return [group.strip() for group in env_value.split(",") if group.strip()]
+            groups = [group.strip() for group in env_value.split(",") if group.strip()]
+            if not groups:
+                # An empty list would silently mask nobody
+                raise ImproperlyConfigured(
+                    f"Invalid value {env_value!r} for {env_var}: expected comma-separated group names."
+                )
+            return groups
         return env_value
 
     # Fall back to Django settings

@@ -1,7 +1,7 @@
 """Comprehensive tests for core functionality: models, config, and exceptions"""
 
 import pytest
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ImproperlyConfigured, ValidationError
 from model_bakery import baker
 
 from django_postgres_anon.config import get_anon_setting
@@ -273,6 +273,45 @@ class TestAnonConfiguration:
         assert get_anon_setting("ALLOW_CUSTOM_FUNCTIONS") is True
         assert get_anon_setting("MASKED_GROUPS") == ["analysts", "qa_team"]
         assert get_anon_setting("DEFAULT_MASKED_ROLE") == "env_role"
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            ("true", True),
+            ("1", True),
+            ("yes", True),
+            ("ON", True),
+            ("false", False),
+            ("0", False),
+            ("no", False),
+            ("Off", False),
+        ],
+    )
+    def test_boolean_environment_variables_accept_known_values(self, monkeypatch, settings, value, expected):
+        """Boolean environment variables accept true/1/yes/on and false/0/no/off in any case"""
+        settings.POSTGRES_ANON = {**settings.POSTGRES_ANON, "ENABLED": not expected}
+        monkeypatch.setenv("POSTGRES_ANON_ENABLED", value)
+
+        assert get_anon_setting("ENABLED") is expected
+
+    @pytest.mark.parametrize("key", ["ENABLED", "VALIDATE_FUNCTIONS", "ALLOW_CUSTOM_FUNCTIONS", "ENABLE_LOGGING"])
+    @pytest.mark.parametrize("value", ["ture", "", "enabled"])
+    def test_boolean_environment_variables_reject_unknown_values(self, monkeypatch, key, value):
+        """An unrecognized boolean value fails loudly instead of silently reading as False"""
+        monkeypatch.setenv(f"POSTGRES_ANON_{key}", value)
+
+        with pytest.raises(ImproperlyConfigured, match=f"POSTGRES_ANON_{key}") as excinfo:
+            get_anon_setting(key)
+        assert repr(value) in str(excinfo.value)
+
+    @pytest.mark.parametrize("value", ["", ", ,"])
+    def test_masked_groups_environment_variable_rejects_empty_list(self, monkeypatch, value):
+        """A MASKED_GROUPS value with no group names fails loudly instead of masking nobody"""
+        monkeypatch.setenv("POSTGRES_ANON_MASKED_GROUPS", value)
+
+        with pytest.raises(ImproperlyConfigured, match="POSTGRES_ANON_MASKED_GROUPS") as excinfo:
+            get_anon_setting("MASKED_GROUPS")
+        assert repr(value) in str(excinfo.value)
 
 
 # =============================================================================

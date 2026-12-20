@@ -256,37 +256,21 @@ The configuration system automatically parses environment variables:
 
 .. code-block:: text
 
-   # Automatic boolean conversion
+   # Automatic boolean conversion (case-insensitive)
    'true', 'True', '1', 'yes', 'on' → True
    'false', 'False', '0', 'no', 'off' → False
+   any other value, including '' → raises ImproperlyConfigured
 
    # Automatic list conversion (comma-separated)
    'analysts,qa_team' → ['analysts', 'qa_team']
-
-   # Empty values
-   '' → None (uses default)
+   no group names, such as '' or ', ,' → raises ImproperlyConfigured
 
 Configuration Validation
 ------------------------
 
-The package validates configuration on startup:
-
-.. code-block:: python
-
-   # Invalid configurations will raise errors
-   POSTGRES_ANON = {
-       'ENABLED': 'invalid',  # Must be boolean
-       'MASKED_GROUPS': 'not_a_list',  # Must be list
-   }
-
-Validation Rules
-~~~~~~~~~~~~~~~~
-
-1. **ENABLED**: Must be boolean or boolean-like string
-2. **MASKED_GROUPS**: Must be list of strings
-3. **VALIDATE_FUNCTIONS**: Must be boolean
-4. **ALLOW_CUSTOM_FUNCTIONS**: Must be boolean
-5. **ENABLE_LOGGING**: Must be boolean
+An invalid ``POSTGRES_ANON_*`` environment value raises ``ImproperlyConfigured`` when the
+setting is first read, not at startup. Values set directly in ``POSTGRES_ANON`` are used as
+given.
 
 Common Configuration Issues
 ---------------------------
