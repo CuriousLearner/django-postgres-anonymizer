@@ -25,31 +25,29 @@ def validate_anon_extension():
 
 
 def get_table_columns(table_name):
-    """Get list of columns for a table ("table" in the current schema, or "schema.table")"""
-    schema, _, table = table_name.rpartition(".")
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                SELECT column_name, data_type, is_nullable, column_default
-                FROM information_schema.columns
-                WHERE table_schema = COALESCE(NULLIF(%s, ''), current_schema()) AND table_name = %s
-                ORDER BY ordinal_position
-            """,
-                [schema, table],
+    """Get list of columns for a table, resolving its name the same way the rule SQL does"""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT column_name, data_type, is_nullable, column_default
+            FROM information_schema.columns
+            WHERE (table_schema, table_name) = (
+                SELECT n.nspname, c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE c.oid = to_regclass(%s)
             )
-            return [
-                {
-                    "column_name": row[0],
-                    "data_type": row[1],
-                    "is_nullable": row[2],
-                    "column_default": row[3],
-                }
-                for row in cursor.fetchall()
-            ]
-    except Exception:
-        # Keep as generic Exception since this is a utility function that should never crash
-        return []
+            ORDER BY ordinal_position
+            """,
+            [_table_ref(table_name)],
+        )
+        return [
+            {
+                "column_name": row[0],
+                "data_type": row[1],
+                "is_nullable": row[2],
+                "column_default": row[3],
+            }
+            for row in cursor.fetchall()
+        ]
 
 
 def validate_function_syntax(function_expr: str) -> bool:
@@ -84,13 +82,9 @@ def validate_function_syntax(function_expr: str) -> bool:
 
 def check_table_exists(table_name):
     """Check if a table exists, resolving its name the same way the rule SQL does"""
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT to_regclass(%s) IS NOT NULL", [_table_ref(table_name)])
-            return cursor.fetchone()[0]
-    except Exception:
-        # Keep as generic Exception since this is a utility function that should never crash
-        return False
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT to_regclass(%s) IS NOT NULL", [_table_ref(table_name)])
+        return cursor.fetchone()[0]
 
 
 def create_masked_role(role_name: str) -> bool:

@@ -405,6 +405,19 @@ def test_validate_fix_keeps_valid_schema_qualified_rules(db):
     assert column_label("billing.customers", "ssn") is not None
 
 
+def test_validate_fix_keeps_rules_for_tables_later_in_the_search_path(email_rule):
+    """--fix must find columns wherever the search_path finds the table, as django-tenants sets it"""
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE SCHEMA tenant1")
+        cursor.execute("SET LOCAL search_path = tenant1, public")
+
+    call_command("anon_validate", "--table", "people", "--fix", stdout=StringIO())
+
+    email_rule.refresh_from_db()
+    assert email_rule.enabled
+    assert column_label("people", "email") is not None
+
+
 # Presets
 
 
