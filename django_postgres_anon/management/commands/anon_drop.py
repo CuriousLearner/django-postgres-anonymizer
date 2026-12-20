@@ -27,7 +27,7 @@ class Command(BaseCommand):
             "--remove-extension", action="store_true", help="Also remove the anon extension (DANGEROUS)"
         )
         parser.add_argument(
-            "--remove-data", action="store_true", help="Remove masking rules and presets from Django models"
+            "--remove-data", action="store_true", help="Remove rules, plus empty presets and role records if no --table"
         )
         parser.add_argument(
             "--dry-run", action="store_true", help="Show what would be removed without actually removing"
@@ -175,7 +175,10 @@ class Command(BaseCommand):
         return removed_rules
 
     def _remove_masking_presets(self, options):
-        """Remove masking presets that have no rules"""
+        """Remove masking presets that have no rules, unless the removal is limited to one table"""
+        if options["table"]:
+            return []
+
         # Find presets with no rules - use annotate to avoid distinct() issue with delete()
 
         empty_presets = MaskingPreset.objects.annotate(rules_count=Count("rules")).filter(rules_count=0)
@@ -196,7 +199,10 @@ class Command(BaseCommand):
         return removed_presets
 
     def _remove_masked_roles(self, options):
-        """Remove masked roles from Django models"""
+        """Remove masked roles from Django models, unless the removal is limited to one table"""
+        if options["table"]:
+            return []
+
         roles = MaskedRole.objects.all()
 
         if options["dry_run"]:
