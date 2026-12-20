@@ -323,7 +323,7 @@ Issue: Permission Errors
 
    # Ensure PostgreSQL anonymizer extension is installed and configured
    python manage.py anon_init
-   python manage.py anon_fix_permissions
+   python manage.py anon_fix_permissions --all
 
 Issue: Environment Variables Not Working
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

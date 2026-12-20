@@ -140,7 +140,7 @@ def switch_to_role(role_name: str, auto_create: bool = True) -> str:
         # would return the value saved by ALTER DATABASE even when masking is inactive.
         cursor.execute(
             """
-            SELECT current_user,
+            SELECT current_user, session_user,
                    (SELECT setting FROM pg_settings WHERE name = 'anon.transparent_dynamic_masking'),
                    EXISTS (
                        SELECT 1 FROM pg_shseclabel l JOIN pg_roles r ON r.oid = l.objoid
@@ -150,7 +150,7 @@ def switch_to_role(role_name: str, auto_create: bool = True) -> str:
             """,
             [role_name],
         )
-        previous_role, transparent_masking, is_masked = cursor.fetchone()
+        previous_role, session_user, transparent_masking, is_masked = cursor.fetchone()
 
     if transparent_masking != "on":
         raise AnonymizationError(
@@ -158,8 +158,12 @@ def switch_to_role(role_name: str, auto_create: bool = True) -> str:
             "shared_preload_libraries or session_preload_libraries, and run `python manage.py anon_init`."
         )
     if not is_masked and not (auto_create and create_masked_role(role_name)):
+        # SET ROLE checks the session user's membership, not current_user's
         raise AnonymizationError(
-            f"Role {role_name!r} is not set up for masking. Run `anon_fix_permissions` as a superuser."
+            f"Role {role_name!r} is not set up for masking. As a superuser, run "
+            f"`python manage.py anon_fix_permissions --role {role_name}`. If the application does not connect "
+            f"as a superuser, also run `GRANT {quote_ident(role_name)} TO {quote_ident(session_user)} "
+            f"WITH INHERIT FALSE` so it can switch to the role."
         )
 
     with connection.cursor() as cursor:

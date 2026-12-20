@@ -242,7 +242,7 @@ Masked access refuses to run rather than return real data. Load the ``anon`` lib
 .. code-block:: bash
 
    # Fix permissions
-   python manage.py anon_fix_permissions
+   python manage.py anon_fix_permissions --all
 
 **Issue: Role not found**
 
