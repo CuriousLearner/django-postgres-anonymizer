@@ -123,7 +123,11 @@ Initialize PostgreSQL anonymizer extension.
 
 .. code-block:: bash
 
-   python manage.py anon_init
+   python manage.py anon_init [--force]
+
+Options:
+
+* ``--force`` - Run the initialization again even if the extension is already initialized
 
 Performs initial setup:
 
@@ -140,10 +144,11 @@ Apply masking rules to the database.
 
 .. code-block:: bash
 
-   python manage.py anon_apply [--dry-run]
+   python manage.py anon_apply [--table TABLE] [--dry-run]
 
 Options:
 
+* ``--table`` - Apply only the rules for this table
 * ``--dry-run`` - Preview changes without applying them
 
 Creates masking labels based on your ``MaskingRule`` configurations.
@@ -171,7 +176,13 @@ Validate anonymization rules and database setup.
 
 .. code-block:: bash
 
-   python manage.py anon_validate
+   python manage.py anon_validate [--table TABLE] [--fix] [--strict]
+
+Options:
+
+* ``--table`` - Validate only the rules for this table
+* ``--fix`` - Disable rules whose table or column doesn't exist
+* ``--strict`` - Also fail on warnings, such as having no rules to validate
 
 Checks:
 
@@ -186,11 +197,14 @@ Create anonymized database dump.
 
 .. code-block:: bash
 
-   python manage.py anon_dump <output_file> [--format=plain]
+   python manage.py anon_dump <output_file> [--tables TABLE ...] [--exclude-tables TABLE ...] [--masked-role ROLE] [--format=plain]
 
 Options:
 
 * ``output_file`` - Path to dump file (required)
+* ``--tables`` - Dump only these tables
+* ``--exclude-tables`` - Leave these tables out of the dump
+* ``--masked-role`` - Role to dump as (default: the ``DEFAULT_MASKED_ROLE`` setting)
 * ``--format`` - Dump format: only ``plain`` is supported for anonymized dumps (default: ``plain``)
 
 Creates a PostgreSQL dump with anonymized data using ``pg_dump`` with anonymizer.

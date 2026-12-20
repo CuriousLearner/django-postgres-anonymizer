@@ -6,6 +6,15 @@ All notable changes to this project will be documented in this file.
 The format is based on `Keep a Changelog <https://keepachangelog.com/en/1.0.0/>`_,
 and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0.html>`_.
 
+Unreleased
+----------
+
+**Fixed**
+
+* The command reference lists every option the commands accept. It left out ``anon_init --force``,
+  ``anon_apply --table``, ``anon_validate --table``, ``--fix`` and ``--strict``, and ``anon_dump --tables``,
+  ``--exclude-tables`` and ``--masked-role``
+
 0.1.0b2 - 2026-12-18
 --------------------
 
