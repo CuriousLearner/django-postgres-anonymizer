@@ -62,6 +62,11 @@ def read(column="email"):
         return cursor.fetchone()[0]
 
 
+def is_fake_email(value):
+    # anon.fake_email() returns NULL until anon.init() has loaded its data, so `!= REAL_EMAIL` alone is not enough
+    return value is not None and value != REAL_EMAIL and "@" in value
+
+
 def current_role():
     with connection.cursor() as cursor:
         cursor.execute("SELECT current_user")
@@ -97,7 +102,7 @@ def test_first_use_creates_role_and_masks_data(email_rule):
 
     with anonymized_data(role):
         assert current_role() == role
-        assert read() != REAL_EMAIL
+        assert is_fake_email(read())
 
     assert current_role() == original_role
     assert read() == REAL_EMAIL
@@ -124,7 +129,7 @@ def test_nested_blocks_keep_outer_block_masked(email_rule):
     with anonymized_data(ROLE):
         with anonymized_data(ROLE):
             pass
-        assert read() != REAL_EMAIL
+        assert is_fake_email(read())
 
 
 def test_refuses_to_run_when_dynamic_masking_is_off(email_rule):
@@ -160,8 +165,8 @@ def test_decorator_and_mixin_return_masked_data(email_rule):
         def get(self, request):
             return HttpResponse(read())
 
-    assert report() != REAL_EMAIL
-    assert ReportView.as_view()(RequestFactory().get("/")).content.decode() != REAL_EMAIL
+    assert is_fake_email(report())
+    assert is_fake_email(ReportView.as_view()(RequestFactory().get("/")).content.decode())
 
 
 @pytest.mark.django_db(databases=["default", "other"])
@@ -260,7 +265,7 @@ def email_view(request):
 def test_middleware_masks_data_for_masked_groups(email_rule, masked_request):
     response = AnonRoleMiddleware(email_view)(masked_request)
 
-    assert response.content.decode() != REAL_EMAIL
+    assert is_fake_email(response.content.decode())
     assert read() == REAL_EMAIL
 
 
@@ -324,7 +329,7 @@ def test_requests_through_django_handlers_are_masked(settings):
         with connection.cursor() as cursor:
             cursor.execute("DROP TABLE people")
 
-    assert all(body and body.decode() != REAL_EMAIL for body in bodies), bodies
+    assert all(is_fake_email(body.decode()) for body in bodies), bodies
 
 
 @pytest.mark.parametrize("url, is_staff", [("/accounts/logout/", False), ("/admin/logout/", True)])
@@ -338,7 +343,7 @@ def test_masked_users_can_log_out(email_rule, settings, url, is_staff):
     session_row = Session.objects.filter(session_key=client.session.session_key)
     assert session_row.exists()
 
-    assert client.get("/sync/").content.decode() != REAL_EMAIL
+    assert is_fake_email(client.get("/sync/").content.decode())
     assert client.post(url).status_code == 200
     assert not session_row.exists()
 
@@ -352,7 +357,7 @@ def test_middleware_streams_bodies_as_the_masked_role(email_rule, masked_request
 
     response = AnonRoleMiddleware(streaming_view)(masked_request)
 
-    assert b"".join(response.streaming_content).decode() != REAL_EMAIL
+    assert is_fake_email(b"".join(response.streaming_content).decode())
     assert read() == REAL_EMAIL
 
 
@@ -365,7 +370,7 @@ def test_mixin_renders_template_responses_as_the_masked_role(email_rule):
     response = ReportView.as_view()(RequestFactory().get("/"))
     response.render()  # what Django does after the view returns
 
-    assert response.content.decode() != REAL_EMAIL
+    assert is_fake_email(response.content.decode())
 
 
 def test_decorator_streams_bodies_as_the_masked_role(email_rule):
@@ -375,7 +380,7 @@ def test_decorator_streams_bodies_as_the_masked_role(email_rule):
 
     response = export(RequestFactory().get("/"))
 
-    assert b"".join(response.streaming_content).decode() != REAL_EMAIL
+    assert is_fake_email(b"".join(response.streaming_content).decode())
 
 
 def test_refuses_async_streaming_responses_for_masked_users(email_rule, masked_request):
@@ -566,6 +571,19 @@ def test_anon_init_enables_dynamic_masking_for_new_connections(db):
         assert "anon.transparent_dynamic_masking=on" in cursor.fetchone()[0]
 
 
+def test_anon_init_initializes_an_installed_extension(email_rule):
+    """A database created from a template with the extension (like template1 in the official image) has no fake data"""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT anon.reset()")  # TRUNCATEs the fake data, which the test's rollback restores
+    out = StringIO()
+
+    call_command("anon_init", stdout=out)
+
+    assert "initialized successfully" in out.getvalue()
+    with anonymized_data(ROLE):
+        assert is_fake_email(read())
+
+
 def masked_column_count():
     out = StringIO()
     call_command("anon_status", stdout=out)
@@ -635,6 +653,8 @@ def test_anon_dump_writes_masked_data(tmp_path):
     assert "COPY public.people" in dump
     assert REAL_EMAIL not in dump
     assert REAL_CARD in dump  # unmasked columns are dumped as-is
+    email = dump.split("COPY public.people (id, email, dob, card) FROM stdin;\n")[1].split("\t")[1]
+    assert is_fake_email(email)
 
 
 @pytest.mark.django_db(transaction=True)

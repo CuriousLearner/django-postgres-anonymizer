@@ -18,9 +18,12 @@ class Command(BaseCommand):
                 exists = cursor.fetchone() is not None
 
                 if exists and not options["force"]:
-                    self._enable_dynamic_masking(cursor)
-                    self.stdout.write(self.style.SUCCESS("PostgreSQL Anonymizer extension already initialized"))
-                    return
+                    # The extension can exist without its fake data, e.g. in a database created from a template
+                    cursor.execute("SELECT anon.is_initialized();")
+                    if cursor.fetchone()[0]:
+                        self._enable_dynamic_masking(cursor)
+                        self.stdout.write(self.style.SUCCESS("PostgreSQL Anonymizer extension already initialized"))
+                        return
 
                 if not exists:
                     self.stdout.write("Installing anon extension...")
