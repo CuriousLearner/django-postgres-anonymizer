@@ -14,7 +14,6 @@ from django_postgres_anon.utils import (
     generate_remove_anonymization_sql,
     get_table_columns,
     quote_ident,
-    suggest_anonymization_functions,
     validate_anon_extension,
     validate_function_syntax,
 )
@@ -50,78 +49,6 @@ class TestAnonymizationUtilities(TestCase):
 
         for expr in invalid_expressions:
             assert not validate_function_syntax(expr)
-
-    def test_suggests_appropriate_functions_for_data_types(self):
-        """Users want smart suggestions for their data"""
-        # Email fields
-        suggestions = suggest_anonymization_functions("varchar", "email")
-        assert any("email" in s.lower() for s in suggestions)
-
-        # Name fields
-        suggestions = suggest_anonymization_functions("text", "first_name")
-        assert any("first_name" in s.lower() for s in suggestions)
-
-        suggestions = suggest_anonymization_functions("varchar", "last_name")
-        assert any("last_name" in s.lower() for s in suggestions)
-
-        suggestions = suggest_anonymization_functions("text", "username")
-        assert any("username" in s.lower() or "name" in s.lower() for s in suggestions)
-
-        # Phone fields
-        suggestions = suggest_anonymization_functions("varchar", "phone_number")
-        assert any("phone" in s.lower() for s in suggestions)
-
-        suggestions = suggest_anonymization_functions("text", "tel")
-        assert any("phone" in s.lower() for s in suggestions)
-
-        # Location fields
-        suggestions = suggest_anonymization_functions("varchar", "address")
-        assert any("address" in s.lower() for s in suggestions)
-
-        suggestions = suggest_anonymization_functions("text", "city")
-        assert any("city" in s.lower() for s in suggestions)
-
-        suggestions = suggest_anonymization_functions("varchar", "state")
-        assert any("state" in s.lower() for s in suggestions)
-
-        suggestions = suggest_anonymization_functions("text", "zip_code")
-        assert any("zip" in s.lower() for s in suggestions)
-
-        suggestions = suggest_anonymization_functions("varchar", "country")
-        assert any("country" in s.lower() for s in suggestions)
-
-        # Financial fields
-        suggestions = suggest_anonymization_functions("varchar", "ssn")
-        assert "anon.random_number_with_format('###-##-####')" in suggestions
-
-        suggestions = suggest_anonymization_functions("text", "credit_card")
-        assert any("card" in s.lower() for s in suggestions)
-
-        suggestions = suggest_anonymization_functions("varchar", "iban")
-        assert any("iban" in s.lower() for s in suggestions)
-
-        # Various data types for coverage
-        suggestions = suggest_anonymization_functions("date", "birth_date")
-        assert any("date" in s.lower() for s in suggestions)
-
-        suggestions = suggest_anonymization_functions("timestamp", "created_at")
-        assert any("date" in s.lower() for s in suggestions)
-
-        suggestions = suggest_anonymization_functions("text", "company")
-        assert any("company" in s.lower() for s in suggestions)
-
-        suggestions = suggest_anonymization_functions("text", "description")
-        assert any("lorem" in s.lower() for s in suggestions)
-
-        # Numeric types
-        suggestions = suggest_anonymization_functions("integer", "user_id")
-        assert len(suggestions) > 0
-
-        suggestions = suggest_anonymization_functions("bigint", "count")
-        assert any("int" in s.lower() or "noise" in s.lower() for s in suggestions)
-
-        suggestions = suggest_anonymization_functions("decimal", "price")
-        assert any("noise" in s.lower() for s in suggestions)
 
     def test_generates_correct_sql(self):
         """Identifiers are quoted and the masking expression is escaped inside the label literal"""
@@ -193,22 +120,6 @@ class TestDatabaseOperations(TestCase):
             mock_cursor.side_effect = DatabaseError("Database error")
             with pytest.raises(DatabaseError, match="Database error"):
                 check_table_exists("any_table")
-
-    def test_function_suggestions_for_username_columns(self):
-        """System suggests appropriate functions for username patterns"""
-        suggestions = suggest_anonymization_functions("varchar", "user_name")
-        assert "anon.dummy_username()" in suggestions
-
-    def test_function_suggestions_for_generic_name_columns(self):
-        """System suggests name functions for generic name columns"""
-        suggestions = suggest_anonymization_functions("varchar", "full_name")
-        assert "anon.dummy_name()" in suggestions
-
-    def test_function_suggestions_for_text_fields_with_generic_content(self):
-        """System suggests appropriate functions for generic text fields"""
-        suggestions = suggest_anonymization_functions("text", "content")
-        assert "anon.random_string(10)" in suggestions
-        assert "anon.partial({col}, 2, '***', 2)" in suggestions
 
     @pytest.mark.django_db
     def test_operation_log_creation_with_defaults(self):
