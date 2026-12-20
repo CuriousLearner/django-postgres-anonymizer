@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError
 from model_bakery import baker
 
 from django_postgres_anon.models import MaskingLog, MaskingPreset, MaskingRule
-from django_postgres_anon.utils import create_operation_log, suggest_anonymization_functions, validate_function_syntax
+from django_postgres_anon.utils import create_operation_log, validate_function_syntax
 
 # Constants for boundary testing
 POSTGRES_IDENTIFIER_LIMIT = 63
@@ -218,33 +218,6 @@ def test_operation_logging_handles_unusual_data():
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    "data_type,column_name",
-    [
-        ("", ""),  # Empty strings
-        ("a" * 100, "b" * 100),  # Very long names
-        ("UPPERCASE_TYPE", "UPPERCASE_COLUMN"),  # All uppercase
-        ("MixedCase", "MixedCase"),  # Mixed case
-        ("123numeric", "456numeric"),  # Numeric prefixes
-        ("special!@#", "chars$%^"),  # Special characters
-        ("unicode_测试", "колонка"),  # Unicode characters
-    ],
-)
-def test_function_suggestions_work_with_unusual_column_patterns(data_type, column_name):
-    """
-    Function suggestion system should handle unusual column names gracefully
-
-    Users may have unusual naming conventions, and the system should
-    provide reasonable suggestions even for edge cases.
-    """
-    suggestions = suggest_anonymization_functions(data_type or "", column_name or "")
-
-    assert isinstance(suggestions, list)
-    # Should always include hash as a fallback option
-    assert any("hash" in suggestion for suggestion in suggestions)
-
-
-@pytest.mark.django_db
 def test_preset_system_handles_empty_and_complex_configurations():
     """
     Preset system should handle edge cases like empty presets gracefully
@@ -351,20 +324,13 @@ def test_utils_handle_edge_case_inputs_safely():
     Utils should be robust against None values, empty strings,
     and other edge case inputs that may occur in real usage.
     """
-    from django_postgres_anon.utils import suggest_anonymization_functions, validate_function_syntax
+    from django_postgres_anon.utils import validate_function_syntax
 
     # Test validation function edge cases
     edge_inputs = [None, "", "   ", "\n\t", "🚀💻📊"]
     for input_value in edge_inputs:
         result = validate_function_syntax(input_value)
         assert result is False, f"Edge case input '{input_value}' should fail validation"
-
-    # Test suggestion function edge cases
-    for data_type, column_name in [("", ""), (None, None)]:
-        suggestions = suggest_anonymization_functions(data_type or "", column_name or "")
-        assert isinstance(suggestions, list)
-        # Should always include hash as a fallback option
-        assert any("hash" in suggestion for suggestion in suggestions)
 
 
 @pytest.mark.django_db

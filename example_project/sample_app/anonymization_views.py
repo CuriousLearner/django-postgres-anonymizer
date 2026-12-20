@@ -18,9 +18,10 @@ from django_postgres_anon.context_managers import anonymized_data
 from django_postgres_anon.decorators import use_anonymized_data
 from django_postgres_anon.mixins import AnonymizedDataMixin
 from django_postgres_anon.models import MaskingRule
-from django_postgres_anon.utils import suggest_anonymization_functions, validate_function_syntax
+from django_postgres_anon.utils import validate_function_syntax
 
 from .models import Customer
+from .suggestions import suggest_anonymization_functions
 
 logger = logging.getLogger(__name__)
 
