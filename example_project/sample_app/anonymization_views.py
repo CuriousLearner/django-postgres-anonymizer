@@ -18,7 +18,7 @@ from django_postgres_anon.context_managers import anonymized_data
 from django_postgres_anon.decorators import use_anonymized_data
 from django_postgres_anon.mixins import AnonymizedDataMixin
 from django_postgres_anon.models import MaskingRule
-from django_postgres_anon.utils import validate_function_syntax
+from django_postgres_anon.utils import apply_rules, validate_function_syntax
 
 from .models import Customer
 from .suggestions import suggest_anonymization_functions
@@ -238,10 +238,12 @@ def apply_masking_rule_ajax(request: HttpRequest) -> JsonResponse:
 
     try:
         rule = MaskingRule.objects.get(pk=rule_id)
+        if not rule.enabled:
+            return JsonResponse({"success": False, "error": "Rule is disabled"})
 
-        # This is a demo - in real implementation, you'd apply the rule to the database
-        # For now, we'll just mark it as applied
-        rule.mark_applied()
+        _applied, errors = apply_rules([rule])
+        if errors:
+            return JsonResponse({"success": False, "error": errors[0]})
 
         return JsonResponse(
             {
