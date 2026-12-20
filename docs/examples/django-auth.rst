@@ -36,6 +36,7 @@ The ``django_auth`` preset anonymizes:
 * **Email:** ``john@example.com`` → Fake email (e.g., ``alice.smith@example.com``)
 * **First Name:** ``John`` → Fake first name (e.g., ``Alice``)
 * **Last Name:** ``Doe`` → Fake last name (e.g., ``Smith``)
+* **Password:** Hash → Random string, so masked data and dumps carry no password hashes
 * **Username:** Not anonymized by default (disabled to preserve login functionality)
 
 Usage Examples
@@ -115,7 +116,7 @@ Test that anonymization works:
    # Anonymized data
    with anonymized_data():
        user = User.objects.first()
-       print(user.email)  # user_12345@anonymizer.com
+       print(user.email)  # a fake address such as kristylopez@example.net
 
 See Also
 --------

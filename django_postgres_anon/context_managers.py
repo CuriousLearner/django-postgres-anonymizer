@@ -26,6 +26,10 @@ def anonymized_data(role_name: str | None = None, auto_create: bool = True) -> G
     QuerySets are lazy: evaluate them inside the block, because a query that runs after the
     block exits returns real data.
 
+    When auth_user.password is masked, read request.user before entering the block: Django
+    checks the session against the password hash, so the check fails for a user first loaded
+    inside it.
+
     Args:
         role_name: Name of the masked role to use. Defaults to the DEFAULT_MASKED_ROLE setting.
         auto_create: Whether to create and set up the role if it isn't ready for masking yet.

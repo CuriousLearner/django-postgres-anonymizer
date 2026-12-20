@@ -86,6 +86,9 @@ class Command(BaseCommand):
             for table in options["exclude_tables"]:
                 cmd.extend(["--exclude-table", table])
 
+        # Keep these tables but not their rows: session keys are live logins, admin log entries name real objects
+        cmd.extend(["--exclude-table-data=django_session", "--exclude-table-data=django_admin_log"])
+
         # Connect the way dbshell does, so OPTIONS such as sslmode apply and an empty HOST means libpq's default
         connection_args, env = connection.client.settings_to_cmd_args_env(connection.settings_dict, [])
         cmd += connection_args[1:]  # skip "psql"; the dbname stays last
