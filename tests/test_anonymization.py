@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.db import DatabaseError
 from django.test import TestCase
 
 from django_postgres_anon.decorators import use_anonymized_data
@@ -161,12 +162,12 @@ class TestDatabaseOperations(TestCase):
         result = get_table_columns("nonexistent_table_xyz123")
         assert result == []
 
-    def test_get_table_columns_handles_db_error(self):
-        """get_table_columns handles database errors gracefully"""
+    def test_get_table_columns_raises_db_error(self):
+        """A database error surfaces instead of looking like a table without columns"""
         with patch("django_postgres_anon.utils.connection.cursor") as mock_cursor:
-            mock_cursor.side_effect = Exception("Database error")
-            result = get_table_columns("any_table")
-            assert result == []  # Should return empty list on exception
+            mock_cursor.side_effect = DatabaseError("Database error")
+            with pytest.raises(DatabaseError, match="Database error"):
+                get_table_columns("any_table")
 
     def test_validate_anon_extension_handles_db_error(self):
         """validate_anon_extension handles database errors gracefully"""
@@ -189,12 +190,12 @@ class TestDatabaseOperations(TestCase):
         columns = get_table_columns("auth_user")
         assert "email" in [column["column_name"] for column in columns]
 
-    def test_check_table_exists_handles_db_error(self):
-        """check_table_exists handles database errors gracefully"""
+    def test_check_table_exists_raises_db_error(self):
+        """A database error surfaces instead of looking like a missing table"""
         with patch("django_postgres_anon.utils.connection.cursor") as mock_cursor:
-            mock_cursor.side_effect = Exception("Database error")
-            result = check_table_exists("any_table")
-            assert result is False  # Should return False on exception
+            mock_cursor.side_effect = DatabaseError("Database error")
+            with pytest.raises(DatabaseError, match="Database error"):
+                check_table_exists("any_table")
 
     def test_function_suggestions_for_username_columns(self):
         """System suggests appropriate functions for username patterns"""
