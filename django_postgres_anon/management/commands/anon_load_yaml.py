@@ -4,6 +4,7 @@ from pathlib import Path
 
 import yaml
 from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
 
 from django_postgres_anon import get_preset_path
 from django_postgres_anon.config import get_anon_setting
@@ -47,15 +48,17 @@ class Command(BaseCommand):
                 self._print_dry_run_summary(validated_rules, options)
                 return
 
-            # Handle existing rules
-            if options["disable_existing"]:
-                self._disable_existing_rules(validated_rules)
+            # One transaction, so a failed load cannot leave rules disabled and their columns unmasked
+            with transaction.atomic():
+                # Handle existing rules
+                if options["disable_existing"]:
+                    self._disable_existing_rules(validated_rules)
 
-            # Create preset
-            preset = self._create_preset(options, file_path)
+                # Create preset
+                preset = self._create_preset(options, file_path)
 
-            # Create rules
-            created_rules = self._create_rules(validated_rules, preset, options)
+                # Create rules
+                created_rules = self._create_rules(validated_rules, preset, options)
 
             # Summary
             self._print_summary(created_rules, preset, options)

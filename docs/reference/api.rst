@@ -218,12 +218,15 @@ Load anonymization rules from YAML presets.
 
 .. code-block:: bash
 
-   python manage.py anon_load_yaml <preset> [--overwrite] [--dry-run]
+   python manage.py anon_load_yaml <preset> [--preset-name=NAME] [--preset-type=TYPE] [--overwrite] [--disable-existing] [--dry-run]
 
 Options:
 
 * ``preset`` - Preset name or path to YAML file
+* ``--preset-name`` - Name for the created preset
+* ``--preset-type`` - Type of preset (default: ``custom``)
 * ``--overwrite`` - Replace existing rules
+* ``--disable-existing`` - Disable existing rules for same tables
 * ``--dry-run`` - Preview what would be loaded
 
 Built-in presets: ``django_auth``, ``ecommerce``, ``healthcare``, ``finance``, ``social_media``, ``education``
