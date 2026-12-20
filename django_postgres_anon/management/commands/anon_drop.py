@@ -32,8 +32,9 @@ class Command(BaseCommand):
         parser.add_argument(
             "--dry-run", action="store_true", help="Show what would be removed without actually removing"
         )
-        parser.add_argument("--force", action="store_true", help="Skip confirmation prompts")
-        parser.add_argument("--confirm", action="store_true", help="Confirm the operation without interactive prompt")
+        parser.add_argument(
+            "--confirm", action="store_true", help="Confirm a database-wide run, --remove-data or --remove-extension"
+        )
 
     def handle(self, *args, **options):
         if options["column"] and not options["table"]:
@@ -41,8 +42,8 @@ class Command(BaseCommand):
 
         # Database-wide removal, data removal and dropping the extension need explicit confirmation
         dangerous = options["remove_extension"] or options["remove_data"] or not options["table"]
-        if dangerous and not (options["force"] or options["confirm"] or options["dry_run"]):
-            raise CommandError("This action requires confirmation. Use --confirm or --force to proceed.")
+        if dangerous and not (options["confirm"] or options["dry_run"]):
+            raise CommandError("This action requires confirmation. Use --confirm to proceed.")
 
         self.stdout.write("🗑️ Starting anonymization removal...")
 

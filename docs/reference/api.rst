@@ -203,11 +203,15 @@ Remove anonymization from database.
 
 .. code-block:: bash
 
-   python manage.py anon_drop [--keep-extension]
+   python manage.py anon_drop [--table TABLE [--column COLUMN]] [--remove-data] [--remove-extension] [--dry-run] [--confirm]
 
 Options:
 
-* ``--keep-extension`` - Remove masking rules but keep the extension installed
+* ``--table``, ``--column`` - Remove anonymization only for this table, or this column of it
+* ``--remove-data`` - Also delete masking rules, empty presets and masked roles from Django
+* ``--remove-extension`` - Also drop the ``anon`` extension
+* ``--dry-run`` - Show what would be removed without removing it
+* ``--confirm`` - Required for a database-wide run, ``--remove-data`` or ``--remove-extension``
 
 **Warning:** This removes all masking labels and anonymization configuration.
 
