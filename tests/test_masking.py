@@ -184,6 +184,32 @@ def test_create_masked_role_refuses_real_accounts(db):
         assert cursor.fetchone()[0] == 0
 
 
+def test_create_masked_role_refuses_existing_roles_not_labeled_masked(db):
+    """Granting read access to a group role would also give it to the group's members"""
+    with connection.cursor() as cursor:
+        cursor.execute('CREATE ROLE "test_group_role" NOLOGIN')
+        cursor.execute('CREATE ROLE "test_group_member" LOGIN IN ROLE "test_group_role"')
+
+    assert not create_masked_role("test_group_role")
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_has_role('test_group_role', 'pg_read_all_data', 'MEMBER'),"
+            " pg_has_role('test_group_member', 'pg_read_all_data', 'MEMBER')"
+        )
+        assert cursor.fetchone() == (False, False)
+
+
+def test_create_masked_role_sets_up_existing_masked_roles_again(db):
+    with connection.cursor() as cursor:
+        cursor.execute('CREATE ROLE "test_labeled_role" NOLOGIN')
+        cursor.execute("SECURITY LABEL FOR anon ON ROLE test_labeled_role IS 'MASKED'")
+
+    assert create_masked_role("test_labeled_role")
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_has_role('test_labeled_role', 'pg_read_all_data', 'MEMBER')")
+        assert cursor.fetchone()[0]
+
+
 def test_refuses_async_views_and_generators(email_rule):
     @use_anonymized_data
     def rows():
