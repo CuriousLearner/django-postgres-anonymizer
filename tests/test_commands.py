@@ -398,6 +398,13 @@ def test_anon_drop_without_confirmation():
 
 
 @pytest.mark.django_db
+def test_anon_drop_force_does_not_confirm():
+    """--force is not a confirmation flag (argparse expands it to Django's --force-color)"""
+    with pytest.raises(CommandError, match="Use --confirm to proceed"):
+        call_command("anon_drop", "--force")
+
+
+@pytest.mark.django_db
 def test_anon_drop_no_rules():
     """Dropping everything leaves no masked columns behind"""
     output = call_command_with_output("anon_drop", "--confirm")
