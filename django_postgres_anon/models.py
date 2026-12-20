@@ -133,12 +133,16 @@ logger = logging.getLogger(__name__)
 
 @receiver(pre_save, sender=MaskingRule)
 def track_rule_enabled_change(sender, instance, **kwargs):
-    """Track if the enabled field is changing"""
+    """Track if the enabled field is changing, and clear applied_at if the rule's target or function changes"""
     if instance.pk:
         try:
             old_instance = MaskingRule.objects.get(pk=instance.pk)
             instance._enabled_changed = old_instance.enabled != instance.enabled
             instance._was_enabled = old_instance.enabled
+            # The database keeps the old label until the rule is applied again
+            label_fields = ("table_name", "column_name", "function_expr")
+            if any(getattr(old_instance, f) != getattr(instance, f) for f in label_fields):
+                instance.applied_at = None
         except MaskingRule.DoesNotExist:
             instance._enabled_changed = False
             instance._was_enabled = False

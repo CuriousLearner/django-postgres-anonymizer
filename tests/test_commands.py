@@ -673,6 +673,30 @@ def test_anon_load_yaml_disable_existing_keeps_columns_being_loaded(tmp_path):
 
 
 @pytest.mark.django_db
+def test_anon_load_yaml_overwrite_unmarks_rules_whose_function_changed(tmp_path):
+    email = MaskingRule.objects.create(table_name="auth_user", column_name="email", function_expr="anon.fake_email()")
+    name = MaskingRule.objects.create(
+        table_name="auth_user", column_name="first_name", function_expr="anon.fake_first_name()"
+    )
+    _applied, errors = apply_rules([email, name])
+    assert errors == []
+    yaml_file = write_yaml(
+        tmp_path / "rules.yaml",
+        [
+            {"table": "auth_user", "column": "email", "function": "anon.partial({col}, 1, '***', 1)"},
+            {"table": "auth_user", "column": "first_name", "function": "anon.fake_first_name()"},
+        ],
+    )
+
+    call_command_with_output("anon_load_yaml", yaml_file, "--overwrite")
+
+    email.refresh_from_db()
+    name.refresh_from_db()
+    assert email.applied_at is None
+    assert name.applied_at is not None
+
+
+@pytest.mark.django_db
 def test_anon_load_yaml_preset_name_option_overrides_file_metadata(tmp_path):
     yaml_file = write_yaml(
         tmp_path / "preset.yaml",
