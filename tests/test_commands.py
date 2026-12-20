@@ -1,5 +1,6 @@
 """Behavior-focused tests for all management commands"""
 
+import subprocess
 import tempfile
 from io import StringIO
 from pathlib import Path
@@ -532,6 +533,26 @@ def test_anon_dump_invalid_format(tmp_path):
     """Test anon_dump fails with unsupported format"""
     with pytest.raises(CommandError, match="only support 'plain' format"):
         call_command("anon_dump", str(tmp_path / "dump.sql"), "--format=custom")
+
+
+@pytest.mark.django_db
+def test_anon_dump_connects_with_django_settings(tmp_path):
+    """pg_dump connects as Django does: SSL OPTIONS apply, and an empty HOST is left to libpq (the Unix socket)"""
+    MaskingRule.objects.create(table_name="auth_user", column_name="email", function_expr="anon.fake_email()")
+    options = {"sslmode": "verify-full", "sslrootcert": "/path/root.crt"}
+
+    with (
+        patch.dict(connection.settings_dict, {"HOST": "", "OPTIONS": options}),
+        patch("django_postgres_anon.management.commands.anon_dump.subprocess.run") as run,
+    ):
+        run.return_value = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        call_command_with_output("anon_dump", str(tmp_path / "dump.sql"))
+
+    cmd, env = run.call_args.args[0], run.call_args.kwargs["env"]
+    assert [arg for arg in cmd if arg == "-h" or arg.startswith("--host")] == []
+    assert cmd[-1] == connection.settings_dict["NAME"]
+    assert env["PGSSLMODE"] == "verify-full"
+    assert env["PGSSLROOTCERT"] == "/path/root.crt"
 
 
 # Test using fixtures from conftest.py

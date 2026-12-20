@@ -187,12 +187,12 @@ Create anonymized database dump.
 
 .. code-block:: bash
 
-   python manage.py anon_dump <output_file> [--format=custom]
+   python manage.py anon_dump <output_file> [--format=plain]
 
 Options:
 
 * ``output_file`` - Path to dump file (required)
-* ``--format`` - Dump format: ``custom``, ``plain``, ``directory``, ``tar`` (default: ``custom``)
+* ``--format`` - Dump format: only ``plain`` is supported for anonymized dumps (default: ``plain``)
 
 Creates a PostgreSQL dump with anonymized data using ``pg_dump`` with anonymizer.
 
