@@ -57,12 +57,8 @@ class Command(BaseCommand):
         # Apply masking rules to ensure anonymization works during dump
         self._apply_masking_rules()
 
-        db_settings = connection.settings_dict
         cmd = [
             "pg_dump",
-            f"--host={db_settings.get('HOST') or 'localhost'}",
-            f"--port={db_settings.get('PORT') or 5432}",
-            f"--dbname={db_settings['NAME']}",
             # Connect as the configured user; pg_dump then runs SET ROLE, so it reads masked data
             f"--role={masked_role}",
             "--no-password",
@@ -70,8 +66,6 @@ class Command(BaseCommand):
             "--file",
             options["output_file"],
         ]
-        if db_settings.get("USER"):
-            cmd.append(f"--username={db_settings['USER']}")
 
         # Try to exclude anon extension if pg_dump supports it
         try:
@@ -92,10 +86,10 @@ class Command(BaseCommand):
             for table in options["exclude_tables"]:
                 cmd.extend(["--exclude-table", table])
 
-        # Set password via environment
-        env = os.environ.copy()
-        if db_settings.get("PASSWORD"):
-            env["PGPASSWORD"] = db_settings["PASSWORD"]
+        # Connect the way dbshell does, so OPTIONS such as sslmode apply and an empty HOST means libpq's default
+        connection_args, env = connection.client.settings_to_cmd_args_env(connection.settings_dict, [])
+        cmd += connection_args[1:]  # skip "psql"; the dbname stays last
+        env = {**os.environ, **(env or {})}
 
         details = {
             "output_file": options["output_file"],
