@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "django-postgres-anonymizer"
-version = "0.1.0b2"
+version = "0.1.0b3"
 description = "Django integration for PostgreSQL Anonymizer extension"
 readme = "README.md"
 license = "BSD-3-Clause"

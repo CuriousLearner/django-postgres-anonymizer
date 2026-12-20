@@ -6,13 +6,20 @@ All notable changes to this project will be documented in this file.
 The format is based on `Keep a Changelog <https://keepachangelog.com/en/1.0.0/>`_,
 and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0.html>`_.
 
-Unreleased
-----------
+0.1.0b3 - 2026-12-20
+--------------------
+
+⚠️ **Beta Release** - Anonymized dumps included live session keys and password hashes, and a mistyped
+environment variable, a failed ``anon_load_yaml`` or ``anon_validate --fix`` could turn masking off. Upgrade
+before sharing dumps or relying on masking.
 
 **Upgrade notes**
 
 * Run ``python manage.py migrate``: migration ``0003`` drops ``MaskingPreset.is_active``,
   ``MaskingRule.depends_on_unique`` and ``MaskingRule.performance_heavy``
+* Run ``python manage.py anon_init`` again if the ``anon`` extension existed before ``anon_init`` first ran,
+  for example in a database created from the official Docker image's ``template1``. It now loads the fake
+  data that ``anon.fake_*()`` masks return; until then those columns read as NULL
 * Move ``ANONYMIZED_DATA_ROLE`` (``POSTGRES_ANON_ANONYMIZED_DATA_ROLE``) to ``DEFAULT_MASKED_ROLE``. The old
   setting is no longer read, and every masked entry point uses ``DEFAULT_MASKED_ROLE``
 * Replace ``anon_drop --force`` with ``--confirm``
@@ -64,8 +71,9 @@ Unreleased
   README and docs index links point at pages that exist, and the ``anon_dump`` reference shows ``plain``
   as the only format
 * The command reference lists every option the commands accept. It left out ``anon_init --force``,
-  ``anon_apply --table``, ``anon_validate --table``, ``--fix`` and ``--strict``, and ``anon_dump --tables``,
-  ``--exclude-tables`` and ``--masked-role``
+  ``anon_apply --table``, ``anon_load_yaml --preset-name``, ``--preset-type`` and ``--disable-existing``,
+  ``anon_validate --table``, ``--fix`` and ``--strict``, and ``anon_dump --tables``, ``--exclude-tables`` and
+  ``--masked-role``, and listed an ``anon_drop --keep-extension`` option that doesn't exist
 
 **Changed**
 
