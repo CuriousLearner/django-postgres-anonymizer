@@ -689,6 +689,27 @@ def test_anon_load_yaml_preset_name_option_overrides_file_metadata(tmp_path):
 
 
 @pytest.mark.django_db
+def test_anon_load_yaml_ignores_keys_from_earlier_versions(tmp_path):
+    """Files exported before depends_on_unique and performance_heavy were removed still load"""
+    yaml_file = write_yaml(
+        tmp_path / "rules.yaml",
+        [
+            {
+                "table": "auth_user",
+                "column": "email",
+                "function": "anon.fake_email()",
+                "depends_on_unique": True,
+                "performance_heavy": False,
+            }
+        ],
+    )
+
+    call_command_with_output("anon_load_yaml", yaml_file)
+
+    assert MaskingRule.objects.filter(table_name="auth_user", column_name="email").exists()
+
+
+@pytest.mark.django_db
 def test_anon_load_yaml_follows_validate_functions_setting(tmp_path, settings):
     yaml_file = write_yaml(
         tmp_path / "rules.yaml", [{"table": "auth_user", "column": "email", "function": "custom_mask(email)"}]

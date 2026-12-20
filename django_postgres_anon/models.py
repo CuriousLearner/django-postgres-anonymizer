@@ -22,12 +22,6 @@ class MaskingRule(models.Model):
     enabled = models.BooleanField(default=True)
     notes = models.TextField(blank=True, help_text="Internal notes about this rule")
 
-    # Validation metadata
-    depends_on_unique = models.BooleanField(
-        default=False, help_text="Column has UNIQUE constraint - may cause conflicts"
-    )
-    performance_heavy = models.BooleanField(default=False, help_text="Function is computationally expensive")
-
     # Tracking
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -91,7 +85,6 @@ class MaskingPreset(models.Model):
     preset_type = models.CharField(max_length=50, choices=PRESET_CHOICES, default="custom")
     description = models.TextField(blank=True)
     rules = models.ManyToManyField(MaskingRule, blank=True)
-    is_active = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self) -> str:

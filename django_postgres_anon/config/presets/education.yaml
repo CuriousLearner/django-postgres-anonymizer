@@ -7,14 +7,12 @@
   function: anon.random_string(8)
   enabled: true
   notes: "Student ID number"
-  depends_on_unique: true
 
 - table: students
   column: ssn
   function: anon.random_number_with_format('###-##-####')
   enabled: true
   notes: "Student Social Security Number"
-  depends_on_unique: true
 
 - table: students
   column: first_name
@@ -91,13 +89,11 @@
   column: employee_id
   function: anon.random_string(6)
   enabled: true
-  depends_on_unique: true
 
 - table: faculty
   column: ssn
   function: anon.random_number_with_format('###-##-####')
   enabled: true
-  depends_on_unique: true
 
 - table: faculty
   column: first_name
@@ -147,7 +143,6 @@
   function: anon.noise({col}, 0.05)
   enabled: false
   notes: "Disabled - adds 5% noise to grades, review impact"
-  performance_heavy: true
 
 - table: enrollments
   column: comments
@@ -211,13 +206,11 @@
   column: fafsa_id
   function: anon.random_string(10)
   enabled: true
-  depends_on_unique: true
 
 - table: financial_aid
   column: parent_ssn
   function: anon.random_number_with_format('###-##-####')
   enabled: true
-  depends_on_unique: true
 
 # Disciplinary Records
 - table: disciplinary_records
@@ -310,7 +303,6 @@
   column: participant_id
   function: anon.random_string(8)
   enabled: true
-  depends_on_unique: true
 
 - table: research_participants
   column: consent_form_signature

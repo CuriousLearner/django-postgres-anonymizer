@@ -173,7 +173,7 @@ def test_admin_provides_useful_filtering_options(admin_setup):
     """Admin should provide filtering options for common use cases"""
     _factory, admin, _user = admin_setup
 
-    useful_filters = ["enabled", "table_name", "depends_on_unique", "performance_heavy"]
+    useful_filters = ["enabled", "table_name"]
 
     for filter_field in useful_filters:
         assert filter_field in admin.list_filter
@@ -244,8 +244,6 @@ def test_admin_handles_rules_with_various_configurations(admin_setup):
         column_name="email",
         function_expr="anon.fake_email()",
         enabled=True,
-        depends_on_unique=True,
-        performance_heavy=False,
     )
 
     # Admin display methods should work without errors
@@ -257,23 +255,6 @@ def test_admin_handles_rules_with_various_configurations(admin_setup):
     request.user = user
     queryset = admin.get_queryset(request)
     assert rule in queryset
-
-
-@pytest.mark.django_db
-def test_admin_mark_for_application_action_provides_feedback(admin_setup):
-    """Mark for application action should provide user feedback"""
-    factory, admin, user = admin_setup
-
-    rules = baker.make(MaskingRule, enabled=False, _quantity=2)
-    queryset = MaskingRule.objects.filter(id__in=[rule.id for rule in rules])
-
-    request = factory.post("/admin/")
-    request.user = user
-    add_messages_to_request(request)
-
-    admin.mark_rules_for_application(request, queryset)
-
-    assert any("No enabled rules selected" in str(msg) for msg in get_messages(request))
 
 
 # Integration behavior tests
@@ -339,7 +320,7 @@ def test_view_only_staff_cannot_run_actions_that_change_rules():
     request = RequestFactory().get("/admin/")
     request.user = User.objects.get(pk=viewer.pk)  # reload to clear the permission cache
 
-    assert set(admin.get_actions(request)) == {"mark_rules_for_application"}
+    assert admin.get_actions(request) == {}
 
 
 @pytest.mark.django_db
@@ -386,23 +367,3 @@ def test_preset_export_round_trips_through_anon_load_yaml(admin_setup, tmp_path)
     yaml_file.write_bytes(response.content)
     call_command("anon_load_yaml", str(yaml_file), "--preset-name", "reloaded", stdout=StringIO())
     assert MaskingRule.objects.get(column_name="email").function_expr == "anon.partial({col}, 1, '***', 1)"
-
-
-@pytest.mark.django_db
-def test_activate_preset_deactivates_the_others(admin_setup):
-    from django_postgres_anon.admin import MaskingPresetAdmin
-    from django_postgres_anon.models import MaskingPreset
-
-    factory, _admin, user = admin_setup
-    old = MaskingPreset.objects.create(name="old", is_active=True)
-    new = MaskingPreset.objects.create(name="new")
-    request = factory.post("/admin/")
-    request.user = user
-    add_messages_to_request(request)
-
-    MaskingPresetAdmin(MaskingPreset, AdminSite()).activate_preset(request, MaskingPreset.objects.filter(pk=new.pk))
-
-    old.refresh_from_db()
-    new.refresh_from_db()
-    assert new.is_active
-    assert not old.is_active

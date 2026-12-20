@@ -30,14 +30,13 @@ class MaskingRuleAdmin(admin.ModelAdmin):
     """
 
     list_display = ("table_name", "column_name", "function_expr", "enabled_status", "applied_status", "created_at")
-    list_filter = ("enabled", "depends_on_unique", "performance_heavy", "table_name")
+    list_filter = ("enabled", "table_name")
     search_fields = ("table_name", "column_name", "function_expr")
     readonly_fields = ("applied_at", "created_at", "updated_at")
     actions = (
         "enable_selected_rules",
         "disable_selected_rules",
         "apply_rules_to_database",
-        "mark_rules_for_application",
     )
 
     fieldsets = (
@@ -52,7 +51,7 @@ class MaskingRuleAdmin(admin.ModelAdmin):
         (
             "Metadata",
             {
-                "fields": ("notes", "depends_on_unique", "performance_heavy"),
+                "fields": ("notes",),
                 "description": "Additional metadata about the rule for better management.",
             },
         ),
@@ -155,25 +154,6 @@ class MaskingRuleAdmin(admin.ModelAdmin):
             error_message=errors[0] if errors else "",
         )
 
-    @admin.action(description="Check rules ready for database application")
-    def mark_rules_for_application(self, request: HttpRequest, queryset: QuerySet) -> None:
-        enabled_count = queryset.filter(enabled=True).count()
-        total_count = queryset.count()
-
-        if enabled_count == 0:
-            self.message_user(
-                request,
-                "❌ No enabled rules selected. Please enable rules first, then use the 'Apply selected rules to database' action.",
-                level=messages.WARNING,
-            )
-        else:
-            self.message_user(
-                request,
-                f"Info: {enabled_count} of {total_count} selected rules are enabled and ready for application. "
-                f"Use the 'Apply selected rules to database' action or run 'python manage.py anon_apply'.",
-                level=messages.INFO,
-            )
-
 
 @admin.register(MaskedRole)
 class MaskedRoleAdmin(admin.ModelAdmin):
@@ -184,11 +164,11 @@ class MaskedRoleAdmin(admin.ModelAdmin):
 
 @admin.register(MaskingPreset)
 class MaskingPresetAdmin(admin.ModelAdmin):
-    list_display = ("name", "preset_type", "rules_count", "is_active", "created_at")
-    list_filter = ("preset_type", "is_active")
+    list_display = ("name", "preset_type", "rules_count", "created_at")
+    list_filter = ("preset_type",)
     filter_horizontal = ("rules",)
     readonly_fields = ("created_at",)
-    actions = ("export_preset_yaml", "activate_preset")
+    actions = ("export_preset_yaml",)
 
     @admin.display(description="Rules")
     def rules_count(self, obj: MaskingPreset) -> int:
@@ -202,14 +182,6 @@ class MaskingPresetAdmin(admin.ModelAdmin):
         preset = queryset.first()
         yaml_content = self._generate_preset_yaml(preset)
         return self._create_yaml_response(yaml_content, preset.name)
-
-    @admin.action(description="Activate preset (deactivates others)", permissions=["change"])
-    def activate_preset(self, request: HttpRequest, queryset: QuerySet) -> None:
-        if not self._require_single_selection(request, queryset, "activate"):
-            return
-
-        preset = self._activate_single_preset(queryset.first())
-        self.message_user(request, f"Activated preset: {preset.name}")
 
     def _require_single_selection(self, request: HttpRequest, queryset: QuerySet, action: str) -> bool:
         """Validate that exactly one preset is selected for the given action"""
@@ -231,8 +203,6 @@ class MaskingPresetAdmin(admin.ModelAdmin):
             "function": rule.function_expr,
             "enabled": rule.enabled,
             "notes": rule.notes,
-            "depends_on_unique": rule.depends_on_unique,
-            "performance_heavy": rule.performance_heavy,
         }
 
     def _create_yaml_response(self, yaml_content: str, filename: str) -> HttpResponse:
@@ -240,16 +210,6 @@ class MaskingPresetAdmin(admin.ModelAdmin):
         response = HttpResponse(yaml_content, content_type="application/x-yaml")
         response["Content-Disposition"] = f'attachment; filename="{filename}.yaml"'
         return response
-
-    def _activate_single_preset(self, preset: MaskingPreset) -> MaskingPreset:
-        """Activate a single preset and deactivate all others"""
-        # Deactivate all presets first
-        MaskingPreset.objects.update(is_active=False)
-
-        # Activate selected preset
-        preset.is_active = True
-        preset.save()
-        return preset
 
 
 @admin.register(MaskingLog)

@@ -7,14 +7,12 @@
   function: anon.random_number_with_format('###-##-####')
   enabled: true
   notes: "Patient Social Security Number"
-  depends_on_unique: true
 
 - table: patients
   column: medical_record_number
   function: anon.random_string(10)
   enabled: true
   notes: "Medical Record Number (MRN)"
-  depends_on_unique: true
 
 - table: patients
   column: first_name
@@ -66,7 +64,6 @@
   column: policy_number
   function: anon.random_string(12)
   enabled: true
-  depends_on_unique: true
 
 - table: insurance
   column: group_number
@@ -77,7 +74,6 @@
   column: subscriber_id
   function: anon.random_string(10)
   enabled: true
-  depends_on_unique: true
 
 # Medical Records
 - table: medical_records
@@ -102,7 +98,6 @@
   column: prescription_number
   function: anon.random_string(10)
   enabled: true
-  depends_on_unique: true
 
 - table: prescriptions
   column: pharmacy_notes
@@ -115,7 +110,6 @@
   function: anon.noise({col}, 0.05)
   enabled: false
   notes: "Adds 5% noise to numeric lab values - review clinical impact"
-  performance_heavy: true
 
 - table: lab_results
   column: reference_range
@@ -140,27 +134,23 @@
   function: anon.random_number_with_format('##########')
   enabled: true
   notes: "National Provider Identifier"
-  depends_on_unique: true
 
 - table: providers
   column: dea_number
   function: anon.random_string(9)
   enabled: true
   notes: "DEA registration number"
-  depends_on_unique: true
 
 - table: providers
   column: license_number
   function: anon.random_string(8)
   enabled: true
-  depends_on_unique: true
 
 # Billing Information
 - table: billing
   column: patient_account_number
   function: anon.random_string(12)
   enabled: true
-  depends_on_unique: true
 
 - table: billing
   column: billing_address
@@ -171,7 +161,6 @@
   column: guarantor_ssn
   function: anon.random_number_with_format('###-##-####')
   enabled: true
-  depends_on_unique: true
 
 # Emergency Contacts
 - table: emergency_contacts
