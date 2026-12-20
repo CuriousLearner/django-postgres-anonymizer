@@ -88,7 +88,7 @@ Get a configuration setting value with environment variable support.
    validate = get_anon_setting('VALIDATE_FUNCTIONS')
 
 Available settings: ``ENABLED``, ``MASKED_GROUPS``, ``DEFAULT_MASKED_ROLE``,
-``ANONYMIZED_DATA_ROLE``, ``VALIDATE_FUNCTIONS``, ``ALLOW_CUSTOM_FUNCTIONS``, ``ENABLE_LOGGING``
+``VALIDATE_FUNCTIONS``, ``ALLOW_CUSTOM_FUNCTIONS``, ``ENABLE_LOGGING``
 
 See :doc:`settings` for details.
 

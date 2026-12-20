@@ -27,7 +27,7 @@ def anonymized_data(role_name: str | None = None, auto_create: bool = True) -> G
     block exits returns real data.
 
     Args:
-        role_name: Name of the masked role to use. Defaults to the ANONYMIZED_DATA_ROLE setting.
+        role_name: Name of the masked role to use. Defaults to the DEFAULT_MASKED_ROLE setting.
         auto_create: Whether to create and set up the role if it isn't ready for masking yet.
 
     Example:
@@ -42,7 +42,7 @@ def anonymized_data(role_name: str | None = None, auto_create: bool = True) -> G
             masking and cannot be created. The block never runs with real data in that case.
     """
     with transaction.atomic(), _refuse_other_databases():
-        previous_role = switch_to_role(role_name or get_anon_setting("ANONYMIZED_DATA_ROLE"), auto_create=auto_create)
+        previous_role = switch_to_role(role_name or get_anon_setting("DEFAULT_MASKED_ROLE"), auto_create=auto_create)
         try:
             yield
         finally:

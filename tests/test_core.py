@@ -216,7 +216,6 @@ class TestAnonConfiguration:
         [
             "default_masked_role",
             "masked_groups",
-            "anonymized_data_role",
             "enabled",
             "validate_functions",
             "allow_custom_functions",
@@ -234,7 +233,6 @@ class TestAnonConfiguration:
         [
             "default_masked_role",
             "masked_groups",
-            "anonymized_data_role",
             "enabled",
             "validate_functions",
             "allow_custom_functions",

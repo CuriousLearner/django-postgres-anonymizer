@@ -330,7 +330,6 @@ def test_configuration_system_provides_reasonable_defaults():
     essential_properties = [
         "default_masked_role",
         "masked_groups",
-        "anonymized_data_role",
         "enabled",
         "validate_functions",
         "allow_custom_functions",

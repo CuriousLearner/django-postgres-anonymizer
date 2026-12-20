@@ -109,7 +109,6 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 POSTGRES_ANON = {
     "DEFAULT_MASKED_ROLE": "test_masked_reader",
     "MASKED_GROUPS": ["view_masked_data"],
-    "ANONYMIZED_DATA_ROLE": "test_masked_reader",
     "ENABLED": True,
     "VALIDATE_FUNCTIONS": True,
     "ALLOW_CUSTOM_FUNCTIONS": False,

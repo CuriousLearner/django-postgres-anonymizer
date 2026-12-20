@@ -17,7 +17,7 @@ def use_anonymized_data(role_name: str | None = None, auto_create: bool = True):
     ensuring all database queries within the function see anonymized data.
 
     Args:
-        role_name: Name of the masked role to use. Defaults to the ANONYMIZED_DATA_ROLE setting.
+        role_name: Name of the masked role to use. Defaults to the DEFAULT_MASKED_ROLE setting.
         auto_create: Whether to automatically create the role if it doesn't exist.
 
     Example:
