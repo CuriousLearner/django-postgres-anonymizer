@@ -11,6 +11,9 @@ Unreleased
 
 **Fixed**
 
+* A rule on a partitioned table, or on a table that other tables inherit from, masks every partition and
+  child table. Only the parent was labeled, so ``anon_dump`` and queries on a partition returned real data.
+  Disabling the rule and ``anon_drop --table`` remove those labels again
 * ``anon_status`` lists each table once. A table with several enabled rules was listed once per rule
 * ``anon_drop`` no longer ends its summary with "Nothing to remove" after a dry run that listed the labels
   it would remove, or after removing the extension

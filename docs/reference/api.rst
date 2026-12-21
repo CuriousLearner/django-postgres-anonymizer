@@ -153,6 +153,9 @@ Options:
 
 Creates masking labels based on your ``MaskingRule`` configurations.
 
+A rule on a partitioned table, or on a table that other tables inherit from, also labels every partition
+and child table. A partition added later is labeled the next time the command runs.
+
 anon_status
 ~~~~~~~~~~~
 

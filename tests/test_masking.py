@@ -516,6 +516,58 @@ def test_disabling_an_applied_rule_removes_its_label(email_rule):
     assert column_label("people", "email") is None
 
 
+CHILD_TABLES = {
+    # Two levels of partitions: the leaf `visits_eu_1` holds the row
+    "partitions": (
+        "CREATE TABLE visits (id int, region text, ssn text) PARTITION BY LIST (region)",
+        "CREATE TABLE visits_eu PARTITION OF visits FOR VALUES IN ('eu') PARTITION BY RANGE (id)",
+        "CREATE TABLE visits_eu_1 PARTITION OF visits_eu FOR VALUES FROM (0) TO (100)",
+    ),
+    "inheritance": (
+        "CREATE TABLE visits (id int, region text, ssn text)",
+        "CREATE TABLE visits_eu_1 (notes text) INHERITS (visits)",
+    ),
+}
+
+
+@pytest.fixture(params=CHILD_TABLES)
+def child_table_rule(request, db):
+    """An applied rule on `visits.ssn`, whose only row is stored in the child table `visits_eu_1`"""
+    with connection.cursor() as cursor:
+        for statement in CHILD_TABLES[request.param]:
+            cursor.execute(statement)
+        cursor.execute("INSERT INTO visits_eu_1 (id, region, ssn) VALUES (1, 'eu', 'REAL-SSN')")
+    rule = MaskingRule.objects.create(table_name="visits", column_name="ssn", function_expr="anon.random_string(8)")
+    _applied, errors = apply_rules([rule])
+    assert errors == []
+    return rule
+
+
+def test_rule_on_a_parent_table_masks_its_child_tables(child_table_rule):
+    """pg_dump and queries on a partition read the partition's own label, not its parent's"""
+    with anonymized_data(), connection.cursor() as cursor:
+        cursor.execute("SELECT ssn FROM visits_eu_1")
+        masked = cursor.fetchone()[0]
+
+    assert masked is not None
+    assert masked != "REAL-SSN"
+
+
+def test_disabling_a_rule_removes_the_labels_of_child_tables(child_table_rule):
+    child_table_rule.enabled = False
+    child_table_rule.save()
+
+    assert column_label("visits", "ssn") is None
+    assert column_label("visits_eu_1", "ssn") is None
+
+
+def test_anon_drop_table_removes_the_labels_of_child_tables(child_table_rule):
+    call_command("anon_drop", "--table", "visits", stdout=StringIO())
+
+    assert column_label("visits", "ssn") is None
+    assert column_label("visits_eu_1", "ssn") is None
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [("function_expr", "anon.partial({col}, 1, '***', 1)"), ("column_name", "card"), ("table_name", "auth_user")],

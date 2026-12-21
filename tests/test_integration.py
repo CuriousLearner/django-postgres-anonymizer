@@ -19,8 +19,8 @@ from django.http import HttpRequest
 from django_postgres_anon.middleware import AnonRoleMiddleware
 from django_postgres_anon.models import MaskingLog, MaskingPreset, MaskingRule
 from django_postgres_anon.utils import (
-    generate_remove_anonymization_sql,
     get_table_columns,
+    label_column,
     validate_anon_extension,
     validate_function_syntax,
 )
@@ -163,7 +163,7 @@ def test_backup_and_restore_workflow(clean_database, test_user, tmp_path):
     finally:
         # The dump applies the rule; remove its label so later tests see auth_user unmasked
         with connection.cursor() as cursor:
-            cursor.execute(generate_remove_anonymization_sql("auth_user", "email"))
+            label_column(cursor, "auth_user", "email")
 
     content = dump_file.read_text()
     assert "CREATE TABLE" in content

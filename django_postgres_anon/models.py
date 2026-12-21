@@ -7,7 +7,7 @@ from django.dispatch import receiver
 from django.utils import timezone
 
 from django_postgres_anon.config import get_anon_setting
-from django_postgres_anon.utils import generate_remove_anonymization_sql, quote_ident, validate_function_syntax
+from django_postgres_anon.utils import label_column, quote_ident, validate_function_syntax
 
 
 class MaskingRule(models.Model):
@@ -161,7 +161,7 @@ def handle_rule_disabled(sender, instance, created, **kwargs):
     try:
         # Savepoint: a failed statement must not abort the transaction the rule is saved in
         with transaction.atomic(), connection.cursor() as cursor:
-            cursor.execute(generate_remove_anonymization_sql(instance.table_name, instance.column_name))
+            label_column(cursor, instance.table_name, instance.column_name)
         logger.info("Removed security label for disabled rule %s", instance)
     except DatabaseError as e:
         # Don't break the save; the table or column may no longer exist

@@ -3,12 +3,7 @@ from django.db import connection, transaction
 from django.db.models import Count
 
 from django_postgres_anon.models import MaskedRole, MaskingPreset, MaskingRule
-from django_postgres_anon.utils import (
-    _table_ref,
-    create_operation_log,
-    generate_remove_anonymization_sql,
-    validate_anon_extension,
-)
+from django_postgres_anon.utils import _table_ref, create_operation_log, label_column, validate_anon_extension
 
 
 class Command(BaseCommand):
@@ -122,14 +117,12 @@ class Command(BaseCommand):
                 # Remove labels
                 for table_name, column_name in table_column_pairs:
                     try:
-                        sql = generate_remove_anonymization_sql(table_name, column_name)
-
                         if options["dry_run"]:
                             self.stdout.write(f"Would remove: {table_name}.{column_name}")
                         else:
                             # Savepoint: one failed removal must not abort the caller's transaction
                             with transaction.atomic():
-                                cursor.execute(sql)
+                                label_column(cursor, table_name, column_name)
                             removed_labels.append(f"{table_name}.{column_name}")
                             self.stdout.write(f"✅ Removed label: {table_name}.{column_name}")
 

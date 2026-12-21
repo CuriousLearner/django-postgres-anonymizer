@@ -200,19 +200,42 @@ def _column_ref(table_name: str, column_name: str) -> str:
     return f"{_table_ref(table_name)}.{quote_ident(column_name)}"
 
 
+def mask_label(rule) -> str:
+    """The anon label that masks a rule's column"""
+    return f"MASKED WITH FUNCTION {rule.get_rendered_function()}"
+
+
+def _label_sql(column_ref: str, label: str | None) -> str:
+    # The label is embedded in a string literal, so double any single quotes it contains
+    value = "NULL" if label is None else "'" + label.replace("'", "''") + "'"
+    return f"SECURITY LABEL FOR anon ON COLUMN {column_ref} IS {value}"
+
+
 def generate_anonymization_sql(rule):
     """Generate the SECURITY LABEL statement that masks a rule's column"""
-    # The expression is embedded in a string literal, so double any single quotes it contains
-    expression = rule.get_rendered_function().replace("'", "''")
-    return (
-        f"SECURITY LABEL FOR anon ON COLUMN {_column_ref(rule.table_name, rule.column_name)} "
-        f"IS 'MASKED WITH FUNCTION {expression}'"
+    return _label_sql(_column_ref(rule.table_name, rule.column_name), mask_label(rule))
+
+
+def label_column(cursor, table_name: str, column_name: str, label: str | None = None) -> None:
+    """Set a column's anon label, or remove it by default, on the table and on every table below it.
+
+    A partition or an inheritance child does not take its parent's label, and both pg_dump and
+    queries on the child read the child's own label, so each one is labeled too.
+    """
+    cursor.execute(
+        """
+        WITH RECURSIVE children AS (
+            SELECT inhrelid FROM pg_inherits WHERE inhparent = to_regclass(%s)
+            UNION ALL
+            SELECT i.inhrelid FROM pg_inherits i JOIN children c ON i.inhparent = c.inhrelid
+        )
+        SELECT inhrelid::regclass::text FROM children
+        """,
+        [_table_ref(table_name)],
     )
-
-
-def generate_remove_anonymization_sql(table_name, column_name):
-    """Generate the SECURITY LABEL statement that removes masking from a column"""
-    return f"SECURITY LABEL FOR anon ON COLUMN {_column_ref(table_name, column_name)} IS NULL"
+    # The table itself comes first, so a missing table still fails
+    for table in [_table_ref(table_name), *(row[0] for row in cursor.fetchall())]:
+        cursor.execute(_label_sql(f"{table}.{quote_ident(column_name)}", label))
 
 
 def apply_rules(rules) -> tuple[list, list[str]]:
@@ -229,7 +252,7 @@ def apply_rules(rules) -> tuple[list, list[str]]:
             continue
         try:
             with transaction.atomic(), connection.cursor() as cursor:
-                cursor.execute(generate_anonymization_sql(rule))
+                label_column(cursor, rule.table_name, rule.column_name, mask_label(rule))
                 rule.mark_applied()
         except DatabaseError as e:
             errors.append(f"{rule}: {e}")
