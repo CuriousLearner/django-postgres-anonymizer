@@ -1105,6 +1105,21 @@ def test_anon_drop_removes_exactly_the_masked_columns(email_rule):
     assert column_label("people", "email") is None
 
 
+def test_anon_drop_changes_nothing_when_the_extension_cannot_be_dropped(email_rule):
+    """The labels and rules go first, so a refused drop would leave every column unmasked behind an error"""
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE VIEW masked_emails AS SELECT anon.partial_email(email) AS email FROM people")
+
+    with pytest.raises(CommandError) as excinfo:
+        call_command("anon_drop", "--remove-extension", "--remove-data", "--confirm", stdout=StringIO())
+
+    assert "nothing was changed" in str(excinfo.value)
+    assert "view masked_emails depends on" in str(excinfo.value)
+    assert column_label("people", "email") is not None
+    assert MaskingRule.objects.filter(pk=email_rule.pk, applied_at__isnull=False).exists()
+    assert MaskingLog.objects.get(operation="drop").success is False
+
+
 def test_anon_drop_finds_labels_outside_the_public_schema(db):
     with connection.cursor() as cursor:
         cursor.execute("CREATE SCHEMA billing")
