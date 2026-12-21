@@ -881,6 +881,81 @@ def test_anon_init_initializes_an_installed_extension(email_rule):
         assert is_fake_email(read())
 
 
+def test_commands_report_masks_that_return_null_until_the_extension_is_initialized(email_rule, tmp_path):
+    """Without anon.init(), anon.fake_email() masks every value with NULL, which a NOT NULL column can't restore"""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT anon.reset()")  # as above
+    message = "people.email: anon.fake_email() needs the data that anon.init() loads"
+
+    out = StringIO()
+    with pytest.raises(CommandError, match="Validation failed with errors"):
+        call_command("anon_validate", stdout=out)
+    assert message in out.getvalue()
+
+    with pytest.raises(CommandError, match=re.escape(message)):
+        call_command("anon_dump", str(tmp_path / "dump.sql"), stdout=StringIO())
+    assert not (tmp_path / "dump.sql").exists()
+
+    out = StringIO()
+    call_command("anon_apply", stdout=out)
+    assert message in out.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("function_expr", "enabled", "reported"),
+    [
+        ("anon.pseudo_email({col})", True, True),  # returns NULL without the data
+        ("anon.seeded_email({col})", True, True),  # fails without the data
+        ("anon.lorem_ipsum()", True, True),
+        ("anon.pseudo_xor({col})", True, False),  # needs no data
+        ("anon.seeded_street_name({col})", True, False),
+        ("anon.fake_email_for_staff()", True, False),  # a function of the project's own
+        ("anon.fake_email()", False, False),  # a disabled rule masks nothing
+    ],
+)
+def test_only_enabled_rules_whose_mask_needs_the_fake_data_are_reported(email_rule, function_expr, enabled, reported):
+    email_rule.function_expr = function_expr
+    email_rule.enabled = enabled
+    email_rule.save()
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT anon.reset()")
+    out = StringIO()
+
+    if reported:
+        with pytest.raises(CommandError, match="Validation failed with errors"):
+            call_command("anon_validate", stdout=out)
+    else:
+        call_command("anon_validate", stdout=out)
+
+    assert ("needs the data that anon.init() loads" in out.getvalue()) == reported
+
+
+def test_admin_apply_action_warns_about_masks_that_need_the_fake_data(email_rule, admin_user):
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT anon.reset()")
+    request = RequestFactory().post("/")
+    request.user = admin_user
+    request.session = {}
+    request._messages = FallbackStorage(request)
+
+    MaskingRuleAdmin(MaskingRule, None).apply_rules_to_database(request, MaskingRule.objects.all())
+
+    assert any("needs the data that anon.init() loads" in str(message) for message in request._messages)
+
+
+def test_masks_that_need_no_fake_data_pass_validation_before_initialization(email_rule):
+    email_rule.function_expr = "anon.random_string(8)"
+    email_rule.save()
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT anon.reset()")
+    out = StringIO()
+
+    call_command("anon_validate", stdout=out)
+    call_command("anon_apply", stdout=out)
+
+    assert "anon.init()" not in out.getvalue()
+
+
 def masked_column_count():
     out = StringIO()
     call_command("anon_status", stdout=out)

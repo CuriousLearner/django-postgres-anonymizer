@@ -193,6 +193,9 @@ Checks:
 * PostgreSQL Anonymizer extension is installed
 * Each rule's table and column exist
 * Each rule's function syntax is valid (when ``VALIDATE_FUNCTIONS`` is enabled)
+* No enabled rule uses a mask that needs the data ``anon.init()`` loads while it has not run. Without that
+  data, masks such as ``anon.fake_email()``, ``anon.pseudo_email()`` and ``anon.lorem_ipsum()`` return NULL,
+  and masks such as ``anon.seeded_email()`` fail
 * Each applied rule's column still carries the rule's mask, in the rule's table and in its partitions and
   child tables. A migration that drops and recreates a column removes its mask, and a partition created
   since the rule was applied has none

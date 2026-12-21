@@ -31,6 +31,11 @@ Unreleased
 
 **Fixed**
 
+* ``anon_validate`` fails, ``anon_dump`` refuses to run, and ``anon_apply`` and the admin's apply action warn
+  when a rule uses a mask that needs the data ``anon.init()`` loads, in a database where it has not run.
+  Masks such as ``anon.fake_email()``, ``anon.pseudo_email()`` and ``anon.lorem_ipsum()`` return NULL until
+  it has, and masks such as ``anon.seeded_email()`` fail, while every command reported success and the dump
+  could not be restored into ``NOT NULL`` columns
 * A rule whose column is no longer masked is not reported as applied. ``anon_validate`` fails for it, the
   admin shows it as not masked, and ``anon_drop`` clears the applied status of the rules it unmasks. After
   ``anon_drop --table``, or a migration that recreated the column, the admin showed the rule as applied

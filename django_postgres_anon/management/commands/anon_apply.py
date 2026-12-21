@@ -7,6 +7,7 @@ from django_postgres_anon.utils import (
     create_operation_log,
     generate_anonymization_sql,
     label_targets,
+    uninitialized_mask_messages,
     validate_anon_extension,
 )
 
@@ -59,6 +60,8 @@ class Command(BaseCommand):
         )
 
         self.stdout.write(self.style.SUCCESS(f"Applied {len(applied)} masking rules"))
+        for message in uninitialized_mask_messages(applied):
+            self.stdout.write(self.style.WARNING(message))
         if errors:
             self.stdout.write(self.style.ERROR(f"{len(errors)} errors occurred"))
             for error in errors:

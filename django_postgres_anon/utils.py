@@ -1,4 +1,5 @@
 import logging
+import re
 
 from django.db import DatabaseError, connection, transaction
 
@@ -282,6 +283,28 @@ def column_labels(table_name: str, column_name: str) -> list[str | None]:
             [targets, column_name],
         )
         return [row[0] for row in cursor.fetchall()]
+
+
+# The masks that read the data anon.init() loads. Without it the fake and pseudo ones return NULL and
+# the seeded ones fail. Other functions with these prefixes need no data: anon.pseudo_xor(), custom ones
+_MASKS_NEEDING_INIT = re.compile(
+    r"\banon\.((fake|pseudo|seeded)_(address|city|company|country|email|first_name|iban|last_name|postcode|siret)"
+    r"|lorem_ipsum)\b"
+)
+
+
+def uninitialized_mask_messages(rules) -> list[str]:
+    """One message per rule whose mask needs the data anon.init() loads, when it has not run in this database"""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT anon.is_initialized()")
+        if cursor.fetchone()[0]:
+            return []
+    return [
+        f"{rule}: {rule.function_expr} needs the data that anon.init() loads, and returns NULL or fails "
+        "without it. As a database superuser, run 'python manage.py anon_init'"
+        for rule in rules
+        if _MASKS_NEEDING_INIT.search(rule.function_expr)
+    ]
 
 
 def apply_rules(rules) -> tuple[list, list[str]]:
