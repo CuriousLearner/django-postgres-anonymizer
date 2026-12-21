@@ -117,6 +117,13 @@ class Command(BaseCommand):
                     self.stdout.write("    🔧 Disabled rule for non-existent column")
             else:
                 self.stdout.write("    ✅ Table and column exist")
+                if rule.applied_at and not rule.is_masked():
+                    error = (
+                        f"{rule} is marked as applied but is not masked with its function. Run anon_apply. "
+                        "If this stays, another rule or a label set by hand masks the column"
+                    )
+                    errors.append(error)
+                    self.stdout.write(f"    ❌ {error}")
 
         # Validate function syntax if enabled
         if get_anon_setting("VALIDATE_FUNCTIONS"):

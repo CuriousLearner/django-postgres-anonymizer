@@ -697,6 +697,115 @@ def test_editing_notes_keeps_a_rule_applied(email_rule):
     assert email_rule.applied_at is not None
 
 
+def recreate_email_column():
+    """Like a migration that drops a column and adds it back: the new column has no label"""
+    with connection.cursor() as cursor:
+        cursor.execute("ALTER TABLE people DROP COLUMN email")
+        cursor.execute("ALTER TABLE people ADD COLUMN email text")
+
+
+def test_admin_shows_an_applied_rule_as_not_masked_once_its_label_is_gone(email_rule):
+    rule_admin = MaskingRuleAdmin(MaskingRule, None)
+    assert "✅ Applied" in rule_admin.applied_status(email_rule)
+
+    recreate_email_column()
+
+    assert "Not masked" in rule_admin.applied_status(email_rule)
+
+
+def test_admin_shows_the_error_when_it_cannot_check_a_rule(db):
+    """The admin's database user may not be allowed into a rule's schema"""
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE SCHEMA billing")
+        cursor.execute("CREATE TABLE billing.customers (ssn text)")
+    rule = MaskingRule.objects.create(
+        table_name="billing.customers", column_name="ssn", function_expr="anon.random_string(9)"
+    )
+    assert apply_rules([rule]) == ([rule], [])
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE ROLE test_web_user")
+        cursor.execute(f"GRANT SELECT ON {MaskingRule._meta.db_table} TO test_web_user")
+        cursor.execute("SET LOCAL SESSION AUTHORIZATION test_web_user")  # LOCAL: undone with the test's transaction
+
+    status = MaskingRuleAdmin(MaskingRule, None).applied_status(rule)
+
+    assert "permission denied for schema billing" in status
+    assert MaskingRule.objects.count() == 1  # the failed check left the transaction usable
+
+
+def test_column_masked_with_another_function_is_not_masked_by_the_rule(email_rule):
+    assert email_rule.is_masked()
+    with connection.cursor() as cursor:
+        cursor.execute("SECURITY LABEL FOR anon ON COLUMN people.email IS 'MASKED WITH FUNCTION anon.random_string(5)'")
+
+    assert not email_rule.is_masked()
+    assert "Not masked with this rule" in MaskingRuleAdmin(MaskingRule, None).applied_status(email_rule)
+
+
+def test_anon_drop_on_a_child_table_marks_the_parent_rule_as_not_applied(child_table_rule):
+    """A masked role reads real values from a partition that has no label, whatever its parent's label says"""
+    assert child_table_rule.is_masked()
+
+    call_command("anon_drop", "--table", child_table_rule.leaf, stdout=StringIO())
+
+    assert not child_table_rule.is_masked()
+    child_table_rule.refresh_from_db()
+    assert child_table_rule.applied_at is None
+
+
+def test_rule_is_not_masked_while_a_new_child_table_has_no_label(child_table_rule):
+    partitioned = child_table_rule.leaf.startswith("archive")
+    new_child = "PARTITION OF visits FOR VALUES IN ('us')" if partitioned else "() INHERITS (visits)"
+    with connection.cursor() as cursor:
+        cursor.execute(f"CREATE TABLE visits_new {new_child}")
+
+    assert not child_table_rule.is_masked()
+    with pytest.raises(CommandError, match="Validation failed with errors"):
+        call_command("anon_validate", stdout=StringIO())
+
+    assert apply_rules([child_table_rule]) == ([child_table_rule], [])
+    assert child_table_rule.is_masked()
+
+
+def test_anon_validate_fails_for_an_applied_rule_whose_label_is_gone(email_rule):
+    call_command("anon_validate", stdout=StringIO())  # passes while the column is masked
+    recreate_email_column()
+    out = StringIO()
+
+    with pytest.raises(CommandError, match="Validation failed with errors"):
+        call_command("anon_validate", stdout=out)
+
+    assert "people.email is marked as applied but is not masked" in out.getvalue()
+
+
+def test_anon_drop_marks_only_the_rules_it_unmasks_as_not_applied(email_rule):
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE TABLE pets (name text)")
+    pet_rule = MaskingRule.objects.create(table_name="pets", column_name="name", function_expr="anon.random_string(4)")
+    assert apply_rules([pet_rule]) == ([pet_rule], [])
+
+    call_command("anon_drop", "--table", "people", stdout=StringIO())
+
+    email_rule.refresh_from_db()
+    pet_rule.refresh_from_db()
+    assert email_rule.applied_at is None
+    assert pet_rule.applied_at is not None
+
+
+def test_anon_drop_keeps_reporting_a_mask_that_was_lost_earlier(email_rule):
+    """Resetting the rule would make anon_validate pass for a column that is still unmasked"""
+    recreate_email_column()
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE TABLE pets (name text)")
+
+    call_command("anon_drop", "--table", "pets", stdout=StringIO())
+
+    email_rule.refresh_from_db()
+    assert email_rule.applied_at is not None
+    with pytest.raises(CommandError, match="Validation failed with errors"):
+        call_command("anon_validate", stdout=StringIO())
+
+
 def test_validate_fix_keeps_valid_schema_qualified_rules(db):
     """--fix must not disable (and so unmask) a rule whose table lives in another schema"""
     with connection.cursor() as cursor:

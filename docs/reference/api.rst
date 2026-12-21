@@ -193,6 +193,9 @@ Checks:
 * PostgreSQL Anonymizer extension is installed
 * Each rule's table and column exist
 * Each rule's function syntax is valid (when ``VALIDATE_FUNCTIONS`` is enabled)
+* Each applied rule's column still carries the rule's mask, in the rule's table and in its partitions and
+  child tables. A migration that drops and recreates a column removes its mask, and a partition created
+  since the rule was applied has none
 
 anon_dump
 ~~~~~~~~~

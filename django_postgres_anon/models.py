@@ -8,8 +8,10 @@ from django.utils import timezone
 
 from django_postgres_anon.config import get_anon_setting
 from django_postgres_anon.utils import (
+    column_labels,
     generate_remove_anonymization_sql,
     label_targets,
+    mask_label,
     quote_ident,
     validate_function_syntax,
 )
@@ -56,6 +58,15 @@ class MaskingRule(models.Model):
         """Mark rule as applied"""
         self.applied_at = timezone.now()
         self.save(update_fields=["applied_at"])
+
+    def is_masked(self) -> bool:
+        """Whether the column carries this rule's label right now, in this table and in the tables below it.
+
+        applied_at only records the last apply: the label goes with a column that is dropped and
+        recreated, a partition added since has none, and a label can be removed or replaced outside
+        this app.
+        """
+        return all(label == mask_label(self) for label in column_labels(self.table_name, self.column_name))
 
 
 class MaskedRole(models.Model):

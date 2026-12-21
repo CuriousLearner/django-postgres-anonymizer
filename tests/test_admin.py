@@ -54,18 +54,9 @@ def test_admin_shows_correct_status_for_disabled_rules(admin_setup):
 
 @pytest.mark.django_db
 def test_admin_shows_applied_status_for_active_rules(admin_setup):
-    """Admin should distinguish between applied and ready-to-apply rules"""
+    """An enabled rule that was never applied is ready to apply; test_masking.py covers applied rules"""
     _factory, admin, _user = admin_setup
 
-    # Applied rule
-    applied_rule = baker.make(MaskingRule, enabled=True)
-    applied_rule.mark_applied()
-    applied_display = admin.applied_status(applied_rule)
-
-    assert "✅ Applied" in applied_display
-    assert "blue" in applied_display
-
-    # Ready to apply rule
     ready_rule = baker.make(MaskingRule, enabled=True)
     ready_display = admin.applied_status(ready_rule)
 
