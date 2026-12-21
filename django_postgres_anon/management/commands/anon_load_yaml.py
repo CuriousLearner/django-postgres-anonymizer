@@ -1,4 +1,3 @@
-import logging
 import os
 from pathlib import Path
 
@@ -10,8 +9,6 @@ from django_postgres_anon import get_preset_path
 from django_postgres_anon.config import get_anon_setting
 from django_postgres_anon.models import MaskingPreset, MaskingRule
 from django_postgres_anon.utils import create_operation_log, validate_function_syntax
-
-logger = logging.getLogger(__name__)
 
 
 class Command(BaseCommand):

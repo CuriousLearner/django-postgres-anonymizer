@@ -1,14 +1,11 @@
 """Decorators for dynamic anonymization role switching"""
 
 import functools
-import logging
 from collections.abc import Callable
 
 from django.http import HttpRequest
 
 from django_postgres_anon.context_managers import anonymized_data, mask_lazy_response
-
-logger = logging.getLogger(__name__)
 
 
 def use_anonymized_data(role_name: str | None = None, auto_create: bool = True):

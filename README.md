@@ -44,6 +44,10 @@ pip install django-postgres-anonymizer
 ```python
 # settings.py
 INSTALLED_APPS = ["django_postgres_anon"]
+MIDDLEWARE = [
+    # ... other middleware, including AuthenticationMiddleware
+    "django_postgres_anon.middleware.AnonRoleMiddleware",  # after AuthenticationMiddleware
+]
 POSTGRES_ANON = {
     "ENABLED": True,
     "MASKED_GROUPS": ["analysts", "qa_team"],
@@ -97,7 +101,7 @@ Users in masked groups can't write, so views that save data fail for them. Logou
 - **[Configuration](https://django-postgres-anonymizer.readthedocs.io/en/latest/reference/settings.html)** - 12-factor compliant settings
 - **[User Guides](https://django-postgres-anonymizer.readthedocs.io/en/latest/guides/usage-patterns.html)** - Middleware, context managers, decorators
 - **[Examples](https://django-postgres-anonymizer.readthedocs.io/en/latest/examples/django-auth.html)** - Real-world use cases
-- **[API Reference](https://django-postgres-anonymizer.readthedocs.io/en/latest/reference/settings.html)** - Complete API documentation
+- **[API Reference](https://django-postgres-anonymizer.readthedocs.io/en/latest/reference/api.html)** - Complete API documentation
 
 ## 🎯 Real-World Use Cases
 

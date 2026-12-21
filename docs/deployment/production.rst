@@ -48,6 +48,9 @@ user, run this once per database as a superuser instead:
 
 .. code-block:: sql
 
+   CREATE EXTENSION IF NOT EXISTS anon;
+   -- Loads the data behind anon.fake_*(); without it those masks return NULL
+   SELECT anon.init();
    ALTER DATABASE myapp SET anon.transparent_dynamic_masking = on;
    CREATE ROLE masked_reader;
    SECURITY LABEL FOR anon ON ROLE masked_reader IS 'MASKED';
@@ -83,7 +86,7 @@ Safe Deployment Steps
       # Run migrations first
       python manage.py migrate
 
-      # Then apply new anonymization rules (if any)
+      # Then apply the rules again: a column that a migration drops and recreates loses its mask
       python manage.py anon_apply
 
 4. **Verify Anonymization**:
@@ -206,6 +209,7 @@ Common Issues
       with connection.cursor() as cursor:
           cursor.execute('SELECT rolname FROM pg_roles WHERE rolname = %s', ['masked_reader'])
           print('Role exists:', bool(cursor.fetchone()))
+      "
 
 2. **Permission Errors**:
 
@@ -223,6 +227,7 @@ Common Issues
       from django_postgres_anon.config import get_anon_setting
       print(f'Enabled: {get_anon_setting(\"ENABLED\")}')
       print(f'Groups: {get_anon_setting(\"MASKED_GROUPS\")}')
+      "
 
 Emergency Procedures
 ~~~~~~~~~~~~~~~~~~~~

@@ -1,5 +1,6 @@
 from django.core.management.base import BaseCommand
 from django.db import connection
+from django.db.models import Count
 
 from django_postgres_anon.models import MaskedRole, MaskingLog, MaskingRule
 
@@ -67,11 +68,10 @@ class Command(BaseCommand):
 
         # Show tables with rules
         self.stdout.write("\n=== Tables with Rules ===")
-        tables = MaskingRule.objects.filter(enabled=True).values("table_name").distinct()
-        for table in tables:
+        tables = MaskingRule.objects.filter(enabled=True).values("table_name").annotate(rule_count=Count("id"))
+        for table in tables.order_by("table_name"):
             table_name = table["table_name"]
-            rule_count = MaskingRule.objects.filter(table_name=table_name, enabled=True).count()
-            self.stdout.write(f"  {table_name}: {rule_count} rules")
+            self.stdout.write(f"  {table_name}: {table['rule_count']} rules")
 
             # Show detailed rules in verbose mode
             if options["verbosity"] >= 2:

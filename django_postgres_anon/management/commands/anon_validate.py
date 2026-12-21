@@ -1,5 +1,3 @@
-import logging
-
 from django.core.management.base import BaseCommand, CommandError
 
 from django_postgres_anon.config import get_anon_setting
@@ -11,8 +9,6 @@ from django_postgres_anon.utils import (
     validate_anon_extension,
     validate_function_syntax,
 )
-
-logger = logging.getLogger(__name__)
 
 
 class Command(BaseCommand):
@@ -57,9 +53,14 @@ class Command(BaseCommand):
                 validation_errors.extend(rule_errors)
 
             # 4. Summary
-            self._print_summary(validation_errors, validation_warnings, fixes_applied, options)
+            self._print_summary(validation_errors, validation_warnings, fixes_applied)
 
             # Log the validation
+            failure = None
+            if validation_errors:
+                failure = "Validation failed with errors"
+            elif options["strict"] and validation_warnings:
+                failure = "Validation failed in strict mode due to warnings"
             create_operation_log(
                 operation="validate",
                 details={
@@ -70,12 +71,17 @@ class Command(BaseCommand):
                     "fixes_applied": len(fixes_applied),
                     "strict_mode": options["strict"],
                 },
-                success=len(validation_errors) == 0 and (not options["strict"] or len(validation_warnings) == 0),
+                success=failure is None,
+                error_message=failure or "",
             )
 
         except Exception as e:
             create_operation_log(operation="validate", success=False, error_message=str(e))
             raise CommandError(f"Validation failed: {e}")
+
+        # Raised after logging, so a failed run keeps its details in the log
+        if failure:
+            raise CommandError(failure)
 
     def _validate_rule(self, rule, options, fixes_applied):
         """Validate a single masking rule"""
@@ -123,18 +129,11 @@ class Command(BaseCommand):
         else:
             self.stdout.write("    ⚠️  Function validation disabled (VALIDATE_FUNCTIONS=False)")
 
-        # Check for potential issues
-        try:
-            rendered = rule.get_rendered_function()
-            self.stdout.write(f"    ✅ Function renders correctly: {rendered}")
-        except Exception as e:
-            error = f"Function rendering failed: {e}"
-            errors.append(error)
-            self.stdout.write(f"    ❌ {error}")
+        self.stdout.write(f"    ✅ Function renders correctly: {rule.get_rendered_function()}")
 
         return errors
 
-    def _print_summary(self, errors, warnings, fixes_applied, options):
+    def _print_summary(self, errors, warnings, fixes_applied):
         """Print validation summary"""
         self.stdout.write("\n" + "=" * 50)
         self.stdout.write("VALIDATION SUMMARY")
@@ -157,10 +156,3 @@ class Command(BaseCommand):
             self.stdout.write(self.style.SUCCESS(f"\n🔧 {len(fixes_applied)} FIXES APPLIED:"))
             for fix in fixes_applied:
                 self.stdout.write(f"  • {fix}")
-
-        # Exit with error code if there are errors or strict warnings
-        if errors or (options["strict"] and warnings):
-            if errors:
-                raise CommandError("Validation failed with errors")
-            else:
-                raise CommandError("Validation failed in strict mode due to warnings")
