@@ -68,6 +68,7 @@ def context_manager_demo(request: HttpRequest) -> HttpResponse:
     return render(request, "sample_app/context_manager_demo.html", context)
 
 
+@login_required
 @use_anonymized_data
 def decorated_user_list(request: HttpRequest) -> JsonResponse:
     """View using the @use_anonymized_data decorator"""

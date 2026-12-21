@@ -47,6 +47,10 @@ Unreleased
 
 **Fixed**
 
+* The example project asks for a login on its customer, order and decorated user pages, lets only superusers
+  create rules from the demo page, and no longer loads a preset from a path sent in the request. Its logout
+  link works again, and the code to copy from the context manager demo evaluates its querysets inside the
+  masked block
 * The Makefile targets run in the active environment. They sourced a ``venv`` directory that ``make install``
   never created, so ``make install && make test`` failed. ``make dev-install`` installs into the virtual
   environment it creates, ``make docker-clean`` no longer prunes every unused Docker resource on the machine,
