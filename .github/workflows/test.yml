@@ -99,6 +99,16 @@ jobs:
         files: ./junit.xml
         report_type: test_results
 
+    # Once is enough: the wheel does not depend on the test matrix
+    - name: Check the built wheel and its migrations
+      if: matrix.python-version == '3.13' && matrix.django-version == '6.1'
+      env:
+        PGHOST: localhost
+        PGPORT: 5432
+        PGUSER: postgres
+        PGPASSWORD: postgres
+      run: scripts/check-wheel.sh
+
   lint:
     runs-on: ubuntu-latest
     steps:

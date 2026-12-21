@@ -206,23 +206,22 @@ def test_middleware_returns_unmodified_response(request_factory, user_with_maske
 
 # Test middleware performance characteristics
 @pytest.mark.django_db
-def test_middleware_minimal_database_queries(request_factory, mock_get_response, user_with_masked_group):
-    """Test middleware doesn't make excessive database queries"""
-    from django.db import connection
-
+def test_middleware_runs_a_fixed_number_of_queries(
+    request_factory, mock_get_response, user_with_masked_group, user_without_masked_group, django_assert_num_queries
+):
+    """Every request pays for these queries, so the counts must not grow"""
     middleware = AnonRoleMiddleware(mock_get_response)
     request = request_factory.get("/")
     request.user = user_with_masked_group
+    middleware(request)  # the first masked request may have to set the role up
 
-    # Reset query count
-    connection.queries_log.clear()
-    initial_queries = len(connection.queries)
+    # The group lookup, a savepoint, the masking check, SET LOCAL ROLE, the role's reset and the savepoint's release
+    with django_assert_num_queries(6):
+        middleware(request)
 
-    middleware(request)
-
-    # Should not make excessive queries
-    query_count = len(connection.queries) - initial_queries
-    assert query_count <= 5  # Allow some reasonable number of queries
+    request.user = user_without_masked_group
+    with django_assert_num_queries(1):  # the group lookup
+        middleware(request)
 
 
 @pytest.mark.django_db
