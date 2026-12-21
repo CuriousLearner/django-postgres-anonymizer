@@ -35,7 +35,12 @@ from django_postgres_anon.exceptions import AnonymizationError
 from django_postgres_anon.middleware import AnonRoleMiddleware
 from django_postgres_anon.mixins import AnonymizedDataMixin
 from django_postgres_anon.models import MaskedRole, MaskingLog, MaskingPreset, MaskingRule
-from django_postgres_anon.utils import apply_rules, create_masked_role, validate_function_syntax
+from django_postgres_anon.utils import (
+    anon_version_error,
+    apply_rules,
+    create_masked_role,
+    validate_function_syntax,
+)
 
 REAL_EMAIL = "alice@real.example"
 REAL_CARD = "4111111111111111"
@@ -139,6 +144,50 @@ def test_refuses_to_run_when_dynamic_masking_is_off(email_rule):
 
     with pytest.raises(AnonymizationError, match="anon_init"), anonymized_data(ROLE):
         pytest.fail("The block must not run with real data")
+
+
+def test_refuses_extension_releases_that_leak_real_data(email_rule, monkeypatch):
+    """Before 3.3, a plan cached for another role on the same connection returns real data to the masked role"""
+    monkeypatch.setattr("django_postgres_anon.utils.MIN_ANON_VERSION", (99, 0))  # the test server is supported
+
+    with pytest.raises(AnonymizationError, match="99.0 or newer is required"), anonymized_data(ROLE):
+        pytest.fail("The block must not run with real data")
+
+
+@pytest.mark.parametrize(
+    ("extversion", "supported"),
+    [
+        ("3.3.1", True),
+        ("3.10.1", True),
+        ("4.0", True),
+        ("3.3.0-dev", False),  # what 3.3.0 and the builds from before its fixes report
+        ("3.2.3", False),
+        ("2.0.0-rc.3", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_anon_version_error_names_unsupported_releases(extversion, supported):
+    assert (anon_version_error(extversion) is None) is supported
+
+
+def test_commands_report_an_unsupported_extension_release(email_rule, monkeypatch):
+    monkeypatch.setattr("django_postgres_anon.utils.MIN_ANON_VERSION", (99, 0))
+    out = StringIO()
+
+    with pytest.raises(CommandError, match="Validation failed with errors"):
+        call_command("anon_validate", stdout=out)
+    call_command("anon_status", stdout=out)
+    call_command("anon_init", stdout=out)
+
+    # The steps that work: the extension has no ALTER EXTENSION ... UPDATE path
+    assert out.getvalue().count("99.0 or newer is required") == 3
+    assert out.getvalue().count("run `DROP EXTENSION anon` and `python manage.py anon_init`") == 3
+
+
+def test_a_missing_extension_is_not_reported_as_an_old_release():
+    assert "not installed" in anon_version_error(None)
+    assert "DROP EXTENSION" not in anon_version_error(None)
 
 
 def test_refuses_role_not_set_up_for_masking(email_rule):

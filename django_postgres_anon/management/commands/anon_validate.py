@@ -3,9 +3,11 @@ from django.core.management.base import BaseCommand, CommandError
 from django_postgres_anon.config import get_anon_setting
 from django_postgres_anon.models import MaskingRule
 from django_postgres_anon.utils import (
+    anon_version_error,
     check_table_exists,
     create_operation_log,
     get_table_columns,
+    installed_anon_version,
     uninitialized_mask_messages,
     validate_anon_extension,
     validate_function_syntax,
@@ -36,6 +38,9 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.ERROR("❌ Extension not found"))
             else:
                 self.stdout.write(self.style.SUCCESS("✅ Extension available"))
+                version_error = anon_version_error(installed_anon_version())
+                if version_error:
+                    validation_errors.append(version_error)
 
             # 2. Get rules to validate
             rules = MaskingRule.objects.all()

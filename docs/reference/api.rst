@@ -193,7 +193,7 @@ Options:
 
 Checks:
 
-* PostgreSQL Anonymizer extension is installed
+* PostgreSQL Anonymizer extension is installed, in a release the package supports
 * Each rule's table and column exist
 * Each rule's function syntax is valid (when ``VALIDATE_FUNCTIONS`` is enabled)
 * No enabled rule uses a mask that needs the data ``anon.init()`` loads while it has not run. Without that

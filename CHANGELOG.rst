@@ -11,6 +11,11 @@ Unreleased
 
 **Upgrade notes**
 
+* Upgrade the PostgreSQL Anonymizer extension to 3.3.1 or newer before this release. After upgrading it on
+  the database server, run ``DROP EXTENSION anon`` and ``python manage.py anon_init`` in each database as a
+  superuser: the extension has no ``ALTER EXTENSION ... UPDATE`` path, and the masking rules and masked
+  roles survive the drop. Masked requests, ``anonymized_data()`` blocks and ``anon_dump`` fail on an older
+  extension
 * Run ``python manage.py migrate``: migration ``0004`` shortens preset descriptions that hold the path of the
   file they were loaded from to the file's name, because ``anon_dump`` copies them
 * Run ``python manage.py check`` after upgrading. The new system checks stop ``migrate``, ``runserver`` and the
@@ -30,6 +35,15 @@ Unreleased
   ``MIDDLEWARE`` and an invalid value in a ``POSTGRES_ANON_*`` environment variable, and warns about a
   ``POSTGRES_ANON_*`` variable that is not a setting. These passed without an error, and several left masking
   off
+
+**Changed**
+
+* PostgreSQL Anonymizer 3.3.1 or newer is required. On an earlier release, masked requests,
+  ``anonymized_data()`` blocks and ``anon_dump`` raise an error, and ``anon_validate``, ``anon_status`` and
+  ``anon_init`` report it. Before 3.3, a query plan cached for an unmasked user is reused for a masked user
+  on the same connection, so with a PL/pgSQL function or server-side prepared statements the masked user
+  reads real data. The 3.3 releases also stop real data from leaking through inherited tables and
+  ``security_invoker`` views
 
 **Fixed**
 
