@@ -55,7 +55,9 @@ user, run this once per database as a superuser instead:
    CREATE ROLE masked_reader;
    SECURITY LABEL FOR anon ON ROLE masked_reader IS 'MASKED';
    GRANT pg_read_all_data TO masked_reader;
-   -- Lets the application SET ROLE without inheriting read access to every table (PostgreSQL 16+)
+   -- Lets the application SET ROLE without inheriting read access to every table.
+   -- PostgreSQL 14 and 15 reject WITH INHERIT FALSE: leave it out there, and the application
+   -- user inherits that read access unless it is created with NOINHERIT
    GRANT masked_reader TO myapp_user WITH INHERIT FALSE;
 
 Without the last grant, switching to the masked role fails with ``permission denied to set role``.

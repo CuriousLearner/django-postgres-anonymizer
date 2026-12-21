@@ -190,11 +190,18 @@ def test_a_missing_extension_is_not_reported_as_an_old_release():
     assert "DROP EXTENSION" not in anon_version_error(None)
 
 
-def test_refuses_role_not_set_up_for_masking(email_rule):
+@pytest.mark.parametrize(
+    ("pg_version", "grant_option", "user_inherits"),
+    # 16 is the first version with WITH INHERIT FALSE, which keeps the role's read access from the user
+    [(160000, " WITH INHERIT FALSE", False), (150020, "", True)],
+)
+def test_refuses_role_not_set_up_for_masking(email_rule, monkeypatch, pg_version, grant_option, user_inherits):
     with connection.cursor() as cursor:
         cursor.execute('CREATE ROLE "test_plain_role"')
         cursor.execute("SELECT session_user")
         session_user = cursor.fetchone()[0]
+    # The message depends on the server version, whatever version the tests run on
+    monkeypatch.setattr(connection, "pg_version", pg_version)
 
     with (
         pytest.raises(AnonymizationError) as excinfo,
@@ -203,8 +210,10 @@ def test_refuses_role_not_set_up_for_masking(email_rule):
         pytest.fail("The block must not run with real data")
 
     # A non-superuser application also needs the grant before it can switch to the role
-    assert "anon_fix_permissions --role test_plain_role" in str(excinfo.value)
-    assert f'GRANT "test_plain_role" TO "{session_user}" WITH INHERIT FALSE' in str(excinfo.value)
+    message = str(excinfo.value)
+    assert "anon_fix_permissions --role test_plain_role" in message
+    assert f'GRANT "test_plain_role" TO "{session_user}"{grant_option}` so it can switch' in message
+    assert (f"also gives {session_user} the role's read access to every table" in message) == user_inherits
 
 
 def test_decorator_and_mixin_return_masked_data(email_rule):

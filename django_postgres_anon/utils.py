@@ -208,11 +208,20 @@ def switch_to_role(role_name: str, auto_create: bool = True) -> str:
         raise AnonymizationError(version_error)
     if not is_masked and not (auto_create and create_masked_role(role_name)):
         # SET ROLE checks the session user's membership, not current_user's
+        grant = f"GRANT {quote_ident(role_name)} TO {quote_ident(session_user)}"
+        caveat = ""
+        if connection.pg_version >= 160000:
+            # Keeps the application user from inheriting the role's read access to every table
+            grant += " WITH INHERIT FALSE"
+        else:
+            caveat = (
+                f" On this PostgreSQL version the grant also gives {session_user} the role's read access to "
+                "every table, unless that user is NOINHERIT."
+            )
         raise AnonymizationError(
             f"Role {role_name!r} is not set up for masking. As a superuser, run "
             f"`python manage.py anon_fix_permissions --role {role_name}`. If the application does not connect "
-            f"as a superuser, also run `GRANT {quote_ident(role_name)} TO {quote_ident(session_user)} "
-            f"WITH INHERIT FALSE` so it can switch to the role."
+            f"as a superuser, also run `{grant}` so it can switch to the role.{caveat}"
         )
 
     with connection.cursor() as cursor:
