@@ -200,42 +200,50 @@ def _column_ref(table_name: str, column_name: str) -> str:
     return f"{_table_ref(table_name)}.{quote_ident(column_name)}"
 
 
-def mask_label(rule) -> str:
-    """The anon label that masks a rule's column"""
-    return f"MASKED WITH FUNCTION {rule.get_rendered_function()}"
+def generate_anonymization_sql(rule, table_name=None):
+    """Generate the SECURITY LABEL statement that masks a rule's column, in the rule's table or in ``table_name``"""
+    # The expression is embedded in a string literal, so double any single quotes it contains
+    expression = rule.get_rendered_function().replace("'", "''")
+    return (
+        f"SECURITY LABEL FOR anon ON COLUMN {_column_ref(table_name or rule.table_name, rule.column_name)} "
+        f"IS 'MASKED WITH FUNCTION {expression}'"
+    )
 
 
-def _label_sql(column_ref: str, label: str | None) -> str:
-    # The label is embedded in a string literal, so double any single quotes it contains
-    value = "NULL" if label is None else "'" + label.replace("'", "''") + "'"
-    return f"SECURITY LABEL FOR anon ON COLUMN {column_ref} IS {value}"
+def generate_remove_anonymization_sql(table_name, column_name):
+    """Generate the SECURITY LABEL statement that removes masking from a column"""
+    return f"SECURITY LABEL FOR anon ON COLUMN {_column_ref(table_name, column_name)} IS NULL"
 
 
-def generate_anonymization_sql(rule):
-    """Generate the SECURITY LABEL statement that masks a rule's column"""
-    return _label_sql(_column_ref(rule.table_name, rule.column_name), mask_label(rule))
+def label_targets(cursor, table_name: str, column_name: str) -> list[str]:
+    """The tables that carry the label of a rule on ``table_name``: that table, then the tables below it.
 
-
-def label_column(cursor, table_name: str, column_name: str, label: str | None = None) -> None:
-    """Set a column's anon label, or remove it by default, on the table and on every table below it.
-
-    A partition or an inheritance child does not take its parent's label, and both pg_dump and
-    queries on the child read the child's own label, so each one is labeled too.
+    A partition or an inheritance child does not take its parent's label, and both pg_dump and queries
+    on the child read the child's own label, so each one is labeled too. A child with its own enabled
+    rule for the column keeps that rule's label: it is left out, together with the tables below it.
     """
+    from django_postgres_anon.models import MaskingRule
+
+    own_rules = MaskingRule.objects.filter(enabled=True, column_name=column_name).values_list("table_name", flat=True)
     cursor.execute(
         """
-        WITH RECURSIVE children AS (
-            SELECT inhrelid FROM pg_inherits WHERE inhparent = to_regclass(%s)
+        WITH RECURSIVE own AS (
+            SELECT to_regclass(name)::oid AS oid FROM unnest(%s::text[]) AS name
+        ),
+        children AS (
+            SELECT inhrelid FROM pg_inherits
+            WHERE inhparent = to_regclass(%s) AND inhrelid NOT IN (SELECT oid FROM own WHERE oid IS NOT NULL)
             UNION ALL
             SELECT i.inhrelid FROM pg_inherits i JOIN children c ON i.inhparent = c.inhrelid
+            WHERE i.inhrelid NOT IN (SELECT oid FROM own WHERE oid IS NOT NULL)
         )
-        SELECT inhrelid::regclass::text FROM children
+        SELECT n.nspname || '.' || c.relname
+        FROM children JOIN pg_class c ON c.oid = children.inhrelid JOIN pg_namespace n ON n.oid = c.relnamespace
         """,
-        [_table_ref(table_name)],
+        [[_table_ref(name) for name in own_rules], _table_ref(table_name)],
     )
     # The table itself comes first, so a missing table still fails
-    for table in [_table_ref(table_name), *(row[0] for row in cursor.fetchall())]:
-        cursor.execute(_label_sql(f"{table}.{quote_ident(column_name)}", label))
+    return [table_name, *(row[0] for row in cursor.fetchall())]
 
 
 def apply_rules(rules) -> tuple[list, list[str]]:
@@ -252,7 +260,8 @@ def apply_rules(rules) -> tuple[list, list[str]]:
             continue
         try:
             with transaction.atomic(), connection.cursor() as cursor:
-                label_column(cursor, rule.table_name, rule.column_name, mask_label(rule))
+                for table in label_targets(cursor, rule.table_name, rule.column_name):
+                    cursor.execute(generate_anonymization_sql(rule, table))
                 rule.mark_applied()
         except DatabaseError as e:
             errors.append(f"{rule}: {e}")

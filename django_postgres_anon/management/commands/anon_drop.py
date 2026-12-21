@@ -3,7 +3,26 @@ from django.db import connection, transaction
 from django.db.models import Count
 
 from django_postgres_anon.models import MaskedRole, MaskingPreset, MaskingRule
-from django_postgres_anon.utils import _table_ref, create_operation_log, label_column, validate_anon_extension
+from django_postgres_anon.utils import (
+    _table_ref,
+    create_operation_log,
+    generate_remove_anonymization_sql,
+    label_targets,
+    validate_anon_extension,
+)
+
+# Masked columns as (table, column). The extension also labels its own schemas and functions, so only
+# table columns count. The column and the list of tables are optional filters
+LABELED_COLUMNS_SQL = """
+    SELECT n.nspname || '.' || c.relname, a.attname
+    FROM pg_seclabel l
+    JOIN pg_class c ON c.oid = l.objoid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_attribute a ON a.attrelid = l.objoid AND a.attnum = l.objsubid
+    WHERE l.provider = 'anon' AND l.classoid = 'pg_class'::regclass AND l.objsubid > 0
+      AND (%s::text IS NULL OR a.attname = %s)
+      AND (%s::text[] IS NULL OR l.objoid IN (SELECT to_regclass(name)::oid FROM unnest(%s::text[]) AS name))
+"""
 
 
 class Command(BaseCommand):
@@ -93,36 +112,35 @@ class Command(BaseCommand):
 
         try:
             with connection.cursor() as cursor:
-                # Get masked columns
-                if options["table"] and options["column"]:
-                    # Specific column
-                    table_column_pairs = [(options["table"], options["column"])]
+
+                def labeled(tables=None, column=None):
+                    cursor.execute(LABELED_COLUMNS_SQL, [column, column, tables, tables])
+                    return cursor.fetchall()
+
+                if options["table"]:
+                    table = options["table"]
+                    # A column named on the command line is tried even without a label, so a typo fails
+                    own = [(table, options["column"])] if options["column"] else labeled([_table_ref(table)])
+                    table_column_pairs = []
+                    for name, column in own:
+                        # Plus the tables below it that applying or disabling a rule on this table labels
+                        _table, *children = label_targets(cursor, table, column)
+                        child_labels = labeled([_table_ref(child) for child in children], column)
+                        table_column_pairs += [(name, column), *child_labels]
                 else:
-                    # Every column label (the extension also labels its own schemas and functions)
-                    query = """
-                        SELECT n.nspname || '.' || c.relname, a.attname
-                        FROM pg_seclabel l
-                        JOIN pg_class c ON c.oid = l.objoid
-                        JOIN pg_namespace n ON n.oid = c.relnamespace
-                        JOIN pg_attribute a ON a.attrelid = l.objoid AND a.attnum = l.objsubid
-                        WHERE l.provider = 'anon' AND l.classoid = 'pg_class'::regclass AND l.objsubid > 0
-                    """
-                    params = []
-                    if options["table"]:
-                        query += " AND l.objoid = to_regclass(%s)"
-                        params.append(_table_ref(options["table"]))
-                    cursor.execute(query, params)
-                    table_column_pairs = cursor.fetchall()
+                    table_column_pairs = labeled()
 
                 # Remove labels
                 for table_name, column_name in table_column_pairs:
                     try:
+                        sql = generate_remove_anonymization_sql(table_name, column_name)
+
                         if options["dry_run"]:
                             self.stdout.write(f"Would remove: {table_name}.{column_name}")
                         else:
                             # Savepoint: one failed removal must not abort the caller's transaction
                             with transaction.atomic():
-                                label_column(cursor, table_name, column_name)
+                                cursor.execute(sql)
                             removed_labels.append(f"{table_name}.{column_name}")
                             self.stdout.write(f"✅ Removed label: {table_name}.{column_name}")
 

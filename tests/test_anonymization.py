@@ -11,6 +11,7 @@ from django_postgres_anon.mixins import AnonymizedDataMixin
 from django_postgres_anon.utils import (
     check_table_exists,
     generate_anonymization_sql,
+    generate_remove_anonymization_sql,
     get_table_columns,
     quote_ident,
     validate_anon_extension,
@@ -59,6 +60,12 @@ class TestAnonymizationUtilities(TestCase):
         assert generate_anonymization_sql(rule) == (
             'SECURITY LABEL FOR anon ON COLUMN "users"."email" '
             "IS 'MASKED WITH FUNCTION anon.partial(\"email\", 2, ''***'', 2)'"
+        )
+        assert generate_remove_anonymization_sql("users", "email") == (
+            'SECURITY LABEL FOR anon ON COLUMN "users"."email" IS NULL'
+        )
+        assert generate_remove_anonymization_sql("app.users", "email") == (
+            'SECURITY LABEL FOR anon ON COLUMN "app"."users"."email" IS NULL'
         )
 
     def test_quote_ident_escapes_embedded_quotes(self):

@@ -517,13 +517,16 @@ def test_disabling_an_applied_rule_removes_its_label(email_rule):
 
 
 CHILD_TABLES = {
-    # Two levels of partitions: the leaf `visits_eu_1` holds the row
+    # Two levels of partitions. The leaf is in another schema, so its bare name would not find it
     "partitions": (
+        "archive.visits_eu_1",
+        "CREATE SCHEMA archive",
         "CREATE TABLE visits (id int, region text, ssn text) PARTITION BY LIST (region)",
         "CREATE TABLE visits_eu PARTITION OF visits FOR VALUES IN ('eu') PARTITION BY RANGE (id)",
-        "CREATE TABLE visits_eu_1 PARTITION OF visits_eu FOR VALUES FROM (0) TO (100)",
+        "CREATE TABLE archive.visits_eu_1 PARTITION OF visits_eu FOR VALUES FROM (0) TO (100)",
     ),
     "inheritance": (
+        "public.visits_eu_1",
         "CREATE TABLE visits (id int, region text, ssn text)",
         "CREATE TABLE visits_eu_1 (notes text) INHERITS (visits)",
     ),
@@ -532,21 +535,23 @@ CHILD_TABLES = {
 
 @pytest.fixture(params=CHILD_TABLES)
 def child_table_rule(request, db):
-    """An applied rule on `visits.ssn`, whose only row is stored in the child table `visits_eu_1`"""
+    """An applied rule on `visits.ssn`. The only row is stored in a child table, named by the rule's `leaf`"""
+    leaf, *statements = CHILD_TABLES[request.param]
     with connection.cursor() as cursor:
-        for statement in CHILD_TABLES[request.param]:
+        for statement in statements:
             cursor.execute(statement)
-        cursor.execute("INSERT INTO visits_eu_1 (id, region, ssn) VALUES (1, 'eu', 'REAL-SSN')")
+        cursor.execute(f"INSERT INTO {leaf} (id, region, ssn) VALUES (1, 'eu', 'REAL-SSN')")
     rule = MaskingRule.objects.create(table_name="visits", column_name="ssn", function_expr="anon.random_string(8)")
     _applied, errors = apply_rules([rule])
     assert errors == []
+    rule.leaf = leaf
     return rule
 
 
 def test_rule_on_a_parent_table_masks_its_child_tables(child_table_rule):
     """pg_dump and queries on a partition read the partition's own label, not its parent's"""
     with anonymized_data(), connection.cursor() as cursor:
-        cursor.execute("SELECT ssn FROM visits_eu_1")
+        cursor.execute(f"SELECT ssn FROM {child_table_rule.leaf}")
         masked = cursor.fetchone()[0]
 
     assert masked is not None
@@ -558,14 +563,54 @@ def test_disabling_a_rule_removes_the_labels_of_child_tables(child_table_rule):
     child_table_rule.save()
 
     assert column_label("visits", "ssn") is None
-    assert column_label("visits_eu_1", "ssn") is None
+    assert column_label(child_table_rule.leaf, "ssn") is None
 
 
-def test_anon_drop_table_removes_the_labels_of_child_tables(child_table_rule):
-    call_command("anon_drop", "--table", "visits", stdout=StringIO())
+@pytest.mark.parametrize("column_option", [[], ["--column", "ssn"]])
+def test_anon_drop_table_removes_and_reports_the_labels_of_child_tables(child_table_rule, column_option):
+    labels = 3 if child_table_rule.leaf.startswith("archive") else 2  # the tables in the tree
+    dry_run, real_run = StringIO(), StringIO()
 
+    call_command("anon_drop", "--table", "visits", *column_option, "--dry-run", stdout=dry_run)
+
+    assert dry_run.getvalue().count("Would remove:") == labels
+    assert f"Would remove: {child_table_rule.leaf}.ssn" in dry_run.getvalue()
+    assert column_label(child_table_rule.leaf, "ssn") is not None
+
+    call_command("anon_drop", "--table", "visits", *column_option, stdout=real_run)
+
+    assert f"Security labels removed: {labels}" in real_run.getvalue()
     assert column_label("visits", "ssn") is None
-    assert column_label("visits_eu_1", "ssn") is None
+    assert column_label(child_table_rule.leaf, "ssn") is None
+
+
+def test_anon_apply_dry_run_lists_the_labels_of_child_tables(child_table_rule):
+    out = StringIO()
+
+    call_command("anon_apply", "--dry-run", stdout=out)
+
+    schema, table = child_table_rule.leaf.split(".")
+    assert f'Would apply: SECURITY LABEL FOR anon ON COLUMN "{schema}"."{table}"."ssn"' in out.getvalue()
+
+
+@pytest.mark.parametrize("unmask_parent", ["disable", "anon_drop", "apply"])
+def test_child_table_with_its_own_rule_keeps_that_rule(child_table_rule, unmask_parent):
+    """Before a rule covered child tables, a rule for each partition was the only way to mask them"""
+    leaf = child_table_rule.leaf
+    own_rule = MaskingRule.objects.create(table_name=leaf, column_name="ssn", function_expr="anon.random_string(5)")
+    assert apply_rules([own_rule]) == ([own_rule], [])
+
+    if unmask_parent == "disable":
+        child_table_rule.enabled = False
+        child_table_rule.save()
+    elif unmask_parent == "anon_drop":
+        call_command("anon_drop", "--table", "visits", "--remove-data", "--confirm", stdout=StringIO())
+    else:
+        # The parent's rule is applied after the child's and must not replace its label
+        assert apply_rules([child_table_rule]) == ([child_table_rule], [])
+
+    assert column_label(leaf, "ssn") == "MASKED WITH FUNCTION anon.random_string(5)"
+    assert (column_label("visits", "ssn") is None) == (unmask_parent != "apply")
 
 
 @pytest.mark.parametrize(
@@ -741,6 +786,36 @@ def test_anon_dump_writes_masked_data(tmp_path):
     assert REAL_CARD in dump  # unmasked columns are dumped as-is
     email = dump.split("COPY public.people (id, email, dob, card) FROM stdin;\n")[1].split("\t")[1]
     assert is_fake_email(email)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_anon_dump_loads_partitions_through_their_parent(tmp_path):
+    """A masked partition key no longer fits the partition its row came from, so restoring into it fails"""
+    if not shutil.which("pg_dump"):
+        pytest.skip("pg_dump is not installed")
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE TABLE events (id int, happened date) PARTITION BY RANGE (happened)")
+        cursor.execute("CREATE TABLE events_2025 PARTITION OF events FOR VALUES FROM ('2025-01-01') TO ('2026-01-01')")
+        cursor.execute("CREATE TABLE events_2026 PARTITION OF events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')")
+        cursor.execute("INSERT INTO events VALUES (1, '2025-06-01')")
+    MaskingRule.objects.create(
+        table_name="events",
+        column_name="happened",
+        function_expr="anon.random_date_between('2026-03-01', '2026-03-31')",
+    )
+    output = tmp_path / "dump.sql"
+
+    try:
+        call_command("anon_dump", str(output), "--tables", "events*", verbosity=0)
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("DROP TABLE events")
+
+    dump = output.read_text()
+    assert "2025-06-01" not in dump
+    assert "\n1\t2026-03-" in dump
+    assert "COPY public.events (id, happened) FROM stdin;" in dump
+    assert "COPY public.events_2025" not in dump
 
 
 @pytest.mark.django_db(transaction=True)

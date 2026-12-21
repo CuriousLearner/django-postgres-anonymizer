@@ -9,11 +9,19 @@ and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0
 Unreleased
 ----------
 
+**Upgrade notes**
+
+* Run ``python manage.py anon_apply`` after upgrading. Rules applied by an earlier release labeled only their
+  own table, so partitions and child tables stay unmasked until the rules are applied again
+
 **Fixed**
 
 * A rule on a partitioned table, or on a table that other tables inherit from, masks every partition and
   child table. Only the parent was labeled, so ``anon_dump`` and queries on a partition returned real data.
-  Disabling the rule and ``anon_drop --table`` remove those labels again
+  Disabling the rule and ``anon_drop --table`` remove those labels again, and the dry runs of ``anon_apply``
+  and ``anon_drop`` list them. A child table with its own enabled rule keeps that rule's mask
+* ``anon_dump`` writes the rows of a partitioned table to load through the parent table. With a rule on the
+  partition key, a masked row no longer fits the partition it was dumped from, and restoring it failed
 * ``anon_status`` lists each table once. A table with several enabled rules was listed once per rule
 * ``anon_drop`` no longer ends its summary with "Nothing to remove" after a dry run that listed the labels
   it would remove, or after removing the extension
