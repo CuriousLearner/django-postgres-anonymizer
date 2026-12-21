@@ -2,7 +2,7 @@ from django.core.management.base import BaseCommand
 from django.db import connection
 from django.db.models import Count
 
-from django_postgres_anon.models import MaskedRole, MaskingLog, MaskingRule
+from django_postgres_anon.models import MaskingLog, MaskingRule
 from django_postgres_anon.utils import anon_version_error, installed_anon_version
 
 
@@ -45,6 +45,18 @@ class Command(BaseCommand):
                 labels_count = cursor.fetchone()[0]
                 self.stdout.write(f"Masked columns: {labels_count}")
 
+                # From the server, not MaskedRole: a role set up in SQL has no record there. Roles belong
+                # to the whole server, so the names show which ones are this application's
+                cursor.execute(
+                    """
+                    SELECT r.rolname
+                    FROM pg_shseclabel l JOIN pg_roles r ON r.oid = l.objoid
+                    WHERE l.provider = 'anon' AND l.classoid = 'pg_authid'::regclass AND l.label = 'MASKED'
+                    ORDER BY r.rolname
+                """
+                )
+                masked_roles = [row[0] for row in cursor.fetchall()]
+
         except Exception as e:
             self.stdout.write(f"Database error: {e}")
             return
@@ -56,8 +68,8 @@ class Command(BaseCommand):
         self.stdout.write(f"Total rules: {total_rules}")
         self.stdout.write(f"Enabled rules: {enabled_rules}")
 
-        roles_count = MaskedRole.objects.count()
-        self.stdout.write(f"Masked roles: {roles_count}")
+        names = f" ({', '.join(masked_roles)})" if masked_roles else ""
+        self.stdout.write(f"Masked roles: {len(masked_roles)}{names}")
 
         # Show recent activity
         self.stdout.write("\n=== Recent Activity ===")

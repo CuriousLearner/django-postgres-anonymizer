@@ -51,6 +51,9 @@ Unreleased
 
 **Fixed**
 
+* ``anon_status`` counts and names the roles that are labeled ``MASKED`` on the database server. It counted
+  ``MaskedRole`` records, so a role set up in SQL as the production guide describes showed as
+  "Masked roles: 0"
 * The example project asks for a login on its customer, order and decorated user pages, lets only superusers
   create rules from the demo page, and no longer loads a preset from a path sent in the request. Its logout
   link works again, and the code to copy from the context manager demo evaluates its querysets inside the
