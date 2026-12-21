@@ -514,6 +514,121 @@ def test_disabling_an_applied_rule_removes_its_label(email_rule):
     email_rule.save()
 
     assert column_label("people", "email") is None
+    log = MaskingLog.objects.get(operation="drop")
+    assert log.details == {"table": "people", "column": "email", "source": "rule_disabled"}
+
+
+def test_deleting_an_applied_rule_removes_its_label(email_rule):
+    email_rule.delete()
+
+    assert column_label("people", "email") is None
+    log = MaskingLog.objects.get(operation="drop")
+    assert log.details == {"table": "people", "column": "email", "source": "rule_deleted"}
+
+
+@pytest.mark.parametrize("remove", ["disable", "delete"])
+def test_removing_a_child_table_rule_leaves_the_parent_rule_mask(child_table_rule, remove):
+    """The parent's rule covers the child table again, so its column must not end up without a mask"""
+    leaf = child_table_rule.leaf
+    own_rule = MaskingRule.objects.create(table_name=leaf, column_name="ssn", function_expr="anon.random_string(5)")
+    assert apply_rules([own_rule]) == ([own_rule], [])
+
+    if remove == "disable":
+        own_rule.enabled = False
+        own_rule.save()
+    else:
+        own_rule.delete()
+
+    assert column_label(leaf, "ssn") == "MASKED WITH FUNCTION anon.random_string(8)"
+    assert MaskingLog.objects.get(operation="drop").details["covered_by"] == ["visits.ssn"]
+
+
+def test_removing_a_child_table_rule_does_not_apply_a_parent_rule_that_was_never_applied(child_table_rule):
+    leaf = child_table_rule.leaf
+    own_rule = MaskingRule.objects.create(table_name=leaf, column_name="ssn", function_expr="anon.random_string(5)")
+    assert apply_rules([own_rule]) == ([own_rule], [])
+    call_command("anon_drop", "--table", "visits", stdout=StringIO())  # the parent's rule is no longer applied
+
+    own_rule.delete()
+
+    assert column_label(leaf, "ssn") is None
+    child_table_rule.refresh_from_db()
+    assert child_table_rule.applied_at is None
+
+
+def test_child_table_keeps_its_mask_when_the_parent_rule_cannot_take_over(child_table_rule, monkeypatch):
+    leaf = child_table_rule.leaf
+    own_rule = MaskingRule.objects.create(table_name=leaf, column_name="ssn", function_expr="anon.random_string(5)")
+    assert apply_rules([own_rule]) == ([own_rule], [])
+    monkeypatch.setattr("django_postgres_anon.models.generate_anonymization_sql", lambda *args: "SELECT 1/0")
+
+    own_rule.delete()
+
+    # The removal is undone with the failed takeover, so the column is never left without a mask
+    assert column_label(leaf, "ssn") == "MASKED WITH FUNCTION anon.random_string(5)"
+    assert MaskingLog.objects.get(operation="drop").success is False
+
+
+def test_table_with_two_parents_keeps_the_mask_of_the_other_parent_rule(db):
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE TABLE staff (ssn text)")
+        cursor.execute("CREATE TABLE members (ssn text)")
+        cursor.execute("CREATE TABLE staff_members () INHERITS (staff, members)")
+    rules = [
+        MaskingRule.objects.create(table_name=table, column_name="ssn", function_expr=function)
+        for table, function in (("staff", "anon.random_string(5)"), ("members", "anon.random_string(8)"))
+    ]
+    assert apply_rules(rules) == (rules, [])
+
+    rules[1].delete()
+
+    assert column_label("staff_members", "ssn") == "MASKED WITH FUNCTION anon.random_string(5)"
+
+
+def test_deleting_a_disabled_child_table_rule_keeps_the_parent_rule_mask(child_table_rule):
+    """A disabled rule has no label of its own: the one on its column belongs to the parent's rule"""
+    disabled = MaskingRule.objects.create(
+        table_name=child_table_rule.leaf, column_name="ssn", function_expr="anon.random_string(5)", enabled=False
+    )
+
+    disabled.delete()
+
+    assert column_label(child_table_rule.leaf, "ssn") == "MASKED WITH FUNCTION anon.random_string(8)"
+    assert not MaskingLog.objects.filter(operation="drop").exists()
+
+
+def test_rule_is_deleted_and_the_failure_logged_when_its_label_cannot_be_removed(email_rule, monkeypatch):
+    monkeypatch.setattr("django_postgres_anon.models.generate_remove_anonymization_sql", lambda *args: "SELECT 1/0")
+
+    email_rule.delete()
+
+    assert not MaskingRule.objects.exists()  # the failed statement did not abort the delete
+    log = MaskingLog.objects.get(operation="drop")
+    assert not log.success
+    assert "division by zero" in log.error_message
+    assert column_label("people", "email") is not None
+
+
+def test_admin_disable_action_logs_who_removed_the_mask(email_rule, admin_user):
+    request = RequestFactory().post("/")
+    request.user = admin_user
+    request.session = {}
+    request._messages = FallbackStorage(request)
+
+    MaskingRuleAdmin(MaskingRule, None).disable_selected_rules(request, MaskingRule.objects.all())
+
+    assert column_label("people", "email") is None
+    assert MaskingLog.objects.get(operation="drop").user == admin_user.username
+
+
+def test_disabling_or_deleting_a_rule_that_masks_nothing_logs_nothing(db):
+    rule = MaskingRule.objects.create(table_name="missing_table", column_name="x", function_expr="anon.fake_email()")
+
+    rule.enabled = False
+    rule.save()
+    rule.delete()
+
+    assert not MaskingLog.objects.exists()
 
 
 CHILD_TABLES = {
@@ -1090,7 +1205,7 @@ def test_anon_load_yaml_is_all_or_nothing(tmp_path):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_anon_dump_leaves_out_sessions_password_hashes_and_admin_log(tmp_path):
+def test_anon_dump_leaves_out_sessions_password_hashes_and_logs(tmp_path):
     if not shutil.which("pg_dump"):
         pytest.skip("pg_dump is not installed")
     call_command("anon_load_yaml", "django_auth", stdout=StringIO())
@@ -1098,6 +1213,7 @@ def test_anon_dump_leaves_out_sessions_password_hashes_and_admin_log(tmp_path):
     client = Client()
     client.force_login(user)
     LogEntry.objects.create(user=user, object_repr=REAL_EMAIL, action_flag=ADDITION)
+    MaskingLog.objects.create(operation="apply", user="staff_member_in_the_log")
     output = tmp_path / "dump.sql"
 
     try:
@@ -1111,3 +1227,5 @@ def test_anon_dump_leaves_out_sessions_password_hashes_and_admin_log(tmp_path):
     assert user.password not in dump
     assert client.session.session_key not in dump
     assert REAL_EMAIL not in dump
+    assert "CREATE TABLE public.django_postgres_anon_maskinglog" in dump
+    assert "staff_member_in_the_log" not in dump

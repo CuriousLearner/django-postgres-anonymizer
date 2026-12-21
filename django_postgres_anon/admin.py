@@ -116,6 +116,7 @@ class MaskingRuleAdmin(admin.ModelAdmin):
         for rule in queryset.filter(enabled=True):
             try:
                 rule.enabled = False
+                rule._unmasked_by = request.user.get_username()  # for the log entry of the removed label
                 rule.save()  # This triggers the signal to remove security label
                 disabled_count += 1
             except Exception as e:

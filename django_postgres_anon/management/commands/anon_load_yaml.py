@@ -195,12 +195,13 @@ class Command(BaseCommand):
             # Use name from YAML metadata unless --preset-name was given
             preset_name = options.get("preset_name") or preset_metadata["name"]
             preset_type = preset_metadata.get("preset_type", "custom")
-            description = preset_metadata.get("description", f"Loaded from {file_path}")
+            description = preset_metadata["description"] or f"Loaded from {Path(file_path).name}"
         else:
             # Fallback to command options or generate from file
             preset_name = options.get("preset_name") or Path(file_path).stem
             preset_type = options.get("preset_type", "custom")
-            description = f"Loaded from {file_path}"
+            # The name only: the description is copied into dumps, and the path shows the server's layout
+            description = f"Loaded from {Path(file_path).name}"
 
         preset, created = MaskingPreset.objects.get_or_create(
             name=preset_name,

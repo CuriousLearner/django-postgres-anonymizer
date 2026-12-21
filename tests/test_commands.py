@@ -838,3 +838,22 @@ def test_anon_load_yaml_follows_validate_functions_setting(tmp_path, settings):
     settings.POSTGRES_ANON = {**settings.POSTGRES_ANON, "VALIDATE_FUNCTIONS": False}
     call_command_with_output("anon_load_yaml", yaml_file)
     assert MaskingRule.objects.filter(function_expr="custom_mask(email)").exists()
+
+
+@pytest.mark.django_db
+def test_migration_shortens_preset_descriptions_that_hold_a_server_path():
+    """Earlier releases stored the path of the loaded file, and anon_dump copies preset descriptions"""
+    from importlib import import_module
+
+    from django.apps import apps
+
+    migration = import_module("django_postgres_anon.migrations.0004_shorten_preset_descriptions")
+    with_path = MaskingPreset.objects.create(name="old", description="Loaded from /srv/app/presets/django_auth.yaml")
+    own_text = MaskingPreset.objects.create(name="own", description="Loaded from the vendor's sheet")
+
+    migration.shorten_preset_descriptions(apps, None)
+
+    with_path.refresh_from_db()
+    own_text.refresh_from_db()
+    assert with_path.description == "Loaded from django_auth.yaml"
+    assert own_text.description == "Loaded from the vendor's sheet"

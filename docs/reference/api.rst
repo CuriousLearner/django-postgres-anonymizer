@@ -34,6 +34,10 @@ Defines anonymization rules for database columns.
 * ``function_expr`` - PostgreSQL Anonymizer function (e.g., ``anon.fake_email()``)
 * ``enabled`` - Whether rule is active
 
+Disabling or deleting a rule removes its mask from the column, and ``MaskingLog`` records the removal as a
+``drop`` operation. If another applied rule covers the column, such as a rule on the parent of a partition,
+the column takes that rule's mask.
+
 MaskingPreset
 ~~~~~~~~~~~~~
 
@@ -62,13 +66,12 @@ Audit trail for anonymization operations.
 
 **Fields:**
 
-* ``operation`` - Operation type (apply_rule, role_switch, etc.)
+* ``operation`` - Operation type, one of ``MaskingLog.OPERATION_CHOICES``
 * ``user`` - User who performed operation
 * ``timestamp`` - When operation occurred
 * ``success`` - Whether operation succeeded
 * ``error_message`` - Error details if failed
 * ``details`` - Additional metadata (JSON)
-* ``duration`` - Operation duration
 
 Configuration
 -------------
@@ -219,7 +222,7 @@ Options:
 
 Creates a PostgreSQL dump with anonymized data using ``pg_dump`` with anonymizer.
 
-The dump keeps the ``django_session`` and ``django_admin_log`` tables but leaves out their rows: session keys are live logins on the source database, and admin log entries name the real objects they changed.
+The dump keeps the ``django_session``, ``django_admin_log`` and ``MaskingLog`` tables but leaves out their rows: session keys are live logins on the source database, admin log entries name the real objects they changed, and the masking log holds staff usernames and server paths.
 
 Rows of a partitioned table are written to load through the parent table, because a masked partition key may no longer fit the partition the row came from. A dump of a single partition therefore needs the parent table when it is restored.
 
