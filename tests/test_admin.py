@@ -360,3 +360,21 @@ def test_preset_export_round_trips_through_anon_load_yaml(admin_setup, tmp_path)
     assert MaskingRule.objects.get(column_name="email").function_expr == "anon.partial({col}, 1, '***', 1)"
     # The file's name only: the description is copied into dumps, and the path shows the server's layout
     assert MaskingPreset.objects.get(name="reloaded").description == "Loaded from exported.yaml"
+
+
+@pytest.mark.django_db
+def test_preset_export_escapes_the_file_name(admin_setup):
+    """A quote or a non-ASCII letter in the preset name must not break the download header"""
+    from django_postgres_anon.admin import MaskingPresetAdmin
+    from django_postgres_anon.models import MaskingPreset
+
+    factory, _admin, user = admin_setup
+    preset = MaskingPreset.objects.create(name='Q3 "audit" préset')
+    request = factory.post("/admin/")
+    request.user = user
+
+    response = MaskingPresetAdmin(MaskingPreset, AdminSite()).export_preset_yaml(
+        request, MaskingPreset.objects.filter(pk=preset.pk)
+    )
+
+    assert response["Content-Disposition"] == "attachment; filename*=utf-8''Q3%20%22audit%22%20pr%C3%A9set.yaml"

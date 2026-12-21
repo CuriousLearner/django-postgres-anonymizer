@@ -44,6 +44,14 @@ class TestAnonymizationUtilities(TestCase):
         """The extension accepts a -- comment, which would break masked reads of the table"""
         invalid_expressions = [
             "anon.fake_email() -- )",
+            "anon.partial(email, 2, '--', 2) -- )",  # the comment follows a string that holds dashes
+            "anon.partial(email, 2, 'it''s', 2) -- ')",
+            # A quote in a dollar-quoted or escape string, a quoted name or a block comment pairs up with a
+            # quote in the trailing comment, so the comment would look like part of a string
+            "anon.random_in(ARRAY[$$O'Brien$$, $$Smith$$]) -- it's a demo list (see docs)",
+            "anon.partial(email, 2, E'\\'', 2) -- ')",
+            "anon.partial(\"we'ird\", 2, 'x', 2) -- ')",
+            "anon.fake_email() /* don't */ -- it's )",
             "anon.fake_email(args) extra",  # doesn't end with )
         ]
 

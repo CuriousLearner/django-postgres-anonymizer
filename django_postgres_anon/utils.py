@@ -97,8 +97,12 @@ def validate_function_syntax(function_expr: str) -> bool:
     if "(" not in function_expr or ")" not in function_expr:
         return False
 
-    # The extension validates each label itself, but accepts a -- comment that breaks masked reads of the table
-    if "--" in function_expr:
+    # The extension validates each label itself, but accepts a -- comment that breaks masked reads of the table.
+    # Dashes inside a '...' string are data, so they are left out of the search. A backslash, a dollar
+    # quote, a quoted name or a block comment can hold a quote that this cannot pair up, so the whole
+    # expression is searched when one is present
+    hides_quotes = re.search(r'[\\$"]|/\*', function_expr)
+    if "--" in (function_expr if hides_quotes else re.sub(r"'(?:[^']|'')*'", "", function_expr)):
         return False
 
     # Should end with )

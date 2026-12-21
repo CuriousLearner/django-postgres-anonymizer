@@ -6,6 +6,7 @@ from django.db import DatabaseError, transaction
 from django.db.models import QuerySet
 from django.http import HttpRequest, HttpResponse
 from django.utils.html import format_html
+from django.utils.http import content_disposition_header
 
 from django_postgres_anon.models import MaskedRole, MaskingLog, MaskingPreset, MaskingRule
 from django_postgres_anon.utils import (
@@ -229,7 +230,7 @@ class MaskingPresetAdmin(admin.ModelAdmin):
     def _create_yaml_response(self, yaml_content: str, filename: str) -> HttpResponse:
         """Create HTTP response for YAML file download"""
         response = HttpResponse(yaml_content, content_type="application/x-yaml")
-        response["Content-Disposition"] = f'attachment; filename="{filename}.yaml"'
+        response["Content-Disposition"] = content_disposition_header(True, f"{filename}.yaml")
         return response
 
 

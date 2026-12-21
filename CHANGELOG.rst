@@ -47,6 +47,10 @@ Unreleased
 
 **Fixed**
 
+* A masking function with ``--`` inside a single-quoted string argument, such as
+  ``anon.partial({col}, 2, '--', 2)``, is accepted. Validation rejected it as a comment
+* The preset export in the admin escapes the preset name in the download's file name. A quote or a
+  non-ASCII letter in the name produced a malformed ``Content-Disposition`` header
 * ``anon_drop --remove-extension`` no longer drops the extension with ``CASCADE``, which silently dropped
   views and materialized views built on ``anon`` functions. It now fails, names the objects that depend on
   the extension and changes nothing: the command runs in one transaction, so the labels and rules it
