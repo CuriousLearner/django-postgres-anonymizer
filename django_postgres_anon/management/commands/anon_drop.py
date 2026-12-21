@@ -256,7 +256,7 @@ class Command(BaseCommand):
         if options["dry_run"]:
             # A dry run removes nothing, so the lists above are empty even when there is work to do
             self.stdout.write("Nothing was changed")
-        elif not any([removed_labels, removed_rules, removed_presets, removed_roles]):
+        elif not any([removed_labels, removed_rules, removed_presets, removed_roles, options["remove_extension"]]):
             self.stdout.write(self.style.WARNING("Nothing to remove"))
         else:
             self.stdout.write(self.style.SUCCESS("\n🧹 Anonymization removal completed!"))

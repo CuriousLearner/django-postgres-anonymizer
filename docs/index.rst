@@ -96,6 +96,10 @@ development workflows, safe data sharing, and reducing privacy risks.
            },
        )
 
+Users in masked groups can't write, so views that save data fail for
+them. Logout still works: the middleware doesn't mask URLs named
+``logout``, such as Django's and the admin's logout views.
+
 📚 Documentation
 ----------------
 
@@ -116,7 +120,7 @@ Documentation <https://django-postgres-anonymizer.readthedocs.io/>`__
 - `Examples <https://django-postgres-anonymizer.readthedocs.io/en/latest/examples/django-auth.html>`__
   - Real-world use cases
 - `API
-  Reference <https://django-postgres-anonymizer.readthedocs.io/en/latest/reference/settings.html>`__
+  Reference <https://django-postgres-anonymizer.readthedocs.io/en/latest/reference/api.html>`__
   - Complete API documentation
 
 🎯 Real-World Use Cases

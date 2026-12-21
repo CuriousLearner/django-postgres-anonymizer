@@ -12,8 +12,8 @@ Unreleased
 **Fixed**
 
 * ``anon_status`` lists each table once. A table with several enabled rules was listed once per rule
-* ``anon_drop --dry-run`` no longer ends its summary with "Nothing to remove" after listing the labels it
-  would remove
+* ``anon_drop`` no longer ends its summary with "Nothing to remove" after a dry run that listed the labels
+  it would remove, or after removing the extension
 * ``anon_validate`` records the error, warning and fix counts in ``MaskingLog`` when validation fails, and
   its error no longer repeats "Validation failed". A failed run was logged without those counts
 * The quick starts in the README, the docs index and the Django auth example add ``AnonRoleMiddleware`` to

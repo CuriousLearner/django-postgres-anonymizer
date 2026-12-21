@@ -68,7 +68,6 @@ class Command(BaseCommand):
 
         # Show tables with rules
         self.stdout.write("\n=== Tables with Rules ===")
-        # order_by() drops the model's default ordering, which would group by column_name too
         tables = MaskingRule.objects.filter(enabled=True).values("table_name").annotate(rule_count=Count("id"))
         for table in tables.order_by("table_name"):
             table_name = table["table_name"]

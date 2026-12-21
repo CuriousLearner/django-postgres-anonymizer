@@ -159,6 +159,19 @@ def test_anon_validate_logs_the_details_of_a_failed_run():
     assert log.details["errors"] == 1
 
 
+@pytest.mark.django_db
+def test_anon_validate_strict_fails_on_warnings():
+    """Having no rules to validate is a warning, which only --strict treats as a failure"""
+    call_command("anon_validate", stdout=StringIO())
+
+    with pytest.raises(CommandError, match="^Validation failed in strict mode due to warnings$"):
+        call_command("anon_validate", "--strict", stdout=StringIO())
+
+    log = MaskingLog.objects.filter(operation="validate").first()  # newest first
+    assert not log.success
+    assert log.details["warnings"] == 1
+
+
 # anon_load_yaml command tests
 @pytest.mark.django_db
 def test_anon_load_yaml_simple_format():
@@ -479,6 +492,7 @@ def test_anon_drop_remove_extension():
     output = call_command_with_output("anon_drop", "--remove-extension", "--confirm")
 
     assert "Removed PostgreSQL Anonymizer extension" in output
+    assert "Nothing to remove" not in output
     assert validate_anon_extension() is False
 
 
