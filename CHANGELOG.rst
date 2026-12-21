@@ -47,6 +47,14 @@ Unreleased
 
 **Fixed**
 
+* The README and ``SECURITY.md`` no longer claim zero performance overhead, complete audit logging,
+  whitelist-based function validation, encryption, immutable logs or GDPR, HIPAA and SOX compliance, and
+  their examples no longer query log operations and a ``duration`` field that do not exist. The usage guide
+  says which masked queries slow down with table size and that a view over a masked table needs rules of
+  its own, and the README says that views which authenticate the user themselves, as Django REST framework's
+  token authentication does, are not masked by the middleware
+* The audit report example in the production guide counts operations per type. It ordered by timestamp
+  first, which put every log entry in its own group
 * The error for a role that is not set up for masking suggests a ``GRANT`` that the server accepts.
   PostgreSQL 14 and 15 reject ``WITH INHERIT FALSE``. There the error and the production guide say that the
   plain grant also gives the application user the role's read access to every table unless that user is

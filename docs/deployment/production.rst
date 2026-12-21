@@ -17,7 +17,7 @@ Security Settings
        'MASKED_GROUPS': ['analysts', 'external_auditors'],
        'VALIDATE_FUNCTIONS': True,        # ALWAYS enable
        'ALLOW_CUSTOM_FUNCTIONS': False,   # Restrict to anon namespace
-       'ENABLE_LOGGING': True,            # Required for compliance
+       'ENABLE_LOGGING': True,            # Record operations in MaskingLog
    }
 
 Environment Variables
@@ -261,8 +261,8 @@ If you need to quickly disable anonymization:
    # Or update settings.py and restart
    # POSTGRES_ANON = {'ENABLED': False}
 
-Compliance and Auditing
------------------------
+Auditing
+--------
 
 Audit Logs
 ~~~~~~~~~~
@@ -276,9 +276,8 @@ Monitor anonymization operations through the built-in logging:
    from django_postgres_anon.models import MaskingLog
 
    def audit_report(start_date, end_date):
-       logs = MaskingLog.objects.filter(
-           timestamp__range=[start_date, end_date]
-       ).order_by('-timestamp')
+       # No order_by() here: the counts below would then group by timestamp too
+       logs = MaskingLog.objects.filter(timestamp__range=[start_date, end_date])
 
        return {
            'total_operations': logs.count(),

@@ -50,46 +50,57 @@ SECURITY LABEL FOR anon ON ROLE masked_reader IS 'MASKED';
 GRANT pg_read_all_data TO masked_reader;  -- reads through the masking rules, never writes
 ```
 
-**Role Isolation Benefits:**
+**What the role gives you:**
 
-- Original data never accessible from masked role
-- Database-level security enforcement
-- Privilege escalation prevention
-- Connection pooling safety
+- Queries run as the masked role read through the masking rules, and
+  the role cannot write
+- The role is set with `SET LOCAL ROLE` inside a transaction, so it ends
+  with the request, also behind a connection pooler
+- If dynamic masking or the role is not set up, the request fails
+  instead of returning real data
+
+The masking itself is done by the PostgreSQL Anonymizer extension. Keep
+it up to date: its releases fix ways around masking, and this package
+refuses to run masked queries on releases older than 3.3.1.
+
+**Views are not masked through their tables.** A view or a materialized
+view over a masked table returns the real values to the masked role,
+which can read every view. Mask the view's own columns with rules that
+name the view as their table.
 
 ### Audit Logging
 
-Complete operation tracking for compliance:
+The commands that initialize the extension and that apply, drop, dump,
+validate or load rules record what they did in `MaskingLog`. Rules
+applied from the admin are recorded too, and so is every mask that is
+removed by disabling or deleting a rule. A run that stops before it does
+anything, such as `anon_apply` without rules, leaves no entry:
 
 ``` python
 from django_postgres_anon.models import MaskingLog
 
-# All operations are logged
-logs = MaskingLog.objects.filter(operation="apply_rule", success=True).order_by("-timestamp")
+# Removed masks, newest first. Dry runs of anon_drop are listed too, with details["dry_run"] true
+MaskingLog.objects.filter(operation="drop")
+
+# Operations that failed
+MaskingLog.objects.filter(success=False)
 ```
 
 **Logged Information:**
 
-- User who performed the operation
-- Timestamp and duration
-- Operation type and parameters
-- Success/failure status
-- Error messages (sanitized)
+- Operation type (see `MaskingLog.OPERATION_CHOICES`) and its details
+- Timestamp
+- Success or failure, with the database's error message
+- The staff user, for the admin's apply and disable actions
 
-### Secure Error Handling
+Setting up a masked role, with `anon_fix_permissions` or on first use,
+is not recorded, and neither are requests that run as the masked role.
+A request that cannot be masked raises `AnonymizationError`, which shows
+up in your error reporting like any other exception.
 
-Errors are handled without exposing sensitive information:
-
-``` python
-try:
-    apply_anonymization_rule(rule)
-except Exception as e:
-    # Log detailed error internally
-    logger.error(f"Rule application failed: {e}")
-
-    # Return sanitized error to user
-    return {"success": False, "error": "Rule application failed"}
-```
+The log is an ordinary table. The admin shows it read-only, but anyone
+who can write to the database can change it, and error messages are
+stored as the database returned them.
 
 ## Security Best Practices
 
@@ -103,7 +114,7 @@ POSTGRES_ANON = {
     "ENABLED": True,
     "VALIDATE_FUNCTIONS": True,  # Always validate functions
     "ALLOW_CUSTOM_FUNCTIONS": False,  # Restrict to anon namespace
-    "ENABLE_LOGGING": True,  # Full audit trail
+    "ENABLE_LOGGING": True,  # Record operations in MaskingLog
 }
 ```
 
@@ -162,8 +173,8 @@ DATABASES = {
 listen_addresses = 'localhost'  # Restrict network access
 ssl = on                        # Enable SSL
 
-# Host-based authentication (pg_hba.conf)
-hostssl all masked_reader 10.0.0.0/8 md5  # SSL required
+# Host-based authentication (pg_hba.conf): the application user, since masked_reader cannot log in
+hostssl all myapp_user 10.0.0.0/8 scram-sha-256  # SSL required
 ```
 
 ### Application Security
@@ -231,22 +242,6 @@ services:
       - backend  # Isolated from external access
 ```
 
-**3. Monitoring:**
-
-``` python
-# Monitor for suspicious activity
-import logging
-
-logger = logging.getLogger("django_postgres_anon.security")
-
-
-def monitor_role_switches():
-    # Alert on excessive role switching
-    # Monitor failed authentication attempts
-    # Track unusual data access patterns
-    pass
-```
-
 ## Common Security Issues
 
 ### SQL Injection Prevention
@@ -274,12 +269,9 @@ extension validates each rule when it is applied.
 GRANT ALL PRIVILEGES ON ALL TABLES TO masked_reader;
 ```
 
-**Solution:** Minimal permissions
-
-``` sql
--- SAFE
-GRANT SELECT ON specific_anonymized_view TO masked_reader;
-```
+**Solution:** Let `anon_fix_permissions` or the automatic setup create
+the role. It grants `pg_read_all_data` and nothing else, so the role
+reads through the masking rules and cannot write.
 
 ### Data Leakage
 
@@ -301,54 +293,6 @@ try:
     user = User.objects.get(email=email)
 except User.DoesNotExist:
     return "User not found"  # No sensitive data
-```
-
-## Security Monitoring
-
-### Audit Logs
-
-Monitor these events:
-
-``` python
-# Critical events to monitor
-events_to_monitor = [
-    "rule_creation",  # New anonymization rules
-    "rule_modification",  # Changes to existing rules
-    "role_switch_failure",  # Failed role switches
-    "permission_escalation",  # Unauthorized access attempts
-    "bulk_operations",  # Large-scale data operations
-    "configuration_changes",  # Settings modifications
-]
-```
-
-### Alerting
-
-Set up alerts for suspicious activity:
-
-``` python
-# Example alerting logic
-def check_security_alerts():
-    # Alert on multiple failed role switches
-    failed_switches = MaskingLog.objects.filter(
-        operation="role_switch", success=False, timestamp__gte=timezone.now() - timedelta(minutes=5)
-    ).count()
-
-    if failed_switches > 5:
-        send_security_alert("Multiple role switch failures detected")
-```
-
-### Performance Monitoring
-
-Watch for performance anomalies that might indicate attacks:
-
-``` python
-# Monitor query performance
-def monitor_query_performance():
-    slow_queries = MaskingLog.objects.filter(duration__gt=timedelta(seconds=30))
-
-    if slow_queries.exists():
-        # Investigate potential DoS or data extraction attempts
-        pass
 ```
 
 ## Security Testing
@@ -380,32 +324,15 @@ Test these scenarios:
 
 ## Compliance
 
-### GDPR Compliance
+Masking real values for people who do not need them supports data
+minimization, but this package does not make a system compliant with
+GDPR, HIPAA, SOX or any other regulation on its own:
 
-The package supports GDPR requirements:
-
-- **Right to Erasure:** Anonymization provides practical deletion
-- **Data Minimization:** Only necessary fields are processed
-- **Privacy by Design:** Anonymization at the database level
-- **Audit Trail:** Complete logging for compliance reporting
-
-### HIPAA Compliance
-
-Healthcare data protection:
-
-- **Administrative Safeguards:** Role-based access control
-- **Physical Safeguards:** Database-level security
-- **Technical Safeguards:** Encryption and audit logging
-- **Minimum Necessary:** Anonymized data access
-
-### SOX Compliance
-
-Financial data requirements:
-
-- **Internal Controls:** Automated rule application
-- **Data Integrity:** Immutable audit logs
-- **Access Controls:** Role-based permissions
-- **Change Management:** Documented rule modifications
+- Masking is not erasure. The real values stay in the database, and
+  unmasked users and the database owner still read them.
+- Nothing is encrypted by this package.
+- The audit log can be changed by anyone with write access to the
+  database.
 
 ## Reporting Security Issues
 

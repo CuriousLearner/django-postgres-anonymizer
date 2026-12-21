@@ -215,6 +215,10 @@ as PgBouncer in transaction mode. Some consequences:
   using the decorator, the mixin or the middleware are rendered and streamed as the masked role.
 - **Only the default database is masked.** A query on another database alias inside a masked block,
   for example a read replica picked by a database router, raises ``AnonymizationError``.
+- **Views are not masked through their tables.** A view or a materialized view over a masked table returns
+  the real values to masked users, also when a model with ``managed = False`` reads it. Add a rule for each
+  column of the view that shows masked data, with the view's name as the rule's table. A view built on
+  another view needs its own rules too.
 - **The middleware only sees users set by AuthenticationMiddleware.** Users authenticated later inside
   the view, such as with Django REST framework token or JWT authentication, are not masked by the
   middleware.
@@ -227,6 +231,19 @@ as PgBouncer in transaction mode. Some consequences:
   after the masked block exits.
 - Masked roles cannot write, and ``transaction.atomic(durable=True)`` cannot be used inside a masked
   block.
+
+Performance
+-----------
+
+A masked query runs the masking function for every row it reads. PostgreSQL applies a filter on a column
+that is not masked first, so a lookup by primary key masks one row. Sorting comes after masking: a list
+page that orders a table and takes the first 50 rows masks every row of the table, and takes as long as
+reading the whole table masked. Keep such pages, including the admin's change lists, away from large
+masked tables, or filter them on unmasked columns.
+
+The masking functions differ a lot in cost. ``anon.dummy_*()`` and ``anon.random_string()`` are cheap,
+``anon.fake_*()`` functions cost tens of times more per row, and ``anon.lorem_ipsum()`` thousands of times
+more.
 
 Troubleshooting
 ---------------

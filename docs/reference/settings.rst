@@ -264,7 +264,7 @@ Production
        'MASKED_GROUPS': ['analysts', 'external_auditors'],
        'VALIDATE_FUNCTIONS': True,        # ALWAYS in production
        'ALLOW_CUSTOM_FUNCTIONS': False,   # NEVER in production
-       'ENABLE_LOGGING': True,            # ALWAYS for compliance
+       'ENABLE_LOGGING': True,            # Keep the audit log
    }
 
 12-Factor App Configuration
@@ -394,7 +394,7 @@ Production Security Checklist:
 - ✅ ``ENABLED``: ``True`` (if using anonymization)
 - ✅ ``VALIDATE_FUNCTIONS``: ``True`` (always)
 - ✅ ``ALLOW_CUSTOM_FUNCTIONS``: ``False`` (unless required)
-- ✅ ``ENABLE_LOGGING``: ``True`` (for compliance)
+- ✅ ``ENABLE_LOGGING``: ``True`` (keeps the audit log)
 - ✅ Use environment variables for all settings
 - ✅ Regularly audit ``MASKED_GROUPS`` membership
 

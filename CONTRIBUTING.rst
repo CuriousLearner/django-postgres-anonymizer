@@ -84,7 +84,7 @@ Setup Git Message Template
 ----------
 
 - **Run all tests**: ``make test-all``
-- **Run specific tests**: ``make test-models``, ``make test-commands``
+- **Run specific tests**: ``make test-commands``
 - **Run integration tests**: ``make test-integration`` (requires
   PostgreSQL with anon extension)
 - **Check coverage**: Coverage reports are generated in ``htmlcov/``
@@ -99,7 +99,6 @@ Before submitting a PR, ensure your code passes all quality checks:
    make check  # Runs all checks below
    make lint   # Ruff linting
    make format # Ruff formatting (auto-fix)
-   make type-check  # MyPy type checking
    make security    # Bandit security scanning
 
 📋 Pull Request Process

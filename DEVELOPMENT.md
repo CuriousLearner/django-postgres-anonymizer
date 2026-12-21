@@ -48,9 +48,7 @@ make pre-commit-all
 ### Tools Used
 
 - **Ruff**: Fast Python linter and formatter (replaces flake8, isort, and parts of pylint)
-- **Black**: Code formatting (consistent with ruff)
 - **Bandit**: Security vulnerability scanning
-- **MyPy**: Static type checking
 - **yamllint**: YAML file linting
 - **markdownlint**: Markdown file linting
 
@@ -63,7 +61,7 @@ ruff format .
 # Lint with ruff (auto-fix safe issues)
 ruff check . --fix
 
-# Format with black (if preferred)
+# Format and auto-fix with ruff
 make format
 
 # Run all linting
@@ -71,9 +69,6 @@ make lint
 
 # Security checks
 make security
-
-# Type checking
-make type-check
 ```
 
 ## Configuration
@@ -100,7 +95,6 @@ See `.pre-commit-config.yaml` for the complete list of hooks and their configura
 make test
 
 # Run specific test types
-make test-models
 make test-commands
 make test-integration  # Requires PostgreSQL with anon extension
 
@@ -161,7 +155,7 @@ django-postgres-anonymizer/
 ├── django_postgres_anon/           # Main package
 │   ├── admin.py                    # Django admin interface
 │   ├── models.py                   # Database models
-│   ├── views.py                    # Web views
+│   ├── middleware.py               # Masks requests from users in the masked groups
 │   ├── utils.py                    # Utility functions
 │   ├── management/commands/        # Django commands
 │   └── config/presets/             # Anonymization presets
@@ -217,12 +211,12 @@ docker-compose -f docker/docker-compose.yml exec db psql -U postgres test_anon_d
 
 ## Release Process
 
-1. Update version in `pyproject.toml`
-2. Update `CHANGELOG.md`
+1. Update the version in `pyproject.toml` and `django_postgres_anon/__init__.py`
+2. Update `CHANGELOG.rst`
 3. Run full test suite: `make docker-test`
 4. Run code quality checks: `make pre-commit-all`
 5. Create and push a git tag
-6. GitHub Actions will handle the release
+6. Build and upload the package: `make publish`
 
 ## Getting Help
 
