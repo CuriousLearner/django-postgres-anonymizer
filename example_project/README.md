@@ -94,17 +94,7 @@ This example project demonstrates how to integrate and use django-postgres-anony
 
 ### 1. Create Sample Data
 
-Visit `/sample/demo-data/` or run:
-
-```bash
-python manage.py shell -c "
-from sample_app.views import create_demo_data
-from django.http import HttpRequest
-request = HttpRequest()
-request.method = 'POST'
-create_demo_data(request)
-"
-```
+Log in as a superuser, visit `/sample/demo-data/` and submit the form.
 
 ### 2. Explore the Data
 

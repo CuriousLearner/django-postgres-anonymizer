@@ -1,7 +1,7 @@
 # Makefile for Django PostgreSQL Anonymizer
 # Provides common development tasks and automation
 
-.PHONY: help install clean test test-all test-integration test-commands lint format format-check check security docs build publish-test publish dev-install venv example-setup example-demo-data example-run db-init db-apply db-status db-load-preset docker-build docker-test docker-shell docker-lint docker-example docker-clean version list-presets validate-presets pre-release dev test-workflow ci-install ci-test info pre-commit-install pre-commit-run pre-commit-all
+.PHONY: help install clean test test-all test-integration test-commands lint format format-check check security docs build publish-test publish dev-install venv example-setup example-run db-init db-apply db-status db-load-preset docker-build docker-test docker-shell docker-lint docker-example docker-clean version list-presets validate-presets pre-release dev test-workflow ci-install ci-test info pre-commit-install pre-commit-run pre-commit-all
 
 # Default Python and pip executables
 PYTHON := python3
@@ -29,15 +29,16 @@ help: ## Show this help message
 	@echo "$(BLUE)Environment Variables:$(RESET)"
 	@echo "  PYTHON        Python executable (default: python3)"
 	@echo "  PIP          Pip executable (default: pip3)"
-	@echo "  TEST_DB_NAME Database name for testing (default: test_postgres_anon)"
 
 # Development setup
-install: ## Install package in development mode
+install: ## Install package in development mode, into the active environment
 	@echo "$(BLUE)Installing django-postgres-anonymizer in development mode...$(RESET)"
 	$(PIP) install --upgrade pip
 	$(PIP) install -e ".[dev]"
 
-dev-install: venv install ## Create virtual environment and install package
+dev-install: venv ## Create virtual environment and install package into it
+	$(VENV_DIR)/bin/pip install --upgrade pip
+	$(VENV_DIR)/bin/pip install -e ".[dev]"
 	@echo "$(GREEN)Development environment ready!$(RESET)"
 
 venv: ## Create virtual environment
@@ -59,43 +60,43 @@ clean: ## Clean up build artifacts and caches
 # Testing
 test: ## Run tests with pytest
 	@echo "$(BLUE)Running tests...$(RESET)"
-	source $(VENV_DIR)/bin/activate && DJANGO_SETTINGS_MODULE=tests.settings python -m pytest tests/ -v --tb=short --no-cov --disable-warnings
+	DJANGO_SETTINGS_MODULE=tests.settings python -m pytest tests/ -v --tb=short --no-cov --disable-warnings
 
 test-all: ## Run tests with coverage report
 	@echo "$(BLUE)Running tests with coverage...$(RESET)"
-	source $(VENV_DIR)/bin/activate && DJANGO_SETTINGS_MODULE=tests.settings python -m pytest tests/ -v --tb=short
+	DJANGO_SETTINGS_MODULE=tests.settings python -m pytest tests/ -v --tb=short
 
 test-integration: ## Run integration tests (requires PostgreSQL with anon extension)
 	@echo "$(BLUE)Running integration tests...$(RESET)"
 	@echo "$(YELLOW)Note: Requires PostgreSQL with anon extension$(RESET)"
-	source $(VENV_DIR)/bin/activate && DJANGO_SETTINGS_MODULE=tests.settings python -m pytest tests/test_integration.py -v --tb=short --no-cov --disable-warnings
+	DJANGO_SETTINGS_MODULE=tests.settings python -m pytest tests/test_integration.py -v --tb=short --no-cov --disable-warnings
 
 test-commands: ## Run tests for management commands
 	@echo "$(BLUE)Testing management commands...$(RESET)"
-	source $(VENV_DIR)/bin/activate && DJANGO_SETTINGS_MODULE=tests.settings python -m pytest tests/test_commands.py -v --tb=short --no-cov --disable-warnings
+	DJANGO_SETTINGS_MODULE=tests.settings python -m pytest tests/test_commands.py -v --tb=short --no-cov --disable-warnings
 
 # Code quality
 lint: ## Run linting with ruff
 	@echo "$(BLUE)Running linting checks...$(RESET)"
-	source $(VENV_DIR)/bin/activate && ruff check django_postgres_anon tests example_project
+	ruff check django_postgres_anon tests example_project
 
 format: ## Format code with ruff
 	@echo "$(BLUE)Formatting code...$(RESET)"
-	source $(VENV_DIR)/bin/activate && ruff check --fix django_postgres_anon tests example_project
-	source $(VENV_DIR)/bin/activate && ruff format django_postgres_anon tests example_project
+	ruff check --fix django_postgres_anon tests example_project
+	ruff format django_postgres_anon tests example_project
 
 format-check: ## Check if code formatting is correct
 	@echo "$(BLUE)Checking code formatting...$(RESET)"
-	source $(VENV_DIR)/bin/activate && ruff check django_postgres_anon tests example_project
-	source $(VENV_DIR)/bin/activate && ruff format --check django_postgres_anon tests example_project
+	ruff check django_postgres_anon tests example_project
+	ruff format --check django_postgres_anon tests example_project
 
 check: lint format-check ## Run all code quality checks
 
 # Security
 security: ## Run security checks with bandit and pip-audit
 	@echo "$(BLUE)Running security checks...$(RESET)"
-	source $(VENV_DIR)/bin/activate && bandit -r django_postgres_anon/
-	source $(VENV_DIR)/bin/activate && pip-audit .
+	bandit -r django_postgres_anon/
+	pip-audit .
 
 # Documentation
 docs: ## Generate documentation
@@ -105,20 +106,20 @@ docs: ## Generate documentation
 # Building and publishing
 build: clean ## Build package for distribution
 	@echo "$(BLUE)Building package...$(RESET)"
-	source $(VENV_DIR)/bin/activate && python -m build
+	python -m build
 	@echo "$(GREEN)Package built successfully!$(RESET)"
 	@echo "$(YELLOW)Files created in dist/:$(RESET)"
 	@ls -la dist/
 
 publish-test: build ## Publish to Test PyPI
 	@echo "$(BLUE)Publishing to Test PyPI...$(RESET)"
-	source $(VENV_DIR)/bin/activate && twine upload --repository testpypi dist/*
+	twine upload --repository testpypi dist/*
 
 publish: build ## Publish to PyPI
 	@echo "$(RED)Publishing to PyPI...$(RESET)"
 	@echo "$(YELLOW)Are you sure? This will publish version $(VERSION) to PyPI.$(RESET)"
 	@read -p "Type 'yes' to confirm: " confirm && [ "$$confirm" = "yes" ] || (echo "Aborted." && exit 1)
-	source $(VENV_DIR)/bin/activate && twine upload dist/*
+	twine upload dist/*
 
 # Example project
 example-setup: ## Set up example project environment
@@ -127,11 +128,6 @@ example-setup: ## Set up example project environment
 	cd example_project && $(PYTHON) manage.py migrate
 	@echo "$(GREEN)Example project ready!$(RESET)"
 	@echo "$(YELLOW)Run: cd example_project && python manage.py runserver$(RESET)"
-
-example-demo-data: ## Create demo data in example project
-	@echo "$(BLUE)Creating demo data...$(RESET)"
-	cd example_project && $(PYTHON) manage.py shell -c "from sample_app.views import create_demo_data; from django.http import HttpRequest; req = HttpRequest(); req.method = 'POST'; create_demo_data(req)"
-	@echo "$(GREEN)Demo data created!$(RESET)"
 
 example-run: ## Run example project server
 	@echo "$(BLUE)Starting example project server...$(RESET)"
@@ -148,7 +144,7 @@ db-apply: ## Apply anonymization rules
 
 db-status: ## Show anonymization status
 	@echo "$(BLUE)Checking anonymization status...$(RESET)"
-	cd example_project && $(PYTHON) manage.py anon_status -v
+	cd example_project && $(PYTHON) manage.py anon_status -v 2
 
 db-load-preset: ## Load a preset (usage: make db-load-preset PRESET=django_auth)
 	@echo "$(BLUE)Loading preset: $(PRESET)$(RESET)"
@@ -180,7 +176,6 @@ docker-example: ## Run example project in Docker
 docker-clean: ## Clean up Docker containers and images
 	@echo "$(BLUE)Cleaning up Docker resources...$(RESET)"
 	docker-compose -f docker/docker-compose.yml down -v
-	docker system prune -f
 
 # Utility targets
 version: ## Show package version
@@ -210,7 +205,7 @@ dev: dev-install example-setup ## Complete development setup
 	@echo "$(BLUE)Next steps:$(RESET)"
 	@echo "  1. $(YELLOW)make example-run$(RESET)     - Start the example server"
 	@echo "  2. $(YELLOW)make db-init$(RESET)        - Initialize anonymizer extension"
-	@echo "  3. $(YELLOW)make example-demo-data$(RESET) - Create sample data"
+	@echo "  3. Log in as a superuser and open $(YELLOW)/sample/demo-data/$(RESET) to create sample data"
 	@echo "  4. $(YELLOW)make db-status$(RESET)      - Check status"
 
 # Testing workflow
