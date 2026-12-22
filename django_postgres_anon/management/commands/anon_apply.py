@@ -48,7 +48,7 @@ class Command(BaseCommand):
 
         applied, errors = apply_rules(rules)
         for rule in applied:
-            self.stdout.write(f"✅ Applied: {rule}")
+            self.stdout.write(f"Applied: {rule}")
         self.stdout.write(self.style.SUCCESS(f"Applied {len(applied)} masking rules"))
         for message in uninitialized_mask_messages(applied):
             self.stdout.write(self.style.WARNING(message))

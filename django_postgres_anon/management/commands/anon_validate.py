@@ -32,7 +32,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         if options["table"] == "":
             raise CommandError("--table needs a name")
-        self.stdout.write("🔍 Starting validation...")
+        self.stdout.write("Starting validation...")
 
         validation_errors = []
         validation_warnings = []
@@ -44,9 +44,9 @@ class Command(BaseCommand):
             extension_installed = installed_anon_version() is not None
             if not extension_installed:
                 validation_errors.append("PostgreSQL Anonymizer extension is not installed or initialized")
-                self.stdout.write(self.style.ERROR("❌ Extension not found"))
+                self.stdout.write(self.style.ERROR("Extension not found"))
             else:
-                self.stdout.write(self.style.SUCCESS("✅ Extension available"))
+                self.stdout.write(self.style.SUCCESS("Extension available"))
 
             # 2. Get rules to validate
             rules = MaskingRule.objects.all()
@@ -57,7 +57,7 @@ class Command(BaseCommand):
                 message = f"No rules found{' for table ' + options['table'] if options['table'] else ''}"
                 # With --table, the name is misspelt, and nothing was checked
                 (validation_errors if options["table"] else validation_warnings).append(message)
-                self.stdout.write(self.style.WARNING(f"⚠️ {message}"))
+                self.stdout.write(self.style.WARNING(message))
 
             self.stdout.write(f"Validating {rules.count()} rules...")
 
@@ -148,7 +148,7 @@ class Command(BaseCommand):
             rule.enabled = False
             rule.save()
             fixes_applied.append(f"Disabled the rule {rule}")
-            self.stdout.write("    🔧 Disabled the rule")
+            self.stdout.write("    Disabled the rule")
         return problems
 
     def _missing_masked_groups(self):
@@ -204,19 +204,19 @@ class Command(BaseCommand):
         self.stdout.write("=" * 50)
 
         if not errors and not warnings:
-            self.stdout.write(self.style.SUCCESS("🎉 All validations passed!"))
+            self.stdout.write(self.style.SUCCESS("All validations passed!"))
         else:
             if errors:
-                self.stdout.write(self.style.ERROR(f"❌ {len(errors)} ERRORS:"))
+                self.stdout.write(self.style.ERROR(f"{len(errors)} ERRORS:"))
                 for error in errors:
-                    self.stdout.write(f"  • {error}")
+                    self.stdout.write(f"  - {error}")
 
             if warnings:
-                self.stdout.write(self.style.WARNING(f"⚠️ {len(warnings)} WARNINGS:"))
+                self.stdout.write(self.style.WARNING(f"{len(warnings)} WARNINGS:"))
                 for warning in warnings:
-                    self.stdout.write(f"  • {warning}")
+                    self.stdout.write(f"  - {warning}")
 
         if fixes_applied:
-            self.stdout.write(self.style.SUCCESS(f"\n🔧 {len(fixes_applied)} FIXES APPLIED:"))
+            self.stdout.write(self.style.SUCCESS(f"\n{len(fixes_applied)} FIXES APPLIED:"))
             for fix in fixes_applied:
-                self.stdout.write(f"  • {fix}")
+                self.stdout.write(f"  - {fix}")

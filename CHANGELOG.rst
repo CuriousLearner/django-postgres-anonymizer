@@ -152,6 +152,8 @@ Unreleased
   on the same connection, so with a PL/pgSQL function or server-side prepared statements the masked user
   reads real data. The 3.3 releases also stop real data from leaking through inherited tables and
   ``security_invoker`` views
+* The commands print plain text without emojis. When their output is not in UTF-8, for example in a file on Windows,
+  they stopped with a ``UnicodeEncodeError``, and ``anon_apply`` had already set the masks then
 * The admin lists show whether a rule is enabled, and the operation and result of a log entry, in Django's own
   columns, so they can be sorted
 * ``scripts/sync-docs.sh`` runs on Linux too, and the test suite shows deprecation warnings instead of hiding

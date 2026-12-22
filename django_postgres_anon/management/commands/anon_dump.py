@@ -183,8 +183,8 @@ class Command(BaseCommand):
             raise CommandError(f"Failed to create anonymized dump: {e}")
 
         create_operation_log(operation="dump", details=details)
-        self.stdout.write(self.style.SUCCESS(f"✅ Anonymized dump created: {options['output_file']}"))
-        self.stdout.write("⚠️  This dump contains anonymized data - do not use for production restore!")
+        self.stdout.write(self.style.SUCCESS(f"Anonymized dump created: {options['output_file']}"))
+        self.stdout.write("This dump contains anonymized data - do not use for production restore!")
 
     def _masked_connection(self, masked_role):
         """Return the arguments and the environment that mask pg_dump's connection from its first query on
@@ -249,4 +249,4 @@ class Command(BaseCommand):
         if errors:
             raise AnonymizationError("\n".join(["Failed to apply masking rules:", *errors]))
 
-        self.stdout.write(self.style.SUCCESS("✅ All masking rules applied successfully"))
+        self.stdout.write(self.style.SUCCESS("All masking rules applied successfully"))

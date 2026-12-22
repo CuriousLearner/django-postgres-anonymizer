@@ -90,7 +90,7 @@ def test_commands_report_a_missing_extension(tmp_path):
     with pytest.raises(CommandError, match="^Validation failed with errors$"):
         call_command("anon_validate", stdout=out)
     assert "PostgreSQL Anonymizer extension is not installed" in out.getvalue()
-    assert "Extension: ❌ Not installed" in call_command_with_output("anon_status")
+    assert "Extension: Not installed" in call_command_with_output("anon_status")
 
 
 @pytest.mark.django_db
@@ -194,17 +194,17 @@ def test_anon_status_command():
     output = call_command_with_output("anon_status")
 
     assert "=== PostgreSQL Anonymizer Status ===" in output
-    assert "Extension: ✅ Installed" in output
-    assert "Dynamic masking: ✅ On" in output
+    assert "Extension: Installed" in output
+    assert "Dynamic masking: On" in output
     assert "Total rules: 3" in output
     assert "Enabled rules: 2" in output
-    assert "❌ Rules Applied - " in output
+    assert "Rules Applied (failed) - " in output
     assert "auth_user: 1 rules" in output
     assert "auth_user.email: anon." not in output
     assert "auth_user.email: anon." in call_command_with_output("anon_status", verbosity=2)
     with connection.cursor() as cursor:
         cursor.execute("SET LOCAL anon.transparent_dynamic_masking TO off")
-    assert "Dynamic masking: ❌ Off" in call_command_with_output("anon_status")
+    assert "Dynamic masking: Off" in call_command_with_output("anon_status")
 
 
 @pytest.mark.django_db
@@ -247,7 +247,7 @@ def test_anon_validate_says_what_is_wrong_with_a_rule(column, function_expr, pro
     with pytest.raises(CommandError, match="^Validation failed with errors$"):
         call_command("anon_validate", stdout=out)
 
-    assert f"1 ERRORS:\n  • auth_user.{column}: {problem}" in out.getvalue()
+    assert f"1 ERRORS:\n  - auth_user.{column}: {problem}" in out.getvalue()
 
 
 @pytest.mark.django_db
@@ -385,10 +385,11 @@ def test_anon_load_yaml_refuses_a_file_it_cannot_load(tmp_path, content, error):
 @pytest.mark.django_db
 def test_anon_load_yaml_dry_run(tmp_path):
     """Test loading YAML with --dry-run flag"""
-    output = call_command_with_output("anon_load_yaml", write_yaml(tmp_path / "rules.yaml", [EMAIL]), "--dry-run")
+    yaml_file = write_yaml(tmp_path / "rules.yaml", [EMAIL, {**EMAIL, "column": "last_name", "enabled": False}])
+    output = call_command_with_output("anon_load_yaml", yaml_file, "--dry-run")
 
-    assert "DRY RUN SUMMARY" in output
-    assert "Would load 1 rules:\n  ✅ auth_user.email -> anon.fake_email()" in output
+    assert "DRY RUN SUMMARY\nWould load 2 rules:\n  auth_user.email -> anon.fake_email()\n" in output
+    assert "  auth_user.last_name -> anon.fake_email() (disabled)\n" in output
     assert not MaskingRule.objects.exists()
 
 
@@ -411,7 +412,7 @@ def test_anon_load_yaml_leaves_existing_rules_alone_unless_told_to_overwrite(tmp
     assert "Skipped 1 existing rules" in dry_run
     assert "Would load 0 rules" in dry_run
     dry_run = call_command_with_output("anon_load_yaml", yaml_file, "--dry-run", "--overwrite")
-    assert "Would load 1 rules:\n  ✅ auth_user.email -> anon.fake_email()" in dry_run
+    assert "Would load 1 rules:\n  auth_user.email -> anon.fake_email()" in dry_run
 
     assert "Skipped 1 existing rules" in call_command_with_output("anon_load_yaml", yaml_file)
     assert list(MaskingRule.objects.values()) == before

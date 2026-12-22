@@ -26,8 +26,8 @@ def test_records_show_what_they_are():
     assert str(MaskingRule(table_name="users", column_name="email")) == "users.email"
     assert str(MaskingPreset(name="Q3 audit")) == "Q3 audit"
     assert str(MaskedRole(role_name="analytics_reader")) == "analytics_reader"
-    assert str(MaskingLog(operation="apply")).startswith("✅ Rules Applied")
-    assert str(MaskingLog(operation="apply", success=False)).startswith("❌ Rules Applied")
+    assert str(MaskingLog(operation="apply")).startswith("Rules Applied - ")
+    assert str(MaskingLog(operation="apply", success=False)).startswith("Rules Applied (failed) - ")
 
 
 @pytest.mark.django_db

@@ -41,7 +41,7 @@ class Command(BaseCommand):
             except FileNotFoundError as e:
                 raise CommandError(f"File not found. {e}")
 
-        self.stdout.write(f"📥 Loading rules from: {file_path}")
+        self.stdout.write(f"Loading rules from: {file_path}")
 
         try:
             metadata, rules_data = self._read_yaml(file_path)
@@ -59,7 +59,7 @@ class Command(BaseCommand):
                     rule.enabled = False
                     rule.save()  # Triggers the signal that removes the rule's security label
                 if rules_to_disable:
-                    self.stdout.write(f"🔄 Disabled {len(rules_to_disable)} existing rules")
+                    self.stdout.write(f"Disabled {len(rules_to_disable)} existing rules")
 
                 preset = self._get_preset(options["preset_name"], metadata, file_path)
                 # After the preset: its unique name makes a second load of the same file wait for the first one
@@ -69,9 +69,9 @@ class Command(BaseCommand):
                     rule.save()
                 preset.rules.add(*rules)
                 if created:
-                    self.stdout.write(f"✅ Created {len(created)} new rules")
+                    self.stdout.write(f"Created {len(created)} new rules")
                 if updated:
-                    self.stdout.write(f"🔄 Updated {len(updated)} existing rules")
+                    self.stdout.write(f"Updated {len(updated)} existing rules")
 
             create_operation_log(
                 operation="load_yaml",
@@ -93,7 +93,7 @@ class Command(BaseCommand):
 
         enabled = sum(rule.enabled for rule in rules)
         self.stdout.write(
-            self.style.SUCCESS(f"🎉 Loaded {len(rules)} rules: {enabled} enabled, {len(rules) - enabled} disabled")
+            self.style.SUCCESS(f"Loaded {len(rules)} rules: {enabled} enabled, {len(rules) - enabled} disabled")
         )
 
     def _read_yaml(self, file_path):
@@ -141,10 +141,10 @@ class Command(BaseCommand):
         if errors:
             self.stdout.write(self.style.ERROR("Validation errors:"))
             for error in errors:
-                self.stdout.write(f"  ❌ {error}")
+                self.stdout.write(f"  {error}")
             raise CommandError(f"Found {len(errors)} validation errors")
 
-        self.stdout.write(self.style.SUCCESS(f"✅ Validated {len(validated)} rules"))
+        self.stdout.write(self.style.SUCCESS(f"Validated {len(validated)} rules"))
         return validated
 
     def _rules_to_disable(self, rules_data):
@@ -173,7 +173,7 @@ class Command(BaseCommand):
             else:
                 skipped += 1
         if skipped:
-            self.stdout.write(f"⏭️ Skipped {skipped} existing rules (use --overwrite to update)")
+            self.stdout.write(f"Skipped {skipped} existing rules (use --overwrite to update)")
         return created, updated
 
     def _get_preset(self, name, metadata, file_path):
@@ -182,15 +182,14 @@ class Command(BaseCommand):
         name = name or metadata.get("name") or Path(file_path).stem
         description = metadata.get("description") or f"Loaded from {Path(file_path).name}"
         preset, created = MaskingPreset.objects.get_or_create(name=name, defaults={"description": description})
-        self.stdout.write(f"📋 {'Created' if created else 'Using existing'} preset: {preset.name}")
+        self.stdout.write(f"{'Created' if created else 'Using existing'} preset: {preset.name}")
         return preset
 
     def _print_dry_run(self, rules, rules_to_disable):
-        self.stdout.write(self.style.SUCCESS("\n🔍 DRY RUN SUMMARY"))
+        self.stdout.write(self.style.SUCCESS("\nDRY RUN SUMMARY"))
         self.stdout.write(f"Would load {len(rules)} rules:")
         for rule in rules:
-            status = "✅" if rule.enabled else "⏸️"
-            self.stdout.write(f"  {status} {rule} -> {rule.function_expr}")
+            self.stdout.write(f"  {rule} -> {rule.function_expr}{'' if rule.enabled else ' (disabled)'}")
         if rules_to_disable:
             names = ", ".join(map(str, rules_to_disable))
             self.stdout.write(f"\nWould disable {len(rules_to_disable)} existing rules: {names}")

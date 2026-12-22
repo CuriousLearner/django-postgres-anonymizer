@@ -46,7 +46,7 @@ class Command(BaseCommand):
         if dangerous and not (options["confirm"] or dry_run):
             raise CommandError("This action requires confirmation. Use --confirm to proceed.")
 
-        self.stdout.write("🗑️ Starting anonymization removal...")
+        self.stdout.write("Starting anonymization removal...")
 
         labels, rules, presets, roles, errors = [], [], [], [], []
         details = {
@@ -109,7 +109,7 @@ class Command(BaseCommand):
         else:
             self.stdout.write(
                 self.style.SUCCESS(
-                    f"🧹 Removed {len(labels)} labels, {len(rules)} rules, {len(presets)} presets, {len(roles)} roles"
+                    f"Removed {len(labels)} labels, {len(rules)} rules, {len(presets)} presets, {len(roles)} roles"
                 )
             )
 
@@ -140,10 +140,10 @@ class Command(BaseCommand):
                         cursor.execute(generate_remove_anonymization_sql(table_ref, column_name))
                 except DatabaseError as e:
                     errors.append(name)
-                    self.stdout.write(self.style.ERROR(f"❌ Failed to remove label {name}: {e}"))
+                    self.stdout.write(self.style.ERROR(f"Failed to remove label {name}: {e}"))
                 else:
                     removed.append(name)
-                    self.stdout.write(f"✅ Removed label: {name}")
+                    self.stdout.write(f"Removed label: {name}")
 
         return removed, errors
 
@@ -170,7 +170,7 @@ class Command(BaseCommand):
                 self.stdout.write(f"  - {name}")
             return []
         records.delete()
-        self.stdout.write(f"🗑️ Removed {len(names)} {kind} from Django")
+        self.stdout.write(f"Removed {len(names)} {kind} from Django")
         return names
 
     def _remove_extension(self, dry_run):
@@ -182,4 +182,4 @@ class Command(BaseCommand):
         # No CASCADE: it would silently drop views and other objects built on anon functions
         with connection.cursor() as cursor:
             cursor.execute("DROP EXTENSION IF EXISTS anon")
-        self.stdout.write(self.style.ERROR("⚠️ Removed PostgreSQL Anonymizer extension"))
+        self.stdout.write(self.style.ERROR("Removed PostgreSQL Anonymizer extension"))
