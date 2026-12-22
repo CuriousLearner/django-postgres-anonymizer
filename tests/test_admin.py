@@ -139,7 +139,6 @@ def test_preset_export_round_trips_through_anon_load_yaml(request_from_admin, tm
     yaml_file.write_bytes(response.content)
     call_command("anon_load_yaml", str(yaml_file), "--preset-name", "reloaded", stdout=StringIO())
     assert MaskingRule.objects.get(column_name="email").function_expr == "anon.partial({col}, 1, '***', 1)"
-    # The file's name only: the description is copied into dumps, and the path shows the server's layout
     assert MaskingPreset.objects.get(name="reloaded").description == "Loaded from exported.yaml"
 
 

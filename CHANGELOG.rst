@@ -20,9 +20,8 @@ Unreleased
   ``anon_drop --confirm`` ran. It also removed the extension's own labels. Without them masked users can read
   real values in ``pg_stats`` and the secret ``anon.salt`` in ``pg_db_role_setting``
 * Run ``python manage.py migrate``, and again with ``--database`` for each other database that has this
-  package's tables. Migration ``0004`` shortens preset descriptions that hold the path of the file they were
-  loaded from to the file's name, because ``anon_dump`` copies them. Migration ``0005`` drops
-  ``MaskingPreset.preset_type``, and ``0006`` adds an operation type to ``MaskingLog``
+  package's tables. Migration ``0005`` drops ``MaskingPreset.preset_type``, and ``0006`` adds an operation type
+  to ``MaskingLog``
 * Remove ``--force`` from ``anon_init`` and ``--preset-type`` from ``anon_load_yaml`` in your scripts
 * Make ``MaskedGroupsMixin`` the first base class of the Django REST framework views that users in
   ``MASKED_GROUPS`` call with a token, a JWT or basic authentication. ``AnonRoleMiddleware`` now raises an
@@ -72,6 +71,10 @@ Unreleased
   django-oauth-toolkit or the token blacklist of simplejwt, or has a ``django_session`` table outside the default
   ``search_path``, for example in a schema for each tenant. Revoke them if somebody else had the dump. Tokens of
   Django REST framework never expire: ``Token.objects.all().delete()`` revokes them, and clients log in again
+* Those dumps hold the masking rules too. If a rule contains a salt, change it, run ``anon_apply``, and treat that
+  column as not masked in the old dumps
+* A database restored from a new dump has no masking rules. If you need them there, load them with
+  ``anon_load_yaml`` and use another salt. With the old one, people can guess the values behind the hashes there
 * ``anon_dump`` writes the rows of a partition to load through its parent table. A dump of a single partition
   therefore restores only into a database that has the parent table
 
@@ -129,8 +132,8 @@ Unreleased
   connection's startup options, and the command stops unless a new connection has it and sees the masks
 * ``anon_dump`` passes the ``options`` from the database's ``OPTIONS`` to ``pg_dump``. When dynamic masking was
   switched on only there, the dump held real data
-* ``anon_dump`` leaves out the rows of ``django_session``, ``django_admin_log`` and ``MaskingLog`` in every schema,
-  and those of their partitions and child tables. It dumped the rows of a table outside the default ``search_path``
+* ``anon_dump`` leaves out the rows of ``django_session`` and ``django_admin_log`` in every schema, and those of
+  their partitions and child tables. It dumped the rows of a table outside the default ``search_path``
 * ``anon_dump`` leaves out the tokens of Django REST framework, simplejwt and django-oauth-toolkit, and the session
   keys that django-allauth stores. They are live logins on the source database
 * ``anon_dump`` stops in a transaction that has not committed its masks. ``pg_dump`` does not see such masks and
@@ -218,8 +221,10 @@ Unreleased
   replica. A replica can be behind, so ``anon_apply`` and ``anon_dump`` could miss a rule that was just saved
 * Saving a rule that was read earlier does not overwrite when it was last applied. A rule that was disabled and
   enabled again showed as applied, although its mask was gone
-* ``anon_dump`` leaves out the rows of the ``MaskingLog`` table, which hold staff usernames and server
-  paths, and ``anon_load_yaml`` stores the name of the file it loaded in the preset's description, not its path
+* ``anon_dump`` leaves out the rows of this package's tables. ``MaskingLog`` holds staff usernames and server
+  paths, and a rule can contain a salt, as in ``anon.digest({col}, 'salt', 'sha256')``. Whoever has the salt can
+  find the value behind a hash by hashing guesses
+* ``anon_load_yaml`` stores the name of the file it loaded in the preset's description, not its path
 * ``anon_validate`` fails, ``anon_dump`` refuses to run, and ``anon_apply`` and the admin's apply action warn
   when a rule uses a mask that needs the data ``anon.init()`` loads, in a database where it has not run.
   Masks such as ``anon.fake_email()``, ``anon.pseudo_email()`` and ``anon.lorem_ipsum()`` return NULL until

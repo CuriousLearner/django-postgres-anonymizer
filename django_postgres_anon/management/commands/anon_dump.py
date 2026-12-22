@@ -8,7 +8,7 @@ from django.db import connection
 from django_postgres_anon.config import get_anon_setting
 from django_postgres_anon.context_managers import anonymized_data
 from django_postgres_anon.exceptions import AnonymizationError
-from django_postgres_anon.models import MaskingLog, MaskingRule
+from django_postgres_anon.models import MaskingRule
 from django_postgres_anon.utils import (
     apply_rules,
     create_operation_log,
@@ -157,9 +157,11 @@ class Command(BaseCommand):
                     if not tables:
                         raise AnonymizationError(f"No table matches {name!r}")
                     cmd += [f"{option}={table}" for table in tables]
-            # Keep these tables but not their rows: admin log entries name real objects, and the masking log holds
-            # staff usernames and server paths. In every schema: a name alone only finds tables on the search_path
-            for name in (*LOGIN_TABLES, "django_admin_log", MaskingLog._meta.db_table):
+            # Keep these tables but not their rows: a rule can contain a salt, the masking log holds staff usernames
+            # and server paths, and admin log entries name real objects. In every schema: a name alone only finds
+            # tables on the search_path
+            cmd.append("--exclude-table-data=*.django_postgres_anon_*")
+            for name in (*LOGIN_TABLES, "django_admin_log"):
                 cmd.append(f"--exclude-table-data=*.{name}")
                 # Partitions and child tables have other names, which the pattern does not match
                 children = [table for table in matching_tables(f"*.{name}") if not table.endswith(f".{name}")]

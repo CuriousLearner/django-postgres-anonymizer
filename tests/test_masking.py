@@ -1992,13 +1992,15 @@ def test_anon_load_yaml_is_all_or_nothing(tmp_path):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_anon_dump_leaves_out_logins_logs_and_large_objects(tmp_path, monkeypatch):
+def test_anon_dump_leaves_out_logins_logs_rules_and_large_objects(tmp_path, monkeypatch):
     call_command("anon_load_yaml", "django_auth", stdout=StringIO())
+    # Whoever knows the salt can find the value behind a hash by hashing guesses
+    salted = "anon.digest({col}, 'salt_of_the_rule', 'sha256')"
+    assert MaskingRule.objects.filter(column_name="last_name", enabled=True).update(function_expr=salted)
     user = User.objects.create_user("dump_user", password="correct horse battery staple")
     client = Client()
     client.force_login(user)
     LogEntry.objects.create(user=user, object_repr=REAL_EMAIL, action_flag=ADDITION)
-    MaskingLog.objects.create(operation="apply", user="staff_member_in_the_log")
     login_tables = [
         "django_session",
         "usersessions_usersession",
@@ -2041,5 +2043,6 @@ def test_anon_dump_leaves_out_logins_logs_and_large_objects(tmp_path, monkeypatc
     assert "excluded_key" not in dump
     assert REAL_EMAIL not in dump
     assert "CREATE TABLE public.django_postgres_anon_maskinglog" in dump
-    assert "staff_member_in_the_log" not in dump
+    assert "COPY public.django_postgres_anon_" not in dump
+    assert "salt_of_the_rule" not in dump
     assert b"uploaded file".hex() not in dump

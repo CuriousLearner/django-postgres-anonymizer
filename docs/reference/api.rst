@@ -269,7 +269,10 @@ The dump keeps these tables of every schema but leaves out their rows:
   (``token_blacklist_outstandingtoken``, ``token_blacklist_blacklistedtoken``) and django-oauth-toolkit
   (``oauth2_provider_accesstoken``, ``oauth2_provider_refreshtoken``)
 * ``django_admin_log``, because its entries name the real objects they changed
-* The ``MaskingLog`` table, because it holds staff usernames and server paths
+* The tables of this package. ``MaskingLog`` holds staff usernames and server paths, and a rule can contain a salt,
+  as in ``anon.digest({col}, 'salt', 'sha256')``. Whoever has the salt can find the value behind a hash by hashing
+  guesses. The restored database has no rules. If you need them there, load them with ``anon_load_yaml`` and use
+  another salt
 
 A table of your own with a foreign key to one of these makes the restore fail. Leave it out with ``--exclude-tables``.
 
@@ -278,6 +281,8 @@ The dump has no large objects either, because the extension cannot mask them. Th
 Rules mask values, not names. The names of schemas, tables, partitions and database users are in the dump, and so are the values that a partition is made for. A schema or a partition for each customer shows who your customers are.
 
 Other secrets are in the dump until you add rules for them, for example those that django-allauth stores in ``socialaccount_socialapp``, ``socialaccount_socialtoken`` and ``mfa_authenticator``, and django-otp in ``otp_totp_totpdevice``. ``anon.random_string(40)`` masks a text column, and ``anon.ternary(true, '{}'::jsonb, data)`` a JSON column named ``data``.
+
+The source of your own functions is in the dump too. Pass a salt to a masking function from the rule, as in ``masks.hash_email({col}, 'salt')``, and do not write it into the function.
 
 Rows of a partitioned table are written to load through the parent table, because a masked partition key may no longer fit the partition the row came from. A dump of a single partition therefore needs the parent table when it is restored.
 
