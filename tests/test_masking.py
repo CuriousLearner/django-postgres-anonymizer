@@ -2065,7 +2065,7 @@ def test_nothing_runs_masked_on_a_server_without_the_anon_library(db):
         pass
     out = StringIO()
     call_command("anon_status", stdout=out)
-    assert "Dynamic masking: ❌ Off. Run anon_init\nPrivacy by default: unknown\n" in out.getvalue()
+    assert "Dynamic masking: Off. Run anon_init\nPrivacy by default: unknown\n" in out.getvalue()
 
 
 def test_anon_init_initializes_an_installed_extension(email_rule):

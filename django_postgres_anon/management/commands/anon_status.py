@@ -17,19 +17,19 @@ class Command(BaseCommand):
             with connection.cursor() as cursor:
                 extversion = installed_anon_version()
                 if extversion is None:
-                    self.stdout.write("Extension: ❌ Not installed")
+                    self.stdout.write("Extension: Not installed")
                     return
 
-                self.stdout.write(f"Extension: ✅ Installed (v{extversion})")
+                self.stdout.write(f"Extension: Installed (v{extversion})")
                 version_error = anon_version_error(extversion)
                 if version_error:
-                    self.stdout.write(self.style.ERROR(f"  ❌ {version_error}"))
+                    self.stdout.write(self.style.ERROR(f"  {version_error}"))
 
                 # Empty while the anon library is not loaded, and then nothing is masked
                 cursor.execute("SELECT name, setting FROM pg_settings WHERE name LIKE 'anon.%'")
                 settings = dict(cursor.fetchall())
                 masking = settings.get("anon.transparent_dynamic_masking") == "on"
-                self.stdout.write(f"Dynamic masking: {'✅ On' if masking else '❌ Off. Run anon_init'}")
+                self.stdout.write(f"Dynamic masking: {'On' if masking else 'Off. Run anon_init'}")
                 self.stdout.write(f"Privacy by default: {settings.get('anon.privacy_by_default', 'unknown')}")
 
                 self.stdout.write(f"Masked columns: {len(labeled_columns(cursor))}")

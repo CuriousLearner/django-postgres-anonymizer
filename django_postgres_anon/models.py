@@ -137,8 +137,7 @@ class MaskingLog(models.Model):
         ordering = ["-timestamp"]
 
     def __str__(self) -> str:
-        status = "✅" if self.success else "❌"
-        return f"{status} {self.get_operation_display()} - {self.timestamp}"
+        return f"{self.get_operation_display()}{'' if self.success else ' (failed)'} - {self.timestamp}"
 
 
 logger = logging.getLogger(__name__)

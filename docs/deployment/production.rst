@@ -204,9 +204,9 @@ Safe Deployment Steps
 
       # Verify emails are different (anonymization is working)
       if original_email and anon_email and original_email != anon_email:
-          print('✓ Anonymization verified: email changed')
+          print('Anonymization verified: email changed')
       else:
-          print('✗ Anonymization may not be working')
+          print('Anonymization may not be working')
       "
 
 Health Checks

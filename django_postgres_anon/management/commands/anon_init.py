@@ -20,7 +20,7 @@ class Command(BaseCommand):
                 if not cursor.fetchone()[0]:
                     self.stdout.write("Initializing anonymizer...")
                     cursor.execute("SELECT anon.init();")
-                    message = "✅ Anonymizer initialized successfully!"
+                    message = "Anonymizer initialized successfully!"
 
                 self._enable_dynamic_masking(cursor)
 
@@ -35,7 +35,7 @@ class Command(BaseCommand):
                 self.stdout.write(f"   Privacy by default: {privacy_default}")
                 version_error = anon_version_error(version)
                 if version_error:  # masked queries are refused on this release
-                    self.stdout.write(self.style.WARNING(f"⚠️ {version_error}"))
+                    self.stdout.write(self.style.WARNING(version_error))
 
                 create_operation_log(
                     operation="init", details={"version": version, "privacy_by_default": privacy_default}
