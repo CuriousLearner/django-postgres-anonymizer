@@ -35,7 +35,7 @@
                     <div class="mb-3">
                         <label for="function_expr" class="form-label">Anonymization Function</label>
                         <input type="text" class="form-control" id="function_expr" name="function_expr"
-                               placeholder="e.g., anon.fake_email()" value="{{ request.POST.function_expr }}">
+                               placeholder="e.g., anon.dummy_safe_email()" value="{{ request.POST.function_expr }}">
                         <div class="form-text">Enter a PostgreSQL Anonymizer function to validate</div>
                     </div>
 
@@ -70,21 +70,16 @@
             </div>
             <div class="card-body">
                 {% if suggestions %}
-                    <p class="text-muted">Suggested functions for <strong>{{ request.POST.column_type|default:"email" }}</strong> columns:</p>
+                    <p class="text-muted">Suggested functions for <strong>{{ request.POST.column_type }}</strong> columns:</p>
                     {% for suggestion in suggestions %}
                     <div class="border rounded p-2 mb-2">
-                        <code class="text-success">{{ suggestion.function }}</code>
-                        <br><small class="text-muted">{{ suggestion.description }}</small>
-                        <button class="btn btn-sm btn-outline-primary float-end"
-                                onclick="document.getElementById('function_expr').value='{{ suggestion.function }}'">
+                        <code class="text-success">{{ suggestion }}</code>
+                        <button class="btn btn-sm btn-outline-primary float-end" data-function="{{ suggestion }}"
+                                onclick="document.getElementById('function_expr').value = this.dataset.function">
                             Use This
                         </button>
                     </div>
                     {% endfor %}
-                {% elif suggestion_error %}
-                    <div class="alert alert-warning">
-                        <i class="fas fa-exclamation-triangle me-2"></i>{{ suggestion_error }}
-                    </div>
                 {% else %}
                     <p class="text-muted">Submit the form to get function suggestions.</p>
                 {% endif %}
@@ -110,7 +105,6 @@
                             <tr>
                                 <th>Function</th>
                                 <th>Status</th>
-                                <th>Message</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -128,7 +122,6 @@
                                         </span>
                                     {% endif %}
                                 </td>
-                                <td>{{ result.message }}</td>
                             </tr>
                             {% endfor %}
                         </tbody>
@@ -154,21 +147,21 @@
                     <div class="col-md-6">
                         <h6>Basic Functions</h6>
                         <ul class="list-unstyled">
-                            <li><code style="color: #6f42c1;">anon.fake_email()</code> - Generate fake email</li>
-                            <li><code style="color: #6f42c1;">anon.fake_first_name()</code> - Generate fake first name</li>
-                            <li><code style="color: #6f42c1;">anon.fake_last_name()</code> - Generate fake last name</li>
+                            <li><code style="color: #6f42c1;">anon.dummy_safe_email()</code> - Generate fake email</li>
+                            <li><code style="color: #6f42c1;">anon.dummy_first_name()</code> - Generate fake first name</li>
+                            <li><code style="color: #6f42c1;">anon.dummy_last_name()</code> - Generate fake last name</li>
                             <li><code style="color: #6f42c1;">anon.dummy_phone_number()</code> - Generate fake phone</li>
-                            <li><code style="color: #6f42c1;">anon.fake_company()</code> - Generate fake company</li>
+                            <li><code style="color: #6f42c1;">anon.dummy_company_name()</code> - Generate fake company</li>
                         </ul>
                     </div>
                     <div class="col-md-6">
                         <h6>Advanced Functions</h6>
                         <ul class="list-unstyled">
-                            <li><code style="color: #6f42c1;">anon.hash({col})</code> - Hash column value</li>
-                            <li><code style="color: #6f42c1;">anon.partial({col}, 2, "***", 2)</code> - Partial masking</li>
+                            <li><code style="color: #6f42c1;">anon.hash({col})</code> - Hash a text column. Set <code>anon.salt</code>, or phone numbers and other short values can be guessed</li>
+                            <li><code style="color: #6f42c1;">anon.partial({col}, 2, '***', 2)</code> - Partial masking</li>
                             <li><code style="color: #6f42c1;">anon.noise({col}, 0.1)</code> - Add numeric noise</li>
                             <li><code style="color: #6f42c1;">anon.random_string(10)</code> - Random string</li>
-                            <li><code style="color: #6f42c1;">anon.lorem_ipsum()</code> - Lorem ipsum text</li>
+                            <li><code style="color: #6f42c1;">anon.dummy_words('[4,9)')</code> - A few random words</li>
                         </ul>
                     </div>
                 </div>

@@ -74,9 +74,20 @@ scripts. After installing the new release on the database server, run this in ea
    python manage.py anon_init
 
 The masking rules on the columns and the masked roles survive the drop, and ``anon_init`` creates the
-extension again and loads its data. ``DROP EXTENSION`` is refused while views or other objects use ``anon``
-functions: drop those first and create them again afterwards. Until this is done, the database still reports
-the old release, and masked requests fail if it is older than the package supports.
+extension again and loads its data. Until this is done, the database still reports the old release, and masked
+requests fail if it is older than the package supports.
+
+``DROP EXTENSION`` is refused while views or other objects use ``anon`` functions. Drop those first and create
+them again afterwards. It is also refused while the ``anon`` schema holds functions of your own. Move those to
+a schema of your own, change your rules to the new name and run ``anon_apply``:
+
+.. code-block:: sql
+
+   CREATE SCHEMA masks;
+   SECURITY LABEL FOR anon ON SCHEMA masks IS 'TRUSTED';
+   ALTER FUNCTION anon.my_mask() SET SCHEMA masks;
+
+Rules can use such a function when ``ALLOW_CUSTOM_FUNCTIONS`` is on.
 
 Deployment Process
 ------------------
