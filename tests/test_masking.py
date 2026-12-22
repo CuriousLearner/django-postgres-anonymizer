@@ -22,7 +22,7 @@ from django.contrib.sessions.models import Session
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import DatabaseError, connection, connections, transaction
-from django.db.models.signals import post_save, pre_delete, pre_save
+from django.db.models.signals import post_delete, post_save, pre_delete, pre_save
 from django.http import HttpResponse, StreamingHttpResponse
 from django.template import engines
 from django.template.response import TemplateResponse
@@ -688,20 +688,66 @@ def test_disabling_an_applied_rule_removes_its_label(email_rule):
     email_rule.save()
 
     assert column_label("people", "email") is None
+    assert MaskingRule.objects.get().applied_at is None
     log = MaskingLog.objects.get(operation="drop")
     assert log.details == {"table": "people", "column": "email", "source": "rule_disabled"}
 
 
-def test_copying_a_disabled_rule_to_another_database_keeps_its_label(email_rule):
+def test_enabling_a_disabled_rule_again_does_not_mark_it_applied(email_rule):
+    older_copy = MaskingRule.objects.get()
+    email_rule.enabled = False
+    email_rule.save()
+
+    for copy in (email_rule, older_copy):
+        copy.enabled = True
+        copy.save()
+        assert MaskingRule.objects.get().applied_at is None
+
+
+def test_saving_an_older_copy_keeps_the_mask_of_an_enabled_rule(email_rule):
+    """A copy that was read while the rule was disabled, and that only saves its notes"""
+    email_rule.enabled = False
+    email_rule.save(update_fields=["notes"])
+
+    assert column_label("people", "email") is not None
+    assert MaskingRule.objects.get().applied_at is not None
+
+
+def test_saving_and_deleting_a_copy_in_another_database_keeps_the_mask(email_rule):
     """Sends the signals by hand: in the tests, the other database is a second connection to the same one"""
     email_rule.enabled = False
     pre_save.send(MaskingRule, instance=email_rule)
-    post_save.send(MaskingRule, instance=email_rule, created=True)
-
+    post_save.send(MaskingRule, instance=email_rule, using="other")
     assert column_label("people", "email") is not None
 
+    email_rule.enabled = True
+    post_delete.send(MaskingRule, instance=email_rule, using="other")
+    assert column_label("people", "email") is not None
+    assert not MaskingLog.objects.filter(operation="drop").exists()
 
-def test_deleting_an_applied_rule_removes_its_label(email_rule):
+
+def test_rules_of_a_preset_come_from_the_database_of_the_preset():
+    assert MaskingPreset.from_db("other", ["id"], [1]).rules.all().db == "other"
+
+
+@pytest.mark.django_db(databases=["default", "other"])
+def test_deleting_a_rule_that_is_kept_in_another_database_removes_its_mask(email_rule, settings):
+    class RulesRouter:
+        def db_for_write(self, model, **hints):
+            return "other" if model is MaskingRule else None
+
+    settings.DATABASE_ROUTERS = [RulesRouter()]
+    assert MaskingRule.objects.all().db == "other"
+    post_delete.send(MaskingRule, instance=email_rule, using="other")
+
+    assert column_label("people", "email") is None
+
+
+@pytest.mark.parametrize("edited", [False, True])
+def test_deleting_an_applied_rule_removes_its_label(email_rule, edited):
+    if edited:  # it has to be applied again, but its old label is still there
+        email_rule.function_expr = "anon.fake_iban()"
+        email_rule.save()
     email_rule.delete()
 
     assert column_label("people", "email") is None
@@ -709,9 +755,18 @@ def test_deleting_an_applied_rule_removes_its_label(email_rule):
     assert log.details == {"table": "people", "column": "email", "source": "rule_deleted"}
 
 
+class ReplicaRouter:
+    """Sends reads of rules to a database that the tests may not use"""
+
+    def db_for_read(self, model, **hints):
+        return "other" if model is MaskingRule else None
+
+
+@pytest.mark.parametrize("routers", [[], [ReplicaRouter()]], ids=["one database", "read replica"])
 @pytest.mark.parametrize("remove", ["disable", "delete"])
-def test_removing_a_child_table_rule_leaves_the_parent_rule_mask(child_table_rule, remove):
+def test_removing_a_child_table_rule_leaves_the_parent_rule_mask(child_table_rule, remove, routers, settings):
     """The parent's rule covers the child table again, so its column must not end up without a mask"""
+    settings.DATABASE_ROUTERS = routers
     leaf = child_table_rule.leaf
     own_rule = MaskingRule.objects.create(table_name=leaf, column_name="ssn", function_expr="anon.random_string(5)")
     assert apply_rules([own_rule]) == ([own_rule], [])
@@ -724,6 +779,30 @@ def test_removing_a_child_table_rule_leaves_the_parent_rule_mask(child_table_rul
 
     assert column_label(leaf, "ssn") == "MASKED WITH FUNCTION anon.random_string(8)"
     assert MaskingLog.objects.get(operation="drop").details["covered_by"] == ["visits.ssn"]
+
+
+def test_removing_a_rule_leaves_the_mask_of_a_rule_that_spells_the_table_differently(email_rule):
+    other = MaskingRule.objects.create(
+        table_name="public.people", column_name="email", function_expr="anon.random_string(5)"
+    )
+    assert apply_rules([other]) == ([other], [])
+
+    email_rule.delete()
+
+    assert column_label("people", "email") == "MASKED WITH FUNCTION anon.random_string(5)"
+
+
+def test_removing_a_child_table_rule_leaves_the_mask_of_an_edited_parent_rule(child_table_rule):
+    """An edited rule has to be applied again, but until then its old mask is still in place"""
+    leaf = child_table_rule.leaf
+    own_rule = MaskingRule.objects.create(table_name=leaf, column_name="ssn", function_expr="anon.random_string(5)")
+    assert apply_rules([own_rule]) == ([own_rule], [])
+    child_table_rule.function_expr = "anon.random_string(9)"
+    child_table_rule.save()
+
+    own_rule.delete()
+
+    assert column_label(leaf, "ssn") == "MASKED WITH FUNCTION anon.random_string(9)"
 
 
 def test_removing_a_child_table_rule_does_not_apply_a_parent_rule_that_was_never_applied(child_table_rule):
@@ -856,9 +935,11 @@ def test_admin_action_changes_every_selected_rule_or_none(email_rule, admin_clie
 
 def test_disabling_or_deleting_a_rule_that_masks_nothing_logs_nothing(db):
     rule = MaskingRule.objects.create(table_name="missing_table", column_name="x", function_expr="anon.fake_email()")
+    rule.mark_applied()
 
     rule.enabled = False
     rule.save()
+    assert MaskingRule.objects.get().applied_at is None
     rule.delete()
 
     assert not MaskingLog.objects.exists()
