@@ -12,24 +12,18 @@ class Command(BaseCommand):
             with connection.cursor() as cursor:
                 # Check if extension exists
                 cursor.execute("SELECT 1 FROM pg_extension WHERE extname='anon';")
-                exists = cursor.fetchone() is not None
-
-                if exists:
-                    # The extension can exist without its fake data, e.g. in a database created from a template
-                    cursor.execute("SELECT anon.is_initialized();")
-                    if cursor.fetchone()[0]:
-                        self._enable_dynamic_masking(cursor)
-                        self.stdout.write(self.style.SUCCESS("PostgreSQL Anonymizer extension already initialized"))
-                        self._warn_about_old_release()
-                        return
-
-                if not exists:
+                if cursor.fetchone() is None:
                     self.stdout.write("Installing anon extension...")
                     cursor.execute("CREATE EXTENSION IF NOT EXISTS anon CASCADE;")
 
-                # Initialize anon
-                self.stdout.write("Initializing anonymizer...")
-                cursor.execute("SELECT anon.init();")
+                # The extension can exist without its fake data, e.g. in a database created from a template
+                cursor.execute("SELECT anon.is_initialized();")
+                message = "PostgreSQL Anonymizer extension already initialized"
+                if not cursor.fetchone()[0]:
+                    self.stdout.write("Initializing anonymizer...")
+                    cursor.execute("SELECT anon.init();")
+                    message = "✅ Anonymizer initialized successfully!"
+
                 self._enable_dynamic_masking(cursor)
 
                 # Get version info
@@ -40,7 +34,7 @@ class Command(BaseCommand):
                 cursor.execute("SHOW anon.privacy_by_default;")
                 privacy_default = cursor.fetchone()[0]
 
-                self.stdout.write(self.style.SUCCESS("✅ Anonymizer initialized successfully!"))
+                self.stdout.write(self.style.SUCCESS(message))
                 self.stdout.write(f"   Version: {version}")
                 self.stdout.write(f"   Privacy by default: {privacy_default}")
                 self._warn_about_old_release()

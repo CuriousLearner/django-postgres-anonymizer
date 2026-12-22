@@ -113,6 +113,7 @@ class MaskingLog(models.Model):
         ("dump", "Anonymous Dump Created"),
         ("validate", "Rules Validated"),
         ("load_yaml", "Rules Loaded from YAML"),
+        ("role", "Masked Role Set Up"),
     ]
 
     operation = models.CharField(max_length=20, choices=OPERATION_CHOICES)

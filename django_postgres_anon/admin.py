@@ -255,7 +255,15 @@ class MaskingLogAdmin(admin.ModelAdmin):
     def operation_display(self, obj: MaskingLog) -> str:
         """Display operation with appropriate icon for better UX"""
         # Simple icon mapping
-        icons = {"init": "🔧", "apply": "✅", "drop": "🗑️", "dump": "📁", "validate": "🔍", "load_yaml": "📥"}
+        icons = {
+            "init": "🔧",
+            "apply": "✅",
+            "drop": "🗑️",
+            "dump": "📁",
+            "validate": "🔍",
+            "load_yaml": "📥",
+            "role": "👤",
+        }
         icon = icons.get(obj.operation, "❓")
         return f"{icon} {obj.get_operation_display()}"
 

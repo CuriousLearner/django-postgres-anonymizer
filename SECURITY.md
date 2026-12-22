@@ -73,13 +73,16 @@ name the view as their table.
 The commands that initialize the extension and that apply, drop, dump,
 validate or load rules record what they did in `MaskingLog`. Rules
 applied from the admin are recorded too, and so is every mask that is
-removed by disabling or deleting a rule. A run that stops before it does
-anything, such as `anon_apply` without rules, leaves no entry:
+removed by disabling or deleting a rule. When a masked role gets its
+read access to every table, that is recorded as well, whether a command
+or the first masked request sets the role up. A dry run leaves no entry,
+and neither does `anon_apply` without rules or `anon_drop` without
+`--confirm`:
 
 ``` python
 from django_postgres_anon.models import MaskingLog
 
-# Removed masks, newest first. Dry runs of anon_drop are listed too, with details["dry_run"] true
+# Removed masks, newest first
 MaskingLog.objects.filter(operation="drop")
 
 # Operations that failed
@@ -93,10 +96,12 @@ MaskingLog.objects.filter(success=False)
 - Success or failure, with the database's error message
 - The staff user, for the admin's apply and disable actions
 
-Setting up a masked role, with `anon_fix_permissions` or on first use,
-is not recorded, and neither are requests that run as the masked role.
-A request that cannot be masked raises `AnonymizationError`, which shows
-up in your error reporting like any other exception.
+Requests that run as the masked role are not recorded, and neither is a
+masked role that cannot be set up: the `django_postgres_anon` logger
+warns about it. A request that cannot be masked raises
+`AnonymizationError`, or a database error when the database user may not
+switch to the masked role. Both show up in your error reporting like any
+other exception.
 
 The log is an ordinary table. The admin shows it read-only, but anyone
 who can write to the database can change it, and error messages are

@@ -205,13 +205,7 @@ Whether to log anonymization operations for audit purposes.
 
    export POSTGRES_ANON_ENABLE_LOGGING=true
 
-**Logged Information:**
-
-- Rule creation and modification
-- Anonymization operations
-- Role switching events
-- Error conditions
-- User and timestamp information
+``SECURITY.md`` in the repository lists what the log records and what it leaves out, under *Audit Logging*.
 
 Environment-Specific Configurations
 -----------------------------------
