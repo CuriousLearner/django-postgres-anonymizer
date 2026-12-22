@@ -216,6 +216,38 @@ def test_refuses_role_not_set_up_for_masking(email_rule, monkeypatch, pg_version
     assert (f"also gives {session_user} the role's read access to every table" in message) == user_inherits
 
 
+def become_application_user(*grants):
+    """Run the rest of the test as a database user that is not a superuser, like an application in production"""
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE ROLE test_app_user")
+        cursor.execute("GRANT SELECT ON people TO test_app_user")
+        for grant in grants:
+            cursor.execute(grant)
+        # LOCAL: undone with the test's transaction
+        cursor.execute("SET LOCAL SESSION AUTHORIZATION test_app_user")
+
+
+def test_application_user_without_superuser_reads_masked_data(email_rule):
+    """The setup from the production guide: a superuser prepares the role and grants it to the application"""
+    assert create_masked_role(ROLE)
+    become_application_user(f'GRANT "{ROLE}" TO test_app_user')
+
+    assert read() == REAL_EMAIL
+    with anonymized_data(ROLE):
+        assert is_fake_email(read())
+    assert read() == REAL_EMAIL
+
+
+def test_application_user_without_superuser_cannot_set_the_role_up(email_rule):
+    become_application_user()
+
+    with pytest.raises(AnonymizationError) as excinfo, anonymized_data("test_unprepared_role"):
+        pytest.fail("The block must not run with real data")
+
+    assert 'GRANT "test_unprepared_role" TO "test_app_user"' in str(excinfo.value)
+    assert read() == REAL_EMAIL  # the failed setup left the transaction usable
+
+
 def test_decorator_and_mixin_return_masked_data(email_rule):
     @use_anonymized_data
     def report():
@@ -990,6 +1022,21 @@ def test_anon_drop_keeps_reporting_a_mask_that_was_lost_earlier(email_rule):
     assert email_rule.applied_at is not None
     with pytest.raises(CommandError, match="Validation failed with errors"):
         call_command("anon_validate", stdout=StringIO())
+
+
+def test_validate_fix_disables_only_rules_whose_table_or_column_is_gone(email_rule):
+    no_table = MaskingRule.objects.create(table_name="missing", column_name="x", function_expr="anon.fake_email()")
+    no_column = MaskingRule.objects.create(table_name="people", column_name="gone", function_expr="anon.fake_email()")
+
+    with pytest.raises(CommandError, match="Validation failed with errors"):
+        call_command("anon_validate", "--fix", stdout=StringIO())
+
+    no_table.refresh_from_db()
+    no_column.refresh_from_db()
+    email_rule.refresh_from_db()
+    assert (no_table.enabled, no_column.enabled, email_rule.enabled) == (False, False, True)
+    assert column_label("people", "email") is not None
+    assert MaskingLog.objects.get(operation="validate").details["fixes_applied"] == 2
 
 
 def test_validate_fix_keeps_valid_schema_qualified_rules(db):

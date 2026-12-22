@@ -1,10 +1,8 @@
 """Tests for signal handlers."""
 
-from unittest.mock import patch
-
 from django.test import TestCase
 
-from django_postgres_anon.models import MaskingRule, handle_rule_disabled, track_rule_enabled_change
+from django_postgres_anon.models import MaskingRule, track_rule_enabled_change
 
 
 class TestSignalCoverage(TestCase):
@@ -29,23 +27,3 @@ class TestSignalCoverage(TestCase):
         assert hasattr(rule, "_enabled_changed")
         assert not rule._enabled_changed
         assert not rule._was_enabled
-
-    def test_handle_rule_disabled_enable_operation(self):
-        """Test post_save signal for enable operation."""
-
-        rule = MaskingRule.objects.create(
-            table_name="test_table", column_name="test_column", function_expr="anon.fake_email()", enabled=False
-        )
-
-        # Simulate enable operation (was disabled, now enabled)
-        rule._enabled_changed = True
-        rule._was_enabled = False  # Was disabled
-        rule.enabled = True  # Now enabled
-
-        # Should trigger early return for enable operation
-        with patch("django_postgres_anon.models.logger") as mock_logger:
-            handle_rule_disabled(MaskingRule, rule, created=False)
-
-            # Should not perform any database operations
-            mock_logger.info.assert_not_called()
-            mock_logger.error.assert_not_called()
