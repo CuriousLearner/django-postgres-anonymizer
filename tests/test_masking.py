@@ -1087,19 +1087,32 @@ def test_saving_an_older_copy_keeps_the_mask_of_an_enabled_rule(email_rule):
 
 
 @pytest.mark.django_db(databases=["default", "other"])
-def test_saving_and_deleting_a_copy_in_another_database_keeps_the_mask(email_rule):
+def test_a_copy_in_another_database_leaves_the_mask(email_rule):
     """Sends the signals by hand: in the tests, the other database is a second connection to the same one"""
-    email_rule.enabled = False
-    email_rule.function_expr = "anon.fake_iban()"
-    pre_save.send(MaskingRule, instance=email_rule, using="other", update_fields=["function_expr", "enabled"])
-    post_save.send(MaskingRule, instance=email_rule, using="other")
-    assert column_label("people", "email") is not None
-    assert MaskingRule.objects.get().applied_at is not None
+    email_rule._before_save = MaskingRule.objects.get()  # the copy was enabled there
+    MaskingRule.objects.update(enabled=False)  # sends no signal, so the mask stays
 
-    email_rule.enabled = True
+    post_save.send(MaskingRule, instance=email_rule, using="other")
     post_delete.send(MaskingRule, instance=email_rule, using="other")
+
     assert column_label("people", "email") is not None
     assert not MaskingLog.objects.filter(operation="drop").exists()
+
+
+@pytest.mark.django_db(databases=["default", "other"])
+def test_a_rule_in_another_database_has_its_own_state(email_rule):
+    pre_save.send(MaskingRule, instance=email_rule, using="other")
+    assert email_rule.applied_at is None  # a new copy
+
+    applied = MaskingRule(table_name="public.people", column_name="email", applied_at=timezone.now())
+    MaskingRule.objects.using("other").bulk_create([applied])
+    applied.save()
+    assert applied.applied_at is not None
+
+    applied.function_expr = "anon.fake_iban()"
+    applied.save(update_fields=["function_expr"])
+    applied.refresh_from_db()
+    assert applied.applied_at is None
 
 
 def test_rules_of_a_preset_come_from_the_database_of_the_preset():
@@ -1168,6 +1181,16 @@ def test_saving_some_fields_of_a_rule_clears_applied_at_when_its_mask_changes(em
     email_rule.save(update_fields=[field])
 
     assert (MaskingRule.objects.get().applied_at is not None) == applied
+
+
+def test_a_copied_rule_is_not_applied(email_rule, tmp_path):
+    """dumpdata and loaddata bring a rule into another database, but not its mask"""
+    call_command("dumpdata", "django_postgres_anon.maskingrule", output=tmp_path / "rules.json")
+    email_rule.delete()
+
+    call_command("loaddata", tmp_path / "rules.json", verbosity=0)
+
+    assert MaskingRule.objects.get().applied_at is None
 
 
 class ReplicaRouter:

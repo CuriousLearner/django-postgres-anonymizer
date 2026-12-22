@@ -279,7 +279,8 @@ Security Best Practices
 3. **Audit Group Membership**: Regularly review who has access to masked groups
 4. **Alert on failed masked requests**: They raise ``AnonymizationError``, or a database error when the application may
    not switch to the masked role
-5. **Backup Rule Data**: Include anonymization rules in your backup strategy
+5. **Backup Rule Data**: Include anonymization rules in your backup strategy. After ``loaddata``, run ``anon_apply``,
+   because the masks are not in the backup
 
 Troubleshooting
 ---------------
