@@ -146,9 +146,12 @@ logger = logging.getLogger(__name__)
 @receiver(pre_save, sender=MaskingRule)
 def track_rule_changes(sender, instance, using, update_fields=None, **kwargs):
     """Remember the rule as it was before the save, and clear applied_at if its target or function changes"""
-    old = instance._before_save = MaskingRule.objects.filter(pk=instance.pk).first() if instance.pk else None
-    if old and not update_fields:
-        instance.applied_at = old.applied_at  # the rule can have been applied or disabled since it was read
+    old = instance._before_save = (
+        MaskingRule.objects.using(using).filter(pk=instance.pk).first() if instance.pk else None
+    )
+    if not update_fields:
+        # The rule can have been applied or disabled since it was read. A copy of a rule brings no mask with it
+        instance.applied_at = old and old.applied_at
     # The database keeps the old label until the rule is applied again
     label_fields = {"table_name", "column_name", "function_expr"}
     if update_fields and "applied_at" not in update_fields:  # a rule can be edited while anon_apply applies it
@@ -160,11 +163,13 @@ def track_rule_changes(sender, instance, using, update_fields=None, **kwargs):
 
 
 @receiver(post_save, sender=MaskingRule)
-def handle_rule_disabled(sender, instance, **kwargs):
+def handle_rule_disabled(sender, instance, using, **kwargs):
     """Remove the security label of a rule that has just been disabled. Enabling a rule only stages it"""
     old = instance._before_save  # its label is on the column. The same save can edit the rule
-    # Ask the database: the object can be an older copy that saves other fields, or be saved in another database
-    if old and old.enabled and MaskingRule.objects.filter(pk=instance.pk, enabled=False).update(applied_at=None):
+    if not (old and old.enabled and using == router.db_for_write(MaskingRule)):  # a copy elsewhere has no label
+        return
+    # Ask the database: the object can be an older copy that saves other fields
+    if MaskingRule.objects.filter(pk=instance.pk, enabled=False).update(applied_at=None):
         _remove_mask(old, "rule_disabled", instance)
 
 

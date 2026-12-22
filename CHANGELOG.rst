@@ -360,6 +360,9 @@ Unreleased
   replica. A replica can be behind, so ``anon_apply`` and ``anon_dump`` could miss a rule that was just saved
 * Saving a rule that was read earlier does not overwrite when it was last applied. A rule that was disabled and
   enabled again showed as applied, although its mask was gone
+* A rule that ``loaddata`` copies from another database or restores from a backup counts as not applied until
+  ``anon_apply`` has run. It kept its ``applied_at``, so a health check that looks for rules without one passed while
+  masked users read real data
 * ``anon_dump`` leaves out the rows of this package's tables. ``MaskingLog`` holds staff usernames and server
   paths, and a rule can contain a salt, as in ``anon.digest({col}, 'salt', 'sha256')``. Whoever has the salt can
   find the value behind a hash by hashing guesses
