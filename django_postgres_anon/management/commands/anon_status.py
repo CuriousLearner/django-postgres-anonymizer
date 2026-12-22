@@ -3,7 +3,7 @@ from django.db import connection
 from django.db.models import Count
 
 from django_postgres_anon.models import MaskingLog, MaskingRule
-from django_postgres_anon.utils import anon_version_error, installed_anon_version
+from django_postgres_anon.utils import anon_version_error, installed_anon_version, labeled_columns
 
 
 class Command(BaseCommand):
@@ -32,17 +32,7 @@ class Command(BaseCommand):
                 self.stdout.write(f"Dynamic masking: {'✅ On' if masking else '❌ Off. Run anon_init'}")
                 self.stdout.write(f"Privacy by default: {settings.get('anon.privacy_by_default', 'unknown')}")
 
-                # Count masked columns; the extension also labels schemas, functions and columns of pg_catalog
-                cursor.execute(
-                    """
-                    SELECT COUNT(*)
-                    FROM pg_seclabel l JOIN pg_class c ON c.oid = l.objoid
-                    WHERE l.provider = 'anon' AND l.classoid = 'pg_class'::regclass AND l.objsubid > 0
-                      AND l.label LIKE 'MASKED%' AND c.relnamespace <> 'pg_catalog'::regnamespace
-                """
-                )
-                labels_count = cursor.fetchone()[0]
-                self.stdout.write(f"Masked columns: {labels_count}")
+                self.stdout.write(f"Masked columns: {len(labeled_columns(cursor))}")
 
                 # From the server, not MaskedRole: a role set up in SQL has no record there. Roles belong
                 # to the whole server, so the names show which ones are this application's
@@ -50,7 +40,8 @@ class Command(BaseCommand):
                     """
                     SELECT r.rolname
                     FROM pg_shseclabel l JOIN pg_roles r ON r.oid = l.objoid
-                    WHERE l.provider = 'anon' AND l.classoid = 'pg_authid'::regclass AND l.label = 'MASKED'
+                    WHERE l.provider = 'anon' AND l.classoid = 'pg_authid'::regclass
+                      AND upper(trim(l.label)) = 'MASKED'
                     ORDER BY r.rolname
                 """
                 )

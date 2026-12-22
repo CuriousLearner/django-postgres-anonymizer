@@ -226,6 +226,8 @@ def test_anon_validate_no_rules():
     assert "VALIDATION SUMMARY" in output
     with pytest.raises(CommandError, match="^Validation failed with errors$"):
         call_command("anon_validate", "--table", "auth_usr", stdout=StringIO())
+    with pytest.raises(CommandError, match="--table needs a name"):  # and not check and --fix the rules of all tables
+        call_command("anon_validate", "--table", "", stdout=StringIO())
 
 
 @pytest.mark.django_db
@@ -282,6 +284,7 @@ def test_anon_load_yaml_simple_format(tmp_path):
 
     assert "Created 2 new rules" in output
     assert "Loaded 2 rules: 1 enabled, 1 disabled" in output
+    assert MaskingPreset.objects.get().rules.count() == 2
     assert MaskingRule.objects.get(table_name="auth_user", column_name="email").enabled
     assert not MaskingRule.objects.get(table_name="auth_user", column_name="first_name").enabled
 
@@ -325,9 +328,9 @@ def test_anon_load_yaml_names_and_describes_the_preset(tmp_path, content, option
 
 @pytest.mark.django_db
 def test_anon_load_yaml_nonexistent_file():
-    """Test loading from nonexistent file"""
-    with pytest.raises(CommandError, match="File not found"):
-        call_command("anon_load_yaml", "/nonexistent/file.yaml")
+    """The name can be a misspelled preset too"""
+    with pytest.raises(CommandError, match="File not found.*Available presets: .*healthcare"):
+        call_command("anon_load_yaml", "helthcare")
 
 
 @pytest.mark.django_db
@@ -508,11 +511,14 @@ def test_anon_drop_remove_data_for_one_table_keeps_other_data():
 @pytest.mark.django_db
 def test_anon_drop_remove_extension():
     """--remove-extension drops the extension (rolled back with the test transaction)"""
+    with connection.cursor() as cursor:
+        cursor.execute("SECURITY LABEL FOR anon ON COLUMN auth_user.email IS 'NOT MASKED'")
     call_command_with_output("anon_drop", "--remove-extension", "--dry-run")
     assert validate_anon_extension()
 
     output = call_command_with_output("anon_drop", "--remove-extension", "--confirm")
 
+    assert masked_columns() == []  # pg_dump writes every label, and a server without the extension refuses it
     assert "Removed PostgreSQL Anonymizer extension" in output
     assert "Nothing to remove" not in output
     assert validate_anon_extension() is False
@@ -682,9 +688,19 @@ def test_anon_fix_permissions_sets_up_every_recorded_role():
             call_command("anon_fix_permissions", *options)
     assert not MaskedRole.objects.filter(is_applied=True).exists()
 
-    assert "Fixed permissions for 2/2 roles" in call_command_with_output("anon_fix_permissions", "--all")
+    assert "Set up 2/2 roles" in call_command_with_output("anon_fix_permissions", "--all")
 
     assert MaskedRole.objects.filter(is_applied=True).count() == 2
+
+
+@pytest.mark.django_db
+def test_anon_fix_permissions_says_when_a_role_is_new():
+    """A misspelled name creates a role that can read every table"""
+    first, second = (call_command_with_output("anon_fix_permissions", "--role", "test_new_role") for _ in range(2))
+
+    assert "Created the role test_new_role" in first
+    assert "Fixed permissions" not in first
+    assert "Fixed permissions for test_new_role" in second
 
 
 @pytest.mark.django_db
@@ -729,10 +745,6 @@ def test_anon_apply_dry_run_prints_sql_without_applying():
 
 @pytest.mark.django_db
 def test_failed_dry_runs_are_not_logged(tmp_path):
-    # Without a mask in the database, anon_drop has no reason to look the bad table name up
-    apply_rules(
-        [MaskingRule.objects.create(table_name="auth_user", column_name="email", function_expr="anon.fake_email()")]
-    )
     (tmp_path / "rules.yaml").write_text("- table: auth_user\n")  # no column or function
 
     for command in (["anon_load_yaml", str(tmp_path / "rules.yaml")], ["anon_drop", "--table", "a.b.c.d"]):

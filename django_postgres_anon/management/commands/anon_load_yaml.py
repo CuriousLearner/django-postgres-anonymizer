@@ -38,8 +38,8 @@ class Command(BaseCommand):
         if not os.path.exists(file_path) or os.path.isdir(file_path):  # an app's folder can have a preset's name
             try:
                 file_path = get_preset_path(file_path)
-            except FileNotFoundError:
-                raise CommandError(f"File not found: {file_path}")
+            except FileNotFoundError as e:
+                raise CommandError(f"File not found. {e}")
 
         self.stdout.write(f"📥 Loading rules from: {file_path}")
 
@@ -67,7 +67,7 @@ class Command(BaseCommand):
                 rules = created + updated
                 for rule in rules:
                     rule.save()
-                    preset.rules.add(rule)
+                preset.rules.add(*rules)
                 if created:
                     self.stdout.write(f"✅ Created {len(created)} new rules")
                 if updated:

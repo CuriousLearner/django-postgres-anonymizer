@@ -30,6 +30,8 @@ class Command(BaseCommand):
         parser.add_argument("--strict", action="store_true", help="Fail on any validation warnings")
 
     def handle(self, *args, **options):
+        if options["table"] == "":
+            raise CommandError("--table needs a name")
         self.stdout.write("🔍 Starting validation...")
 
         validation_errors = []

@@ -349,11 +349,16 @@ Options:
 * ``--remove-data`` - Also delete the masking rules from Django, and without ``--table`` the presets and masked
   roles too. With ``--table customers`` it keeps a rule that names the table ``public.customers``
 * ``--remove-extension`` - Also drop the ``anon`` extension. When views or other objects of yours depend on
-  the extension, the command fails, names them and changes nothing; drop those first
+  the extension, the command fails, names them and changes nothing; drop those first. The command keeps labels on
+  anything but columns. Remove them before, for example with ``SECURITY LABEL FOR anon ON SCHEMA masks IS NULL``. A dump
+  with such a label can't be restored on a server without the extension
 * ``--dry-run`` - Show what would be removed without removing it
 * ``--confirm`` - Required for a database-wide run, ``--remove-data`` or ``--remove-extension``
 
-**Warning:** This removes all masking labels and anonymization configuration.
+**Warning:** Masked users see the real values after this, or an error when the extension is gone. The rules stay unless
+you add ``--remove-data``, and ``anon_apply`` puts their masks back. A mask that you set in SQL is gone. ``NOT MASKED``
+labels stay, because no rule could put them back. To remove one, name its column with ``--column``.
+``--remove-extension`` without ``--table`` removes them all, also when the extension is gone already.
 
 The command fails when neither a table nor a rule has the name in ``--table``, and when a name is empty. It also fails when it cannot remove a mask, for example because another database user owns the table. Then it still removes everything else.
 
@@ -400,7 +405,7 @@ do not exist.
 anon_fix_permissions
 ~~~~~~~~~~~~~~~~~~~~
 
-Fix permissions for existing anonymized roles.
+Create a masked role, or repair the permissions of one.
 
 .. code-block:: bash
 
@@ -409,11 +414,11 @@ Fix permissions for existing anonymized roles.
 
 Options:
 
-* ``--role`` - Role to set up
+* ``--role`` - Role to set up. If it does not exist, for example because the name is misspelt, the command creates it
+  and says so. The new role can read every table through the masks
 * ``--all`` - Every role recorded in ``MaskedRole``. A role that you created in SQL is not, so use ``--role`` for it
 
-Repairs database role permissions if they become misconfigured. Run it as a database superuser; it exits
-with an error if any role can't be set up.
+Run it as a database superuser. It exits with an error if any role can't be set up.
 
 See Also
 --------

@@ -211,11 +211,16 @@ def test_label_statements_quote_names_and_escape_the_function():
 
 
 @pytest.mark.django_db
-def test_table_lookups():
+def test_table_lookups(monkeypatch):
     assert check_table_exists("auth_user") is True
     assert check_table_exists("no_such_table") is False
+    assert check_table_exists("other_database.public.auth_user") is False  # PostgreSQL refuses to look this name up
     assert {"column_name": "email", "data_type": "character varying"} in get_table_columns("auth_user")
     assert get_table_columns("no_such_table") == []
+
+    database = connection.settings_dict["NAME"]
+    monkeypatch.setitem(connection.settings_dict, "NAME", "")  # as with a service file
+    assert check_table_exists(f"{database}.public.auth_user") is True
 
 
 @pytest.mark.parametrize("lookup", [check_table_exists, get_table_columns])

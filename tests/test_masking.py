@@ -544,7 +544,9 @@ def test_create_masked_role_refuses_existing_roles_not_labeled_masked(db):
 def test_create_masked_role_sets_up_existing_masked_roles_again(db):
     with connection.cursor() as cursor:
         cursor.execute('CREATE ROLE "test_labeled_role" NOLOGIN')
-        cursor.execute("SECURITY LABEL FOR anon ON ROLE test_labeled_role IS 'MASKED'")
+        cursor.execute("SECURITY LABEL FOR anon ON ROLE test_labeled_role IS ' Masked '")  # the extension masks for it
+    with anonymized_data("test_labeled_role", auto_create=False):
+        pass
 
     assert create_masked_role("test_labeled_role")
     with connection.cursor() as cursor:
@@ -1734,13 +1736,14 @@ def test_anon_validate_leaves_no_masked_role_behind(email_rule, settings):
         assert cursor.fetchone() is None
 
 
-def test_anon_drop_marks_only_the_rules_it_unmasks_as_not_applied(email_rule):
+@pytest.mark.parametrize("column_option", [[], ["--column", "email"]])
+def test_anon_drop_marks_only_the_rules_it_unmasks_as_not_applied(email_rule, column_option):
     with connection.cursor() as cursor:
         cursor.execute("CREATE TABLE pets (name text)")
     pet_rule = MaskingRule.objects.create(table_name="pets", column_name="name", function_expr="anon.random_string(4)")
     assert apply_rules([pet_rule]) == ([pet_rule], [])
 
-    call_command("anon_drop", "--table", "people", stdout=StringIO())
+    call_command("anon_drop", "--table", "people", *column_option, stdout=StringIO())
 
     email_rule.refresh_from_db()
     pet_rule.refresh_from_db()
@@ -2161,7 +2164,7 @@ def test_anon_status_counts_masked_roles_set_up_outside_django(db):
     before = masked_role_count()
     with connection.cursor() as cursor:
         cursor.execute("CREATE ROLE test_role_made_in_sql")
-        cursor.execute("SECURITY LABEL FOR anon ON ROLE test_role_made_in_sql IS 'MASKED'")
+        cursor.execute("SECURITY LABEL FOR anon ON ROLE test_role_made_in_sql IS ' masked '")
 
     assert masked_role_count() == before + 1
     out = StringIO()
@@ -2175,12 +2178,16 @@ def test_anon_drop_removes_exactly_the_masked_columns(email_rule):
         # A same-named table in another schema used to make the label query fail
         cursor.execute("CREATE SCHEMA other_schema")
         cursor.execute("CREATE TABLE other_schema.people (email text)")
+        cursor.execute("SECURITY LABEL FOR anon ON COLUMN people.card IS 'masked with value NULL'")
+        cursor.execute("SECURITY LABEL FOR anon ON COLUMN people.dob IS 'NOT MASKED'")  # no rule could put it back
     out = StringIO()
+    call_command("anon_status", stdout=out)
+    assert "Masked columns: 2\n" in out.getvalue()
 
     call_command("anon_drop", "--table", "people", "--confirm", stdout=out)
 
-    assert "Removed 1 labels, 0 rules" in out.getvalue()
-    assert column_label("people", "email") is None
+    assert "Removed 2 labels, 0 rules" in out.getvalue()
+    assert [column_label("people", column) for column in ("email", "card", "dob")] == [None, None, "NOT MASKED"]
 
 
 def test_anon_drop_changes_nothing_when_the_extension_cannot_be_dropped(email_rule):

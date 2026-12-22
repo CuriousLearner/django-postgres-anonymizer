@@ -129,6 +129,8 @@ def validate_function_syntax(function_expr: str) -> bool:
 
 def check_table_exists(table_name):
     """Check if a table exists, resolving its name the same way the rule SQL does"""
+    if not _is_local_name(table_name):
+        return False
     with connection.cursor() as cursor:
         cursor.execute("SELECT to_regclass(%s) IS NOT NULL", [_table_ref(table_name)])
         return cursor.fetchone()[0]
@@ -157,7 +159,7 @@ def create_masked_role(role_name: str) -> bool:
                        EXISTS (
                            SELECT 1 FROM pg_shseclabel l
                            WHERE l.objoid = pg_roles.oid AND l.classoid = 'pg_authid'::regclass
-                             AND l.provider = 'anon' AND l.label = 'MASKED'
+                             AND l.provider = 'anon' AND upper(trim(l.label)) = 'MASKED'
                        ),
                        pg_has_role(oid, 'pg_read_all_data', 'USAGE')
                 FROM pg_roles WHERE rolname = %s
@@ -209,7 +211,7 @@ def switch_to_role(role_name: str, auto_create: bool = True) -> str:
                    EXISTS (
                        SELECT 1 FROM pg_shseclabel l JOIN pg_roles r ON r.oid = l.objoid
                        WHERE l.classoid = 'pg_authid'::regclass AND l.provider = 'anon'
-                         AND l.label = 'MASKED' AND r.rolname = %s
+                         AND upper(trim(l.label)) = 'MASKED' AND r.rolname = %s
                    )
             """,
             [role_name],
@@ -273,8 +275,12 @@ def _table_ref(table_name: str) -> str:
 def _is_local_name(table_name: str) -> bool:
     """Whether to_regclass() looks the name up instead of raising: a table, with its schema or without"""
     parts = table_name.split(".")
-    if len(parts) == 3 and parts[0] == connection.settings_dict["NAME"]:
-        parts = parts[1:]
+    if len(parts) == 3:
+        with connection.cursor() as cursor:
+            # NAME in the settings can be empty, with a service file, or be a name that only PgBouncer knows
+            cursor.execute("SELECT current_database()")
+            if parts[0] == cursor.fetchone()[0]:
+                parts = parts[1:]
     return len(parts) <= 2 and all(parts)
 
 
@@ -336,6 +342,29 @@ def label_targets(cursor, table_name: str, column_name: str) -> list[str]:
     )
     # The table itself comes first, so a missing table still fails
     return [table, *(row[0] for row in cursor.fetchall())]
+
+
+def labeled_columns(cursor, masks_only=True, tables=None, column=None) -> list[tuple[str, str, str]]:
+    """Columns with an anon label, as (quoted table reference, table name, column). NOT MASKED is a label, but no mask.
+
+    ``tables`` is a list of quoted references. The labels on pg_catalog, from the extension before release 3.4,
+    are left out: they keep masked roles from reading real values in pg_stats.
+    """
+    cursor.execute(
+        r"""
+        SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relname), n.nspname || '.' || c.relname, a.attname
+        FROM pg_seclabel l
+        JOIN pg_class c ON c.oid = l.objoid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_attribute a ON a.attrelid = l.objoid AND a.attnum = l.objsubid
+        WHERE l.provider = 'anon' AND l.classoid = 'pg_class'::regclass AND l.objsubid > 0
+          AND n.nspname <> 'pg_catalog' AND (l.label ~* 'masked\s+with' OR NOT %s)
+          AND (%s::text[] IS NULL OR l.objoid IN (SELECT to_regclass(name)::oid FROM unnest(%s::text[]) AS name))
+          AND (%s::text IS NULL OR a.attname = %s)
+        """,
+        [masks_only, tables, tables, column, column],
+    )
+    return cursor.fetchall()
 
 
 def column_labels(table_name: str, column_name: str) -> dict[str, str | None]:
