@@ -62,19 +62,19 @@ make docker-clean
 ### Running Specific Tests
 
 ```bash
-docker-compose -f docker/docker-compose.yml run --rm test pytest tests/test_core.py -v
+docker compose -f docker/docker-compose.yml run --rm test pytest tests/test_core.py -v
 ```
 
 ### Interactive Python Shell
 
 ```bash
-docker-compose -f docker/docker-compose.yml run --rm shell python
+docker compose -f docker/docker-compose.yml run --rm shell python
 ```
 
 ### Database Access
 
 ```bash
-docker-compose -f docker/docker-compose.yml exec db psql -U postgres test_anon_db
+docker compose -f docker/docker-compose.yml exec db psql -U postgres test_anon_db
 ```
 
 ## Notes

@@ -270,6 +270,7 @@ services:
   web:
     networks:
       - frontend
+      - backend
   db:
     networks:
       - backend  # Isolated from external access

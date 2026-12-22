@@ -18,9 +18,11 @@ Anonymizer! This guide will help you get started.
 
    .. code:: bash
 
+      createdb postgres_anon_example  # for the example project
+      export DB_USER=your_username DB_PASSWORD=your_password  # a PostgreSQL superuser
       make dev
       # Or manually:
-      python -m venv venv
+      python3 -m venv venv
       source venv/bin/activate
       pip install -e ".[dev]"
 
