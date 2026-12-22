@@ -28,6 +28,7 @@ Unreleased
   by ``details__dry_run`` misses every new entry. To leave out the dry runs that earlier releases recorded,
   use ``exclude(details__contains={"dry_run": True})``
 * ``anon_validate --strict`` fails when a view can show a masked column unmasked. The warning says what to do
+* ``anon_drop`` exits with an error when it cannot remove a mask, so a script that went on after such a run stops
 * ``anon_validate`` switches to the ``DEFAULT_MASKED_ROLE`` to read each table that has an enabled rule, and
   fails when it cannot. Run it as the database user your application connects with, so that it finds what your
   masked users would run into
@@ -97,6 +98,11 @@ Unreleased
 * ``anon_validate`` reads one row of each table that has an enabled rule as the masked role, and fails when it
   cannot. It used to pass while dynamic masking was off, and for a rule whose function does not exist or does
   not fit its column. The extension accepts such a rule, and then every masked read of the table fails
+* ``anon_validate`` only warns about a disabled rule whose table or column is gone, whose function is invalid or
+  whose mask is lost. It failed, so a rule that ``anon_validate --fix`` had disabled made every later run fail
+* ``anon_drop`` fails when it cannot remove a mask. It printed the error and exited with 0. It also removes the
+  masks that are left after ``DROP EXTENSION anon``, and the dry run of ``--remove-data`` lists every preset that
+  the real run deletes, not only those that are empty already
 * ``anon_load_yaml`` keeps the ``description`` of a YAML file that has no ``name``
 * ``@use_anonymized_data`` below ``@api_view``, or on a REST framework handler, says where to put it instead of
   failing with ``.accepted_renderer not set on Response``

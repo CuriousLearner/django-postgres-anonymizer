@@ -57,8 +57,9 @@ class Command(BaseCommand):
 
             # 3. Validate each rule
             for rule in rules:
-                rule_errors = self._validate_rule(rule, options, fixes_applied)
-                validation_errors.extend(rule_errors)
+                # A disabled rule masks nothing, so what is wrong with it only counts as a warning
+                problems = validation_errors if rule.enabled else validation_warnings
+                problems.extend(self._validate_rule(rule, options["fix"], fixes_applied))
 
             if extension_installed:
                 validation_errors.extend(self._masked_read_errors(rules))
@@ -103,62 +104,31 @@ class Command(BaseCommand):
         if failure:
             raise CommandError(failure)
 
-    def _validate_rule(self, rule, options, fixes_applied):
-        """Validate a single masking rule"""
-        errors = []
-
+    def _validate_rule(self, rule, fix, fixes_applied):
+        """Return what is wrong with a rule. ``fix`` disables an enabled rule whose table or column is gone"""
         self.stdout.write(f"  Validating {rule}...")
 
-        # Check if table exists
+        problems, is_missing = [], True
         if not check_table_exists(rule.table_name):
-            error = f"Table '{rule.table_name}' does not exist"
-            errors.append(error)
-            self.stdout.write(f"    ❌ {error}")
-
-            if options["fix"]:
-                rule.enabled = False
-                rule.save()
-                fixes_applied.append(f"Disabled rule for non-existent table {rule.table_name}")
-                self.stdout.write("    🔧 Disabled rule for non-existent table")
+            problems.append(f"{rule}: Table '{rule.table_name}' does not exist")
+        elif rule.column_name not in [column["column_name"] for column in get_table_columns(rule.table_name)]:
+            problems.append(f"{rule}: Column '{rule.column_name}' does not exist in table '{rule.table_name}'")
         else:
-            # Check if column exists
-            columns = get_table_columns(rule.table_name)
-            column_names = [col["column_name"] for col in columns]
+            is_missing = False
+            if rule.applied_at and not rule.is_masked():
+                problems.append(
+                    f"{rule} is marked as applied but is not masked with its function. Run anon_apply. "
+                    "If this stays, another rule or a label set by hand masks the column"
+                )
+        if get_anon_setting("VALIDATE_FUNCTIONS") and not validate_function_syntax(rule.function_expr):
+            problems.append(f"{rule}: Invalid function syntax: '{rule.function_expr}'")
 
-            if rule.column_name not in column_names:
-                error = f"Column '{rule.column_name}' does not exist in table '{rule.table_name}'"
-                errors.append(error)
-                self.stdout.write(f"    ❌ {error}")
-
-                if options["fix"]:
-                    rule.enabled = False
-                    rule.save()
-                    fixes_applied.append(f"Disabled rule for non-existent column {rule.table_name}.{rule.column_name}")
-                    self.stdout.write("    🔧 Disabled rule for non-existent column")
-            else:
-                self.stdout.write("    ✅ Table and column exist")
-                if rule.applied_at and not rule.is_masked():
-                    error = (
-                        f"{rule} is marked as applied but is not masked with its function. Run anon_apply. "
-                        "If this stays, another rule or a label set by hand masks the column"
-                    )
-                    errors.append(error)
-                    self.stdout.write(f"    ❌ {error}")
-
-        # Validate function syntax if enabled
-        if get_anon_setting("VALIDATE_FUNCTIONS"):
-            if not validate_function_syntax(rule.function_expr):
-                error = f"Invalid function syntax: '{rule.function_expr}'"
-                errors.append(error)
-                self.stdout.write(f"    ❌ {error}")
-            else:
-                self.stdout.write("    ✅ Function syntax valid")
-        else:
-            self.stdout.write("    ⚠️  Function validation disabled (VALIDATE_FUNCTIONS=False)")
-
-        self.stdout.write(f"    ✅ Function renders correctly: {rule.get_rendered_function()}")
-
-        return errors
+        if fix and is_missing and rule.enabled:
+            rule.enabled = False
+            rule.save()
+            fixes_applied.append(f"Disabled the rule {rule}")
+            self.stdout.write("    🔧 Disabled the rule")
+        return problems
 
     def _masked_read_errors(self, rules):
         """Read a row of each table as the masked role and return what stops it.

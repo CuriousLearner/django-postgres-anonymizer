@@ -185,7 +185,8 @@ Validate anonymization rules and database setup.
 Options:
 
 * ``--table`` - Validate only the rules for this table
-* ``--fix`` - Disable rules whose table or column doesn't exist
+* ``--fix`` - Disable rules whose table or column doesn't exist. This run still fails, and later runs only warn
+  about them. In a pipeline add ``--strict``, or a second run passes
 * ``--strict`` - Also fail on warnings, such as having no rules to validate
 
 Checks:
@@ -205,6 +206,8 @@ Checks:
 * Each applied rule's column still carries the rule's mask, in the rule's table and in its partitions and
   child tables. A migration that drops and recreates a column removes its mask, and a partition created
   since the rule was applied has none
+
+For a disabled rule, a missing table or column, an invalid function or a lost mask is only a warning.
 
 Reading the tables and checking the views cover only the masks that are applied, so run ``anon_apply`` first.
 
@@ -265,13 +268,16 @@ Options:
 
 * ``--table``, ``--column`` - Remove anonymization only for this table, or this column of it. This includes the
   labels that the table's rules put on its partitions and child tables
-* ``--remove-data`` - Also delete masking rules, empty presets and masked roles from Django
+* ``--remove-data`` - Also delete the masking rules from Django, and without ``--table`` the presets and masked
+  roles too
 * ``--remove-extension`` - Also drop the ``anon`` extension. When views or other objects of yours depend on
   the extension, the command fails, names them and changes nothing; drop those first
 * ``--dry-run`` - Show what would be removed without removing it
 * ``--confirm`` - Required for a database-wide run, ``--remove-data`` or ``--remove-extension``
 
 **Warning:** This removes all masking labels and anonymization configuration.
+
+The command fails when it cannot remove a mask, for example because another database user owns the table. It still removes everything else.
 
 anon_load_yaml
 ~~~~~~~~~~~~~~

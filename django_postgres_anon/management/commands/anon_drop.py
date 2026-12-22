@@ -1,6 +1,5 @@
 from django.core.management.base import BaseCommand, CommandError
-from django.db import connection, transaction
-from django.db.models import Count
+from django.db import DatabaseError, connection, transaction
 
 from django_postgres_anon.models import MaskedRole, MaskingPreset, MaskingRule
 from django_postgres_anon.utils import (
@@ -8,7 +7,6 @@ from django_postgres_anon.utils import (
     create_operation_log,
     generate_remove_anonymization_sql,
     label_targets,
-    validate_anon_extension,
 )
 
 # Masked columns as (quoted table reference, table name, column). The extension also labels its own
@@ -37,7 +35,7 @@ class Command(BaseCommand):
             "--remove-extension", action="store_true", help="Also remove the anon extension (DANGEROUS)"
         )
         parser.add_argument(
-            "--remove-data", action="store_true", help="Remove rules, plus empty presets and role records if no --table"
+            "--remove-data", action="store_true", help="Remove rules, plus presets and role records if no --table"
         )
         parser.add_argument(
             "--dry-run", action="store_true", help="Show what would be removed without actually removing"
@@ -47,240 +45,142 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        if options["column"] and not options["table"]:
+        table, column, dry_run = options["table"], options["column"], options["dry_run"]
+        if column and not table:
             raise CommandError("--column requires --table to be specified")
 
         # Database-wide removal, data removal and dropping the extension need explicit confirmation
-        dangerous = options["remove_extension"] or options["remove_data"] or not options["table"]
-        if dangerous and not (options["confirm"] or options["dry_run"]):
+        dangerous = options["remove_extension"] or options["remove_data"] or not table
+        if dangerous and not (options["confirm"] or dry_run):
             raise CommandError("This action requires confirmation. Use --confirm to proceed.")
 
         self.stdout.write("🗑️ Starting anonymization removal...")
 
-        removed_labels = []
-        removed_rules = []
-        removed_presets = []
-        removed_roles = []
-        errors = []
-
+        labels, rules, presets, roles, errors = [], [], [], [], []
         try:
             # One transaction: if the extension cannot be dropped, the labels and rules removed before it
             # come back, instead of leaving every column unmasked behind an error
             with transaction.atomic():
-                # 1. Check if anon extension exists
-                if not validate_anon_extension():
-                    self.stdout.write(self.style.WARNING("⚠️ PostgreSQL Anonymizer extension not found"))
-                else:
-                    # 2. Remove security labels from database
-                    masked = [rule for rule in MaskingRule.objects.exclude(applied_at=None) if rule.is_masked()]
-                    removed_labels = self._remove_security_labels(options, errors)
-                    # applied_at would otherwise keep reporting the rules this run unmasked as applied
-                    unmasked = [rule.pk for rule in masked if not rule.is_masked()]
-                    MaskingRule.objects.filter(pk__in=unmasked).update(applied_at=None)
+                masked = [rule for rule in MaskingRule.objects.exclude(applied_at=None) if rule.is_masked()]
+                labels, errors = self._remove_labels(table, column, dry_run)
+                # applied_at would otherwise keep reporting the rules this run unmasked as applied
+                unmasked = [rule.pk for rule in masked if not rule.is_masked()]
+                MaskingRule.objects.filter(pk__in=unmasked).update(applied_at=None)
 
-                # 3. Remove Django model data if requested
                 if options["remove_data"]:
-                    removed_rules = self._remove_masking_rules(options)
-                    removed_presets = self._remove_masking_presets(options)
-                    removed_roles = self._remove_masked_roles(options)
+                    rules, presets, roles = self._remove_data(table, column, dry_run)
 
-                # 4. Remove extension if requested (DANGEROUS)
                 if options["remove_extension"]:
-                    self._remove_extension(options)
+                    self._remove_extension(dry_run)
 
-                # 5. Summary
-                self._print_summary(removed_labels, removed_rules, removed_presets, removed_roles, errors, options)
-
-                if not options["dry_run"]:
+                if not dry_run:
                     create_operation_log(
                         operation="drop",
                         details={
-                            "table_filter": options.get("table"),
-                            "column_filter": options.get("column"),
-                            "labels_removed": len(removed_labels),
-                            "rules_removed": len(removed_rules),
-                            "presets_removed": len(removed_presets),
-                            "roles_removed": len(removed_roles),
+                            "table_filter": table,
+                            "column_filter": column,
+                            "labels_removed": len(labels),
+                            "rules_removed": len(rules),
+                            "presets_removed": len(presets),
+                            "roles_removed": len(roles),
                             "errors": len(errors),
                             "remove_extension": options["remove_extension"],
                             "remove_data": options["remove_data"],
                         },
-                        success=len(errors) == 0,
+                        success=not errors,
                     )
 
         except Exception as e:
-            if not options["dry_run"]:
+            if not dry_run:
                 create_operation_log(operation="drop", success=False, error_message=str(e))
             raise CommandError(f"Failed to remove anonymization, nothing was changed: {e}")
 
-    def _remove_security_labels(self, options, errors):
-        """Remove SECURITY LABEL statements from database columns"""
-        removed_labels = []
+        if errors:
+            # Exit non-zero so scripts notice columns that are still masked
+            raise CommandError(f"{len(errors)} labels could not be removed")
+        if dry_run:
+            # A dry run removes nothing, so the lists above are empty even when there is work to do
+            self.stdout.write("Dry run: nothing was changed")
+        elif not any([labels, rules, presets, roles, options["remove_extension"]]):
+            self.stdout.write(self.style.WARNING("Nothing to remove"))
+        else:
+            self.stdout.write(
+                self.style.SUCCESS(
+                    f"🧹 Removed {len(labels)} labels, {len(rules)} rules, {len(presets)} presets, {len(roles)} roles"
+                )
+            )
 
-        try:
-            with connection.cursor() as cursor:
+    def _remove_labels(self, table, column, dry_run):
+        """Remove the masks of the table, or of every table. Returns the unmasked columns and the errors"""
+        removed, errors = [], []
+        with connection.cursor() as cursor:
 
-                def labeled(tables=None, column=None):
-                    cursor.execute(LABELED_COLUMNS_SQL, [column, column, tables, tables])
-                    return cursor.fetchall()
+            def labeled(tables=None, column=None):
+                cursor.execute(LABELED_COLUMNS_SQL, [column, column, tables, tables])
+                return cursor.fetchall()
 
-                if options["table"]:
-                    table = options["table"]
-                    # A column named on the command line is tried even without a label, so a typo fails
-                    if options["column"]:
-                        own = [(_table_ref(table), table, options["column"])]
-                    else:
-                        own = labeled([_table_ref(table)])
-                    labels = []
-                    for table_ref, table_name, column_name in own:
-                        # Plus the tables below it that applying or disabling a rule on this table labels
-                        _table, *children = label_targets(cursor, table, column_name)
-                        labels += [(table_ref, table_name, column_name), *labeled(children, column_name)]
+            if table:
+                # A column named on the command line is tried even without a label, so a typo fails
+                own = [(_table_ref(table), table, column)] if column else labeled([_table_ref(table)])
+                labels = []
+                for table_ref, table_name, column_name in own:
+                    # Plus the tables below it that applying or disabling a rule on this table labels
+                    _table, *children = label_targets(cursor, table, column_name)
+                    labels += [(table_ref, table_name, column_name), *labeled(children, column_name)]
+            else:
+                labels = labeled()
+
+            for table_ref, table_name, column_name in labels:
+                name = f"{table_name}.{column_name}"
+                if dry_run:
+                    self.stdout.write(f"Would remove: {name}")
+                    continue
+                try:
+                    # Savepoint: one failed removal must not abort the caller's transaction
+                    with transaction.atomic():
+                        cursor.execute(generate_remove_anonymization_sql(table_name, column_name, table_ref))
+                except DatabaseError as e:
+                    errors.append(name)
+                    self.stdout.write(self.style.ERROR(f"❌ Failed to remove label {name}: {e}"))
                 else:
-                    labels = labeled()
+                    removed.append(name)
+                    self.stdout.write(f"✅ Removed label: {name}")
 
-                # Remove labels
-                for table_ref, table_name, column_name in labels:
-                    try:
-                        sql = generate_remove_anonymization_sql(table_name, column_name, table_ref)
+        return removed, errors
 
-                        if options["dry_run"]:
-                            self.stdout.write(f"Would remove: {table_name}.{column_name}")
-                        else:
-                            # Savepoint: one failed removal must not abort the caller's transaction
-                            with transaction.atomic():
-                                cursor.execute(sql)
-                            removed_labels.append(f"{table_name}.{column_name}")
-                            self.stdout.write(f"✅ Removed label: {table_name}.{column_name}")
-
-                    except Exception as e:
-                        error_msg = f"Failed to remove label {table_name}.{column_name}: {e}"
-                        errors.append(error_msg)
-                        self.stdout.write(self.style.ERROR(f"❌ {error_msg}"))
-
-        except Exception as e:
-            error_msg = f"Failed to query security labels: {e}"
-            errors.append(error_msg)
-            self.stdout.write(self.style.ERROR(f"❌ {error_msg}"))
-
-        return removed_labels
-
-    def _remove_masking_rules(self, options):
-        """Remove masking rules from Django models"""
+    def _remove_data(self, table, column, dry_run):
+        """Remove the rules, and without a table also the presets and roles, which belong to none"""
         rules = MaskingRule.objects.all()
+        if table:
+            rules = rules.filter(table_name=table)
+        if column:
+            rules = rules.filter(column_name=column)
+        removed_rules = self._remove_records("masking rules", rules, dry_run)
+        if table:
+            return removed_rules, [], []
+        # Every rule is gone, so every preset is empty
+        presets = self._remove_records("presets", MaskingPreset.objects.all(), dry_run)
+        return removed_rules, presets, self._remove_records("masked roles", MaskedRole.objects.all(), dry_run)
 
-        if options["table"] and options["column"]:
-            rules = rules.filter(table_name=options["table"], column_name=options["column"])
-        elif options["table"]:
-            rules = rules.filter(table_name=options["table"])
-
-        if options["dry_run"]:
-            self.stdout.write(f"Would remove {rules.count()} masking rules")
-            for rule in rules:
-                self.stdout.write(f"  - {rule}")
+    def _remove_records(self, kind, records, dry_run):
+        """Delete the records and return their names, or list them in a dry run"""
+        names = [str(record) for record in records]
+        if dry_run:
+            self.stdout.write(f"Would remove {len(names)} {kind}")
+            for name in names:
+                self.stdout.write(f"  - {name}")
             return []
+        records.delete()
+        self.stdout.write(f"🗑️ Removed {len(names)} {kind} from Django")
+        return names
 
-        removed_rules = list(rules.values_list("table_name", "column_name"))
-        count = rules.count()
-        rules.delete()
-
-        self.stdout.write(f"🗑️ Removed {count} masking rules from Django")
-        return removed_rules
-
-    def _remove_masking_presets(self, options):
-        """Remove masking presets that have no rules, unless the removal is limited to one table"""
-        if options["table"]:
-            return []
-
-        # Find presets with no rules - use annotate to avoid distinct() issue with delete()
-
-        empty_presets = MaskingPreset.objects.annotate(rules_count=Count("rules")).filter(rules_count=0)
-
-        if options["dry_run"]:
-            self.stdout.write(f"Would remove {empty_presets.count()} empty presets")
-            for preset in empty_presets:
-                self.stdout.write(f"  - {preset.name}")
-            return []
-
-        removed_presets = list(empty_presets.values_list("name", flat=True))
-        count = empty_presets.count()
-        empty_presets.delete()
-
-        if count > 0:
-            self.stdout.write(f"🗑️ Removed {count} empty presets from Django")
-
-        return removed_presets
-
-    def _remove_masked_roles(self, options):
-        """Remove masked roles from Django models, unless the removal is limited to one table"""
-        if options["table"]:
-            return []
-
-        roles = MaskedRole.objects.all()
-
-        if options["dry_run"]:
-            self.stdout.write(f"Would remove {roles.count()} masked roles")
-            for role in roles:
-                self.stdout.write(f"  - {role.role_name}")
-            return []
-
-        removed_roles = list(roles.values_list("role_name", flat=True))
-        count = roles.count()
-        roles.delete()
-
-        if count > 0:
-            self.stdout.write(f"🗑️ Removed {count} masked roles from Django")
-
-        return removed_roles
-
-    def _remove_extension(self, options):
-        """Remove the anon extension (DANGEROUS)"""
-        if options["dry_run"]:
+    def _remove_extension(self, dry_run):
+        if dry_run:
             self.stdout.write(
                 "Would remove PostgreSQL Anonymizer extension (this fails while views or other objects depend on it)"
             )
             return
-
-        try:
-            # No CASCADE: it would silently drop views and other objects built on anon functions.
-            # Savepoint: a refused drop must not abort the caller's transaction
-            with transaction.atomic(), connection.cursor() as cursor:
-                cursor.execute("DROP EXTENSION IF EXISTS anon")
-            self.stdout.write(self.style.ERROR("⚠️ Removed PostgreSQL Anonymizer extension"))
-
-        except Exception as e:
-            raise CommandError(f"Failed to remove extension: {e}")
-
-    def _print_summary(self, removed_labels, removed_rules, removed_presets, removed_roles, errors, options):
-        """Print operation summary"""
-        self.stdout.write("\n" + "=" * 50)
-        if options["dry_run"]:
-            self.stdout.write("DRY RUN SUMMARY")
-        else:
-            self.stdout.write("REMOVAL SUMMARY")
-        self.stdout.write("=" * 50)
-
-        if removed_labels:
-            self.stdout.write(f"🏷️ Security labels removed: {len(removed_labels)}")
-
-        if removed_rules:
-            self.stdout.write(f"📋 Masking rules removed: {len(removed_rules)}")
-
-        if removed_presets:
-            self.stdout.write(f"📦 Presets removed: {len(removed_presets)}")
-
-        if removed_roles:
-            self.stdout.write(f"👤 Masked roles removed: {len(removed_roles)}")
-
-        if errors:
-            self.stdout.write(self.style.ERROR(f"❌ Errors: {len(errors)}"))
-            for error in errors:
-                self.stdout.write(f"  • {error}")
-
-        if options["dry_run"]:
-            # A dry run removes nothing, so the lists above are empty even when there is work to do
-            self.stdout.write("Nothing was changed")
-        elif not any([removed_labels, removed_rules, removed_presets, removed_roles, options["remove_extension"]]):
-            self.stdout.write(self.style.WARNING("Nothing to remove"))
-        else:
-            self.stdout.write(self.style.SUCCESS("\n🧹 Anonymization removal completed!"))
+        # No CASCADE: it would silently drop views and other objects built on anon functions
+        with connection.cursor() as cursor:
+            cursor.execute("DROP EXTENSION IF EXISTS anon")
+        self.stdout.write(self.style.ERROR("⚠️ Removed PostgreSQL Anonymizer extension"))

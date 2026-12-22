@@ -871,7 +871,7 @@ def test_anon_drop_table_removes_and_reports_the_labels_of_child_tables(child_ta
 
     call_command("anon_drop", "--table", "visits", *column_option, stdout=real_run)
 
-    assert f"Security labels removed: {labels}" in real_run.getvalue()
+    assert f"Removed {labels} labels, 0 rules" in real_run.getvalue()
     assert column_label("visits", "ssn") is None
     assert column_label(child_table_rule.leaf, "ssn") is None
 
@@ -1212,13 +1212,28 @@ def test_validate_fix_disables_only_rules_whose_table_or_column_is_gone(email_ru
 
     with pytest.raises(CommandError, match="Validation failed with errors"):
         call_command("anon_validate", "--fix", stdout=StringIO())
+    call_command("anon_validate", "--fix", stdout=StringIO())  # nothing is left to fix, and disabled rules only warn
+    with pytest.raises(CommandError, match="strict mode due to warnings"):
+        call_command("anon_validate", "--strict", stdout=StringIO())
 
     no_table.refresh_from_db()
     no_column.refresh_from_db()
     email_rule.refresh_from_db()
     assert (no_table.enabled, no_column.enabled, email_rule.enabled) == (False, False, True)
     assert column_label("people", "email") is not None
-    assert MaskingLog.objects.get(operation="validate").details["fixes_applied"] == 2
+    fixes = [log.details["fixes_applied"] for log in MaskingLog.objects.filter(operation="validate").order_by("pk")]
+    assert fixes == [2, 0, 0]
+
+
+def test_validate_disables_no_rule_without_fix_and_none_whose_column_exists(email_rule):
+    gone = MaskingRule.objects.create(table_name="missing", column_name="x", function_expr="anon.fake_email()")
+    with connection.cursor() as cursor:
+        cursor.execute("SECURITY LABEL FOR anon ON COLUMN people.email IS NULL")  # email_rule lost its mask
+
+    for options, disabled in (([], []), (["--fix"], [gone])):
+        with pytest.raises(CommandError, match="Validation failed with errors"):
+            call_command("anon_validate", *options, stdout=StringIO())
+        assert list(MaskingRule.objects.filter(enabled=False)) == disabled
 
 
 def view_warnings(*args):
@@ -1512,7 +1527,7 @@ def test_anon_drop_removes_exactly_the_masked_columns(email_rule):
 
     call_command("anon_drop", "--table", "people", "--confirm", stdout=out)
 
-    assert "Security labels removed: 1" in out.getvalue()
+    assert "Removed 1 labels, 0 rules" in out.getvalue()
     assert column_label("people", "email") is None
 
 
