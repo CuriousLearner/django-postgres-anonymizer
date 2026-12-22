@@ -97,10 +97,9 @@ Before submitting a PR, ensure your code passes all quality checks:
 
 .. code:: bash
 
-   make check  # Runs all checks below
-   make lint   # Ruff linting
-   make format # Ruff formatting (auto-fix)
-   make security    # Bandit security scanning
+   make check     # Ruff linting and formatting, changes nothing
+   make format    # Ruff formatting (auto-fix)
+   make security  # Bandit and pip-audit
 
 📋 Pull Request Process
 -----------------------
@@ -116,7 +115,7 @@ Before submitting a PR, ensure your code passes all quality checks:
    - Follow the existing code style
    - Add tests for new functionality
    - Update documentation as needed
-   - Add your changes to ``CHANGELOG.rst`` or ``docs/changelog.rst``
+   - Add your changes to ``CHANGELOG.rst``
 
 3. **Test your changes**
 
@@ -252,8 +251,7 @@ Security
 ------------------
 
 - **Documentation**: Check the README and example project
-- **Issues**: Search existing issues for similar problems
-- **Discussions**: Use GitHub Discussions for questions
+- **Issues**: Search the existing issues for similar problems, or open one for your question
 - **Code Review**: Don’t hesitate to ask for feedback
 
 📄 License

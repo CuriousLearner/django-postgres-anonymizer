@@ -244,7 +244,8 @@ somebody renamed.
 Monitoring and Logging
 ----------------------
 
-Configure logging for audit and troubleshooting:
+The ``django_postgres_anon`` logger warns when a masked role cannot be set up, and when a mask stays after its rule was
+disabled or deleted. It does not log masked requests:
 
 .. code-block:: python
 
@@ -276,11 +277,14 @@ Security Best Practices
 1. **Validate All Function Expressions**: Always keep ``VALIDATE_FUNCTIONS=True``
 2. **Restrict Custom Functions**: Keep ``ALLOW_CUSTOM_FUNCTIONS=False`` in production
 3. **Audit Group Membership**: Regularly review who has access to masked groups
-4. **Monitor Role Switching**: Log and alert on unusual anonymization activity
+4. **Alert on failed masked requests**: They raise ``AnonymizationError``, or a database error when the application may
+   not switch to the masked role
 5. **Backup Rule Data**: Include anonymization rules in your backup strategy
 
 Troubleshooting
 ---------------
+
+.. _common-issues:
 
 Common Issues
 ~~~~~~~~~~~~~
@@ -323,7 +327,9 @@ Common Issues
 Emergency Procedures
 ~~~~~~~~~~~~~~~~~~~~
 
-If you need to quickly disable anonymization:
+These steps turn the masking of requests off, for example when masked pages fail. Masked users see the real data from
+then on, so deactivate their accounts first if they must not see it. Views with ``@use_anonymized_data``,
+``AnonymizedDataMixin`` or an ``anonymized_data()`` block stay masked, and keep failing:
 
 .. code-block:: bash
 

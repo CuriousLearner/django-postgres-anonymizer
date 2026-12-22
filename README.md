@@ -23,7 +23,7 @@ Anonymize sensitive data in development, testing, and analytics environments. Dj
 ## ✨ Why Choose This Library?
 
 - **🚀 Database-Level Masking** - PostgreSQL masks the values before they reach your application code
-- **🔒 Role-Based Access** - Database role switching with audit logging
+- **🔒 Role-Based Access** - Masked users read through a database role that gets masked values for the columns in your rules
 - **🎯 Effortless Django Integration** - Middleware, context managers, decorators, and admin interface
 - **📋 Industry Presets** - Pre-built anonymization rules for healthcare, finance, e-commerce domains
 - **⚡ Real-time Data Switching** - Toggle between real and anonymized data instantly, no downtime
@@ -176,16 +176,9 @@ graph LR
 
 ## 🚧 Cloud Platform Support
 
-| Platform | Support | Notes |
-| ---------- | --------- | ------- |
-| **Self-hosted PostgreSQL** | ✅ Full | Recommended for production |
-| **Docker** | ✅ Full | Pre-built images available |
-| **AWS RDS** | ❌ Limited | Extension requires superuser |
-| **Azure PostgreSQL** | ❌ Limited | Extension not available |
-| **Google Cloud SQL** | ❌ Limited | Extension not available |
-| **Heroku Postgres** | ❌ Limited | Extension not available |
+The package works with PostgreSQL that you host yourself, for example on a virtual machine or in Docker.
 
-> **Note:** Managed cloud services don't support the PostgreSQL Anonymizer extension. Use self-hosted PostgreSQL or Docker for full functionality.
+A managed platform must offer the Anonymizer extension. The extension's [install page](https://postgresql-anonymizer.readthedocs.io/en/latest/INSTALL/#install-in-the-cloud) lists the ones that do. Check that yours has release 3.3.1 or later and that `python manage.py anon_init` and `python manage.py anon_validate` pass there. This project is tested only with the extension's Docker images.
 
 ## 🧪 Example Project
 
@@ -207,13 +200,12 @@ Visit `http://localhost:8000` to explore the interactive demo.
 
 We welcome contributions! See our [Contributing Guide](https://django-postgres-anonymizer.readthedocs.io/en/latest/contributing.html) for details.
 
-- **🐛 Bug Reports** - [GitHub Issues](https://github.com/CuriousLearner/django-postgres-anonymizer/issues)
-- **💡 Feature Requests** - [GitHub Discussions](https://github.com/CuriousLearner/django-postgres-anonymizer/discussions)
+- **🐛 Bug Reports and 💡 Feature Requests** - [GitHub Issues](https://github.com/CuriousLearner/django-postgres-anonymizer/issues)
 - **🔒 Security Issues** - <sanyam@sanyamkhurana.com>
 
 ## 📄 License
 
-BSD-3-Clause License. See [LICENSE](LICENSE) for details.
+BSD-3-Clause License. See [LICENSE](https://github.com/CuriousLearner/django-postgres-anonymizer/blob/main/LICENSE) for details.
 
 ## 🙏 Acknowledgments
 
@@ -225,4 +217,4 @@ BSD-3-Clause License. See [LICENSE](LICENSE) for details.
 
 **⭐ Star this project** if you find it useful!
 
-**📚 [Read the Docs](https://django-postgres-anonymizer.readthedocs.io/) | 🐛 [Report Issues](https://github.com/CuriousLearner/django-postgres-anonymizer/issues) | 💬 [Discussions](https://github.com/CuriousLearner/django-postgres-anonymizer/discussions)**
+**📚 [Read the Docs](https://django-postgres-anonymizer.readthedocs.io/) | 🐛 [Report Issues](https://github.com/CuriousLearner/django-postgres-anonymizer/issues)**

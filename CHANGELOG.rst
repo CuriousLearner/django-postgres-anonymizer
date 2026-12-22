@@ -213,6 +213,9 @@ Unreleased
   warns that saving an object that was read in a masked block overwrites the real row, and that ``anon.noise()`` does
   not hide a value from masked users, who can average many reads. The notes of the preset rules with ``anon.noise()``,
   all disabled, say so too. The production guide covers projects with a schema for each tenant
+* The README and the docs link to the extension's own list of managed platforms. They said that no such platform offers
+  it. The guides say now that masked users cannot log out through a link with django-allauth and dj-rest-auth, that
+  turning ``ENABLED`` off shows them the real data, and that ``anon_validate`` names the rules that are not applied
 * The docs and the system check say to list ``AnonRoleMiddleware`` directly after the last middleware that sets
   ``request.user``. What an earlier middleware reads is real. The export and the tiered access examples no longer lead to real data
 * ``AnonymizedDataMixin`` masks everything that a view reads. What ``setup()``, the view's own ``dispatch()`` or a

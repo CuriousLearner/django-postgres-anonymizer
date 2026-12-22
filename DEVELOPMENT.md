@@ -201,7 +201,7 @@ python manage.py runserver
 
 ```bash
 make docker-shell
-# Interactive Python shell with full environment
+# A bash shell in a container, with a database that has the extension
 ```
 
 ### Database debugging
@@ -226,5 +226,4 @@ docker compose -f docker/docker-compose.yml exec db psql -U postgres test_anon_d
 ## Getting Help
 
 - **Issues**: Report bugs or request features on GitHub Issues
-- **Discussions**: Use GitHub Discussions for questions
 - **Security**: Report security issues privately via email
