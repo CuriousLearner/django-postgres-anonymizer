@@ -33,7 +33,8 @@ Defines anonymization rules for database columns.
 
 * ``table_name`` - Database table name
 * ``column_name`` - Column to anonymize
-* ``function_expr`` - PostgreSQL Anonymizer function (e.g., ``anon.dummy_safe_email()``)
+* ``function_expr`` - PostgreSQL Anonymizer function (e.g., ``anon.dummy_safe_email()``). ``{col}`` stands for the
+  column, as in ``anon.partial({col}, 2, '***', 2)``
 * ``enabled`` - Whether rule is active
 
 Disabling or deleting a rule removes its mask from the column, and ``MaskingLog`` records the removal as a
@@ -313,7 +314,7 @@ The command fails when it cannot remove a mask, for example because another data
 anon_load_yaml
 ~~~~~~~~~~~~~~
 
-Load anonymization rules from YAML presets.
+Load masking rules from a preset or from a YAML file of your own.
 
 .. code-block:: bash
 
@@ -323,11 +324,30 @@ Options:
 
 * ``preset`` - Preset name or path to YAML file
 * ``--preset-name`` - Name for the created preset
-* ``--overwrite`` - Replace existing rules
+* ``--overwrite`` - Replace existing rules. Without it they stay as they are
 * ``--disable-existing`` - Disable existing rules for same tables
 * ``--dry-run`` - Preview what would be loaded
 
 Built-in presets: ``django_auth``, ``ecommerce``, ``healthcare``, ``finance``, ``social_media``, ``education``
+
+Only ``django_auth`` has the table names of a Django project. The others use names such as ``customers``. In Django, the
+table of a ``Customer`` model in the app ``shop`` is ``shop_customer``. Copy the rules that you need into a file of your
+own and change the names. The command prints the path of a preset's file, also with ``--dry-run``.
+
+.. code-block:: yaml
+
+   - table: shop_customer
+     column: email
+     function: anon.dummy_safe_email()
+
+   - table: shop_customer
+     column: card_number
+     function: anon.partial({col}, 0, 'XXXX-XXXX-XXXX-', 4)
+     enabled: false  # optional, true by default
+     notes: Shows the last four digits  # optional
+
+Load the file by its path, as in ``anon_load_yaml rules.yaml``. ``anon_validate`` then names the tables and columns that
+do not exist.
 
 anon_fix_permissions
 ~~~~~~~~~~~~~~~~~~~~

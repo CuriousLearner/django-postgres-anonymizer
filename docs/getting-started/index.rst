@@ -98,6 +98,8 @@ Step 5: Create Anonymization Rules
    python manage.py anon_load_yaml django_auth
    python manage.py anon_apply
 
+The other presets need the names of your own tables first. See ``anon_load_yaml`` in :doc:`../reference/api`.
+
 **Option B: Create Custom Rules**
 
 .. code-block:: python

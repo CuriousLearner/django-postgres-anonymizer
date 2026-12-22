@@ -249,6 +249,7 @@ def test_anon_validate_strict_fails_on_warnings():
 def test_anon_load_yaml_simple_format(tmp_path):
     """Test loading YAML in simple format"""
     name = {"table": "auth_user", "column": "first_name", "function": "anon.fake_first_name()", "enabled": False}
+    name["notes"] = None  # an empty "notes:" in the file
 
     output = call_command_with_output("anon_load_yaml", write_yaml(tmp_path / "rules.yaml", [EMAIL, name]))
 
@@ -303,8 +304,11 @@ def test_anon_load_yaml_nonexistent_file():
 
 
 @pytest.mark.django_db
-def test_anon_load_yaml_preset_name():
-    """Test loading using preset name from built-in presets"""
+def test_anon_load_yaml_preset_name(tmp_path, monkeypatch):
+    """Test loading using preset name from built-in presets, also next to an app with that name"""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "django_auth").mkdir()
+
     output = call_command_with_output("anon_load_yaml", "django_auth")
 
     assert "Loading rules from:" in output
@@ -366,6 +370,12 @@ def test_anon_load_yaml_leaves_existing_rules_alone_unless_told_to_overwrite(tmp
     other = baker.make(MaskingRule, table_name="auth_user", column_name="last_name")
     before = list(MaskingRule.objects.values())
     yaml_file = write_yaml(tmp_path / "rules.yaml", [EMAIL])
+
+    dry_run = call_command_with_output("anon_load_yaml", yaml_file, "--dry-run")
+    assert "Skipped 1 existing rules" in dry_run
+    assert "Would load 0 rules" in dry_run
+    dry_run = call_command_with_output("anon_load_yaml", yaml_file, "--dry-run", "--overwrite")
+    assert "Would load 1 rules:\n  ✅ auth_user.email -> anon.fake_email()" in dry_run
 
     assert "Skipped 1 existing rules" in call_command_with_output("anon_load_yaml", yaml_file)
     assert list(MaskingRule.objects.values()) == before
@@ -703,14 +713,15 @@ def test_anon_dump_logs_pg_dump_failure(tmp_path):
 
 
 @pytest.mark.django_db
-def test_anon_load_yaml_disable_existing_keeps_columns_being_loaded(tmp_path):
+@pytest.mark.parametrize("column", ["email", 2024])  # YAML reads the name 2024 as a number
+def test_anon_load_yaml_disable_existing_keeps_columns_being_loaded(tmp_path, column):
     """--disable-existing must not disable a rule that the file is loading for the same column"""
-    email = MaskingRule.objects.create(table_name="auth_user", column_name="email", function_expr="anon.fake_email()")
+    baker.make(MaskingRule, table_name="auth_user", column_name=str(column), function_expr="anon.fake_email()")
+    yaml_file = write_yaml(tmp_path / "rules.yaml", [{**EMAIL, "column": column}])
 
-    call_command_with_output("anon_load_yaml", write_yaml(tmp_path / "rules.yaml", [EMAIL]), "--disable-existing")
+    call_command_with_output("anon_load_yaml", yaml_file, "--disable-existing")
 
-    email.refresh_from_db()
-    assert email.enabled
+    assert MaskingRule.objects.get().enabled
 
 
 @pytest.mark.django_db

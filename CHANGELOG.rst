@@ -136,6 +136,12 @@ Unreleased
 
 **Fixed**
 
+* ``anon_load_yaml --disable-existing`` no longer disables the rule of a column in the file when the column's name is a
+  number, such as ``2024``. Masked users then saw the real values
+* ``anon_load_yaml --dry-run`` lists only the rules that the command would load. It also listed those that exist
+  already, which the command skips without ``--overwrite``
+* ``anon_load_yaml`` loads a preset next to a folder with the same name, and a file with an empty ``notes:`` key. Both
+  failed. The reference describes the format of rule files
 * ``AnonymizedDataMixin`` masks everything that a view reads. What ``setup()``, the view's own ``dispatch()`` or a
   mixin listed before it read was real data
 * ``anon_dump`` no longer writes real data when Django connects through a pooler in transaction mode, such as
