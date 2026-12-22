@@ -246,11 +246,13 @@ Create anonymized database dump.
 Options:
 
 * ``output_file`` - Path to dump file (required)
-* ``--tables`` - Dump only these tables
-* ``--exclude-tables`` - Leave these tables out of the dump. ``migrate`` does not create them in the restored
-  database, because ``django_migrations`` lists their migrations as applied
+* ``--tables`` - Dump only these tables, with their partitions and child tables
+* ``--exclude-tables`` - Leave these tables out of the dump, with their partitions and child tables. ``migrate``
+  does not create them in the restored database, because ``django_migrations`` lists their migrations as applied
 * ``--masked-role`` - Role to dump as (default: the ``DEFAULT_MASKED_ROLE`` setting)
 * ``--format`` - Dump format: only ``plain`` is supported for anonymized dumps (default: ``plain``)
+
+Write table names as they are in the database, with capital letters and without quotes. In a name, ``*`` stands for any characters and ``?`` for one. A name without a schema finds only tables on the ``search_path``. Write ``acme.billing_card`` for a table in another schema, or ``'*.billing_card'`` for that table in every schema. The command stops when a name matches no table.
 
 Creates a PostgreSQL dump with anonymized data using ``pg_dump`` with anonymizer.
 
