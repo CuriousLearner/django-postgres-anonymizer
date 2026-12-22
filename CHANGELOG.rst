@@ -59,6 +59,8 @@ Unreleased
   * ``anon_fix_permissions --all`` when Django has no record of a masked role, for example in a new database, or
     because you created the role in SQL. Use ``--role`` for such a role
   * ``anon_dump -``, which never wrote the dump to standard output. Name a file
+  * ``anon_init`` when the database does not load the ``anon`` library. That can be the database of your test run, if
+    ``session_preload_libraries`` is set for your own database only
   * ``anon_status`` when it cannot read the database
 
 * ``anon_validate`` switches to the ``DEFAULT_MASKED_ROLE`` to read each table that has an enabled rule, and
@@ -199,6 +201,10 @@ Unreleased
 * ``anon_fix_permissions --role`` says when it creates the role. A misspelt name printed "Fixed permissions", and the
   new role can read every table through the masks
 * ``anon_load_yaml`` lists the presets when it does not find the one you name
+* ``anon_init`` fails on a server that does not load the ``anon`` library, also in a new database. The first run there
+  said that it was successful, but masking stayed off, and masked requests failed
+* The log warns when the package creates a masked role, for example because the name in ``--masked-role`` is misspelt.
+  The new role can read every table through the masks, and ``anon_dump`` said nothing
 * ``anon_dump -`` fails. It reported a success, but the dump was lost
 * ``anon_dump`` looks for ``pg_dump`` before it applies the masks. It applied them first, and then failed
 * ``anon_apply`` and ``anon_dump`` show the real error when they cannot connect to the database, for example because

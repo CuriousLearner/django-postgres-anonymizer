@@ -556,11 +556,13 @@ def test_create_masked_role_sets_up_existing_masked_roles_again(db):
         assert cursor.fetchone()[0]
 
 
-def test_giving_a_masked_role_its_read_access_is_logged(db):
+def test_giving_a_masked_role_its_read_access_is_logged(db, caplog, django_capture_on_commit_callbacks):
     """The role can read every table from then on, so it belongs in the audit log"""
     role = "test_logged_role"
-    assert create_masked_role(role)
-    assert create_masked_role(role)  # changes nothing
+    with django_capture_on_commit_callbacks(execute=True):
+        assert create_masked_role(role)
+        assert create_masked_role(role)  # changes nothing
+    assert caplog.text.count(f"Created the masked role {role}") == 1
     assert not create_masked_role(connection.settings_dict["USER"])  # refused
     with connection.cursor() as cursor:
         cursor.execute(f"REVOKE pg_read_all_data FROM {role}")
@@ -1805,11 +1807,13 @@ def test_anon_validate_fails_while_dynamic_masking_is_off(email_rule):
     assert "Dynamic masking is not active" in validation_errors()
 
 
-def test_anon_validate_leaves_no_masked_role_behind(email_rule, settings):
+def test_anon_validate_leaves_no_masked_role_behind(email_rule, settings, caplog, django_capture_on_commit_callbacks):
     role = "test_masked_validate"
     settings.POSTGRES_ANON = {**settings.POSTGRES_ANON, "DEFAULT_MASKED_ROLE": role}
 
-    call_command("anon_validate", stdout=StringIO())
+    with django_capture_on_commit_callbacks(execute=True):
+        call_command("anon_validate", stdout=StringIO())
+    assert role not in caplog.text
 
     with connection.cursor() as cursor:
         cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", [role])
@@ -2127,6 +2131,21 @@ def test_nothing_runs_masked_on_a_server_without_the_anon_library(db):
     out = StringIO()
     call_command("anon_status", stdout=out)
     assert "Dynamic masking: Off. Run anon_init\nPrivacy by default: unknown\n" in out.getvalue()
+
+
+def test_anon_init_fails_when_only_its_own_connection_has_the_library(db):
+    """CREATE EXTENSION loads the library, but not for other connections, and masking stays off for them"""
+    with connection.cursor() as cursor:
+        cursor.execute("DROP EXTENSION anon CASCADE")
+        cursor.execute(
+            """
+            CREATE TEMP VIEW pg_settings AS SELECT * FROM pg_catalog.pg_settings
+            WHERE name NOT LIKE 'anon.%' OR EXISTS (SELECT FROM pg_extension WHERE extname = 'anon')
+            """
+        )
+
+    with pytest.raises(CommandError, match="The anon library is not loaded"):
+        call_command("anon_init", stdout=StringIO())
 
 
 def test_anon_init_initializes_an_installed_extension(email_rule):

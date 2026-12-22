@@ -10,6 +10,22 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         try:
             with connection.cursor() as cursor:
+                # The setting only exists while the anon library is loaded. Asked first, because CREATE EXTENSION loads
+                # the library, but for this connection only. Without the extension's files it fails, and says so
+                cursor.execute(
+                    """
+                    SELECT EXISTS (SELECT FROM pg_settings WHERE name = 'anon.transparent_dynamic_masking')
+                        OR NOT EXISTS (SELECT FROM pg_available_extensions WHERE name = 'anon')
+                    """
+                )
+                if not cursor.fetchone()[0]:
+                    # ALTER DATABASE would store a value that nothing reads, and masked roles would see real data
+                    raise CommandError(
+                        "The anon library is not loaded. Add 'anon' to shared_preload_libraries (then restart "
+                        "PostgreSQL) or session_preload_libraries. Open connections, also those of a connection "
+                        "pooler, keep the old setting."
+                    )
+
                 if installed_anon_version() is None:
                     self.stdout.write("Installing anon extension...")
                     cursor.execute("CREATE EXTENSION IF NOT EXISTS anon CASCADE;")
@@ -48,14 +64,6 @@ class Command(BaseCommand):
     @staticmethod
     def _enable_dynamic_masking(cursor):
         """Turn on transparent dynamic masking, without which masked roles see real data."""
-        # The setting only exists while the anon library is loaded; otherwise ALTER DATABASE would
-        # store a value that nothing reads and masked roles would still see real data
-        cursor.execute("SELECT 1 FROM pg_settings WHERE name = 'anon.transparent_dynamic_masking'")
-        if cursor.fetchone() is None:
-            raise CommandError(
-                "The anon library is not loaded. Add 'anon' to shared_preload_libraries (then restart PostgreSQL) "
-                "or session_preload_libraries."
-            )
         cursor.execute("SELECT current_database()")
         database = cursor.fetchone()[0]
         # ALTER DATABASE covers new connections, SET covers the current one
