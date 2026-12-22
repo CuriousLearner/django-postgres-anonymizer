@@ -1210,6 +1210,26 @@ def test_anon_status_counts_masked_columns_only(email_rule):
     assert masked_column_count() == before + 1
 
 
+def test_anon_status_counts_masked_roles_set_up_outside_django(db):
+    """The production guide sets the role up in SQL, which leaves no MaskedRole record"""
+
+    def masked_role_count():
+        out = StringIO()
+        call_command("anon_status", stdout=out)
+        return int(re.search(r"Masked roles: (\d+)", out.getvalue()).group(1))
+
+    before = masked_role_count()
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE ROLE test_role_made_in_sql")
+        cursor.execute("SECURITY LABEL FOR anon ON ROLE test_role_made_in_sql IS 'MASKED'")
+
+    assert masked_role_count() == before + 1
+    out = StringIO()
+    call_command("anon_status", stdout=out)
+    # Roles belong to the whole server, so the names tell this application's role from others
+    assert re.search(r"Masked roles: \d+ \(.*test_role_made_in_sql.*\)", out.getvalue())
+
+
 def test_anon_drop_removes_exactly_the_masked_columns(email_rule):
     with connection.cursor() as cursor:
         # A same-named table in another schema used to make the label query fail
