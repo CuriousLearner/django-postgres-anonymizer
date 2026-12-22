@@ -42,17 +42,22 @@ def test_middleware_requires_authentication_middleware(get_response):
     get_response.assert_not_called()
 
 
-def test_middleware_drops_the_error_of_the_view_when_the_error_page_fails_too():
-    """The request and the error would keep each other alive, and with them an open cursor of the view"""
+def test_middleware_keeps_the_error_of_the_view_only_for_its_own_last_query():
+    """The error can hold an open cursor or transaction of the view, and the request would keep it alive"""
+    kept = []
 
     def get_response(request):
-        middleware.process_exception(request, ValueError("the view"))
-        raise RuntimeError("the error page")
+        for user in (request.user, User(pk=1)):  # the second one as REST framework sets it for a token
+            request.user = user
+            middleware.process_exception(request, ValueError("the view"))
+            kept.append(hasattr(request, "view_error"))
+        raise RuntimeError("the error page fails too")
 
     middleware, request = AnonRoleMiddleware(get_response), request_from(AnonymousUser())
     with pytest.raises(RuntimeError):
         middleware(request)
 
+    assert kept == [False, True]
     assert request.view_error is None
 
 

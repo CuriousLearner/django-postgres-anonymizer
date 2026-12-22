@@ -774,13 +774,13 @@ def test_cursor_of_a_failed_page_is_not_closed_during_a_query(db, settings, grou
     """The garbage collector would do it, and psycopg 3 would then wait for itself forever (Django ticket 37000)"""
     user = User.objects.create_user("user")
     user.groups.add(Group.objects.create(name=group))
-    in_query, closed_in_query = [], []
+    events = []
 
     def rows():  # as iterator() reads them from a cursor
         try:
             yield "a row"
         finally:
-            closed_in_query.append(bool(in_query))
+            events.append("closed")
 
     def failing_view(request):
         request.user = user  # as REST framework does for a token
@@ -790,9 +790,8 @@ def test_cursor_of_a_failed_page_is_not_closed_during_a_query(db, settings, grou
         raise error
 
     def collect_garbage(execute, *args):
-        in_query.append(True)
         gc.collect()
-        in_query.clear()
+        events.append("query")
         return execute(*args)
 
     settings.ROOT_URLCONF = (path("", failing_view),)
@@ -804,7 +803,7 @@ def test_cursor_of_a_failed_page_is_not_closed_during_a_query(db, settings, grou
     gc.collect()
 
     assert response.status_code == 404
-    assert closed_in_query == [False]
+    assert events[-1] == "closed"  # after the last query
 
 
 @pytest.mark.parametrize(
