@@ -195,6 +195,7 @@ Unreleased
   new role can read every table through the masks
 * ``anon_load_yaml`` lists the presets when it does not find the one you name
 * ``anon_dump -`` fails. It reported a success, but the dump was lost
+* ``anon_dump`` looks for ``pg_dump`` before it applies the masks. It applied them first, and then failed
 * ``anon_apply`` and ``anon_dump`` show the real error when they cannot connect to the database, for example because
   of a wrong password. They said that the extension is not installed
 * ``anon_status`` shows whether dynamic masking is on. When the server does not load the ``anon`` library, it stopped

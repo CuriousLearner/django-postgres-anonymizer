@@ -9,12 +9,12 @@ from django.db import DatabaseError, InterfaceError, connection
 from django_postgres_anon.config import get_anon_setting
 from django_postgres_anon.models import MaskedRole, MaskingLog, MaskingPreset, MaskingRule
 from django_postgres_anon.utils import (
+    _table_ref,
     check_table_exists,
     create_operation_log,
     generate_anonymization_sql,
     generate_remove_anonymization_sql,
     get_table_columns,
-    quote_ident,
     validate_anon_extension,
     validate_function_syntax,
 )
@@ -200,14 +200,13 @@ def test_functions_of_other_schemas_need_a_setting(settings):
 def test_label_statements_quote_names_and_escape_the_function():
     rule = MaskingRule(table_name="users", column_name="email", function_expr="anon.partial({col}, 2, '***', 2)")
 
-    assert generate_anonymization_sql(rule) == (
-        'SECURITY LABEL FOR anon ON COLUMN "users"."email" '
+    assert generate_anonymization_sql(rule, _table_ref("app.users")) == (
+        'SECURITY LABEL FOR anon ON COLUMN "app"."users"."email" '
         "IS 'MASKED WITH FUNCTION anon.partial(\"email\", 2, ''***'', 2)'"
     )
-    assert generate_remove_anonymization_sql("app.users", "email") == (
-        'SECURITY LABEL FOR anon ON COLUMN "app"."users"."email" IS NULL'
+    assert generate_remove_anonymization_sql('"users"', 'we"ird') == (
+        'SECURITY LABEL FOR anon ON COLUMN "users"."we""ird" IS NULL'
     )
-    assert quote_ident('we"ird') == '"we""ird"'
 
 
 @pytest.mark.django_db

@@ -48,6 +48,7 @@ from django_postgres_anon.utils import (
     anon_version_error,
     apply_rules,
     create_masked_role,
+    should_mask,
     validate_function_syntax,
 )
 
@@ -785,6 +786,13 @@ def test_masked_users_can_log_out(email_rule, settings, url, is_staff):
     assert not session_row.exists()
 
 
+def test_logging_out_is_not_masked_with_the_urlconf_of_a_host(masked_request):
+    """As django-hosts and django-subdomains set it for each request"""
+    masked_request.path_info, masked_request.urlconf = "/accounts/logout/", __name__
+
+    assert not should_mask(masked_request)
+
+
 def test_masked_users_can_sign_in_as_another_user(email_rule, settings):
     """Signing in replaces the session row, which the masked role cannot do"""
     settings.ROOT_URLCONF = __name__
@@ -875,14 +883,12 @@ def test_mixin_renders_template_responses_as_the_masked_role(email_rule):
     assert is_fake_email(response.content.decode())
 
 
-def test_decorator_streams_bodies_as_the_masked_role(email_rule):
-    @use_anonymized_data
+def test_decorator_streams_bodies_as_the_role_that_it_names(db):
+    @use_anonymized_data("test_masked_export")
     def export(request):
-        return StreamingHttpResponse(read() for _ in range(1))
+        return StreamingHttpResponse(current_role() for _ in range(1))
 
-    response = export(RequestFactory().get("/"))
-
-    assert is_fake_email(b"".join(response.streaming_content).decode())
+    assert b"".join(export(RequestFactory().get("/")).streaming_content) == b"test_masked_export"
 
 
 def test_refuses_async_streaming_responses_for_masked_users(email_rule, masked_request):
@@ -1356,6 +1362,19 @@ def test_rule_on_a_parent_table_masks_its_child_tables(child_table_rule):
 
     assert masked is not None
     assert masked != "REAL-SSN"
+
+
+def test_rule_that_names_the_database_masks_child_tables(child_table_rule):
+    child_table_rule.delete()
+    rule = MaskingRule.objects.create(
+        table_name=f"{connection.settings_dict['NAME']}.public.visits",
+        column_name="ssn",
+        function_expr="anon.fake_iban()",
+    )
+
+    assert apply_rules([rule]) == ([rule], [])
+
+    assert column_label(child_table_rule.leaf, "ssn") is not None
 
 
 def test_disabling_a_rule_removes_the_labels_of_child_tables(child_table_rule):
@@ -1843,6 +1862,7 @@ def test_anon_validate_warns_about_views_that_show_masked_columns(email_rule):
         ("SELECT id, email AS contact, dob AS email FROM people", ["contact"]),
         ("SELECT email, lower(email) AS lowered FROM people", ["email", "lowered"]),
         ("SELECT id, to_jsonb(p) AS doc FROM people p", ["doc"]),
+        ("SELECT p AS whole_row FROM people p", ["whole_row"]),
         ("SELECT card AS c FROM people UNION SELECT email FROM people", ["c"]),
         ("WITH p AS (SELECT email AS c FROM people) SELECT c FROM p", ["c"]),
         # Computed, so PostgreSQL does not say that it shows no email
@@ -1888,7 +1908,7 @@ def test_warns_about_the_same_column_in_other_schemas(email_rule, tmp_path):
     with connection.cursor() as cursor:
         cursor.execute("SECURITY LABEL FOR anon ON COLUMN people.dob IS 'NOT MASKED'")  # masked in no schema
         cursor.execute("CREATE SCHEMA tenant1")
-        cursor.execute("CREATE TABLE tenant1.people (LIKE people)")
+        cursor.execute("CREATE TABLE tenant1.people (LIKE people) PARTITION BY LIST (email)")
         cursor.execute("CREATE SCHEMA tenant2")
         cursor.execute("CREATE MATERIALIZED VIEW tenant2.people AS SELECT * FROM public.people")
         assert schema_warnings() == [("people.card, people.email", "tenant1, tenant2")]
@@ -2348,6 +2368,17 @@ def test_anon_dump_hides_the_real_value_that_a_mask_fails_on(tmp_path):
         assert "alice" not in message
 
 
+def test_anon_dump_fails_without_pg_dump(email_rule, monkeypatch):
+    monkeypatch.setenv("PATH", "")
+    out = StringIO()
+
+    with pytest.raises(CommandError, match="No such file or directory: 'pg_dump'"):
+        call_command("anon_dump", "dump.sql", stdout=out)
+
+    assert "Applying" not in out.getvalue()
+    assert not MaskingLog.objects.get(operation="dump").success
+
+
 def test_anon_dump_says_when_it_loses_the_connection(email_rule, monkeypatch):
     """pg_dump prints this error with the same words as one that can quote a real value"""
     error = "PQgetCopyData() failed.\npg_dump: detail: Error message from server: server closed the connection"
@@ -2520,6 +2551,7 @@ def test_anon_dump_leaves_out_logins_logs_rules_and_large_objects(tmp_path, monk
     dump = output.read_text()
     assert "COPY public.auth_user" in dump
     assert "CREATE TABLE public.django_session" in dump
+    assert "CREATE EXTENSION" not in dump
     assert user.password not in dump
     assert client.session.session_key not in dump
     for table in login_tables:

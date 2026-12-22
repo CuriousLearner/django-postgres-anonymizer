@@ -137,7 +137,7 @@ class Command(BaseCommand):
                 try:
                     # Savepoint: one failed removal must not abort the caller's transaction
                     with transaction.atomic():
-                        cursor.execute(generate_remove_anonymization_sql(table_name, column_name, table_ref))
+                        cursor.execute(generate_remove_anonymization_sql(table_ref, column_name))
                 except DatabaseError as e:
                     errors.append(name)
                     self.stdout.write(self.style.ERROR(f"❌ Failed to remove label {name}: {e}"))
