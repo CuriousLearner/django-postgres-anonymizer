@@ -2,13 +2,17 @@ import logging
 
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, connection, models, transaction
-from django.db.models.signals import post_save, pre_save
+from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
 from django.utils import timezone
 
 from django_postgres_anon.config import get_anon_setting
 from django_postgres_anon.utils import (
+    _is_local_name,
+    _table_ref,
     column_labels,
+    create_operation_log,
+    generate_anonymization_sql,
     generate_remove_anonymization_sql,
     label_targets,
     mask_label,
@@ -174,12 +178,83 @@ def handle_rule_disabled(sender, instance, created, **kwargs):
     if instance.applied_at:
         MaskingRule.objects.filter(pk=instance.pk).update(applied_at=None)
 
+    _remove_mask(instance, "rule_disabled")
+
+
+@receiver(post_delete, sender=MaskingRule)
+def handle_rule_deleted(sender, instance, **kwargs):
+    """Remove the security label of a deleted rule, as disabling it does"""
+    # A disabled rule's label was removed when it was disabled
+    if instance.enabled:
+        _remove_mask(instance, "rule_deleted")
+
+
+def _remove_mask(rule, source):
+    """Remove the rule's label from its column, where it has one, and log it.
+
+    Another applied rule can cover a table that loses its label: a rule on a table above it, or one that
+    names the same table in another way. That rule's label is put there instead, so the column keeps a mask.
+    """
+    error, covered_by = "", []
     try:
-        # Savepoint: a failed statement must not abort the transaction the rule is saved in
+        # Savepoint: a failed statement must not abort the transaction the rule is saved or deleted in
         with transaction.atomic(), connection.cursor() as cursor:
-            for table_ref in label_targets(cursor, instance.table_name, instance.column_name):
-                cursor.execute(generate_remove_anonymization_sql(instance.table_name, instance.column_name, table_ref))
-        logger.info("Removed security label for disabled rule %s", instance)
+            if not any(column_labels(rule.table_name, rule.column_name)):
+                return
+            unlabeled = label_targets(cursor, rule.table_name, rule.column_name)
+            for table_ref in unlabeled:
+                cursor.execute(generate_remove_anonymization_sql(rule.table_name, rule.column_name, table_ref))
+            covered_by = _relabel(cursor, unlabeled, rule)
     except DatabaseError as e:
-        # Don't break the save; the table or column may no longer exist
-        logger.error("Failed to remove security label for disabled rule %s: %s", instance, e)
+        # Don't break the save or the delete. The savepoint undid the removal: the column keeps its mask
+        error = str(e)
+        logger.error("Failed to remove security label for %s: %s", rule, e)
+    details = {"table": rule.table_name, "column": rule.column_name, "source": source}
+    if covered_by:
+        details["covered_by"] = covered_by
+    create_operation_log(
+        "drop", user=getattr(rule, "_unmasked_by", None), details=details, success=not error, error_message=error
+    )
+
+
+def _relabel(cursor, unlabeled, removed_rule) -> list[str]:
+    """Label the tables that just lost ``removed_rule``'s label for the applied rules that cover them.
+
+    Returns those rules as text. ``unlabeled`` holds quoted table references, as label_targets() returns.
+    """
+    applied = MaskingRule.objects.filter(enabled=True, column_name=removed_rule.column_name).exclude(applied_at=None)
+    others = {
+        _table_ref(other.table_name): other
+        for other in applied.exclude(pk=removed_rule.pk)
+        if _is_local_name(other.table_name)
+    }
+    if not others:
+        return []
+    # Only a rule on one of the tables, or on a table above one of them, can cover it
+    cursor.execute(
+        """
+        WITH RECURSIVE above AS (
+            SELECT to_regclass(name)::oid AS oid FROM unnest(%s::text[]) AS name
+            UNION
+            SELECT i.inhparent FROM pg_inherits i JOIN above a ON i.inhrelid = a.oid
+        )
+        SELECT name FROM unnest(%s::text[]) AS name WHERE to_regclass(name)::oid IN (SELECT oid FROM above)
+        """,
+        [unlabeled, list(others)],
+    )
+    covered_by = []
+    for (name,) in cursor.fetchall():
+        other = others[name]
+        cursor.execute(
+            """
+            SELECT lost FROM unnest(%s::text[]) AS lost
+            WHERE to_regclass(lost) IN (SELECT to_regclass(target) FROM unnest(%s::text[]) AS target)
+            """,
+            [unlabeled, label_targets(cursor, other.table_name, other.column_name)],
+        )
+        covered = [row[0] for row in cursor.fetchall()]
+        for table_ref in covered:
+            cursor.execute(generate_anonymization_sql(other, table_ref))
+        if covered:
+            covered_by.append(str(other))
+    return covered_by

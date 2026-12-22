@@ -11,6 +11,8 @@ Unreleased
 
 **Upgrade notes**
 
+* Run ``python manage.py migrate``: migration ``0004`` shortens preset descriptions that hold the path of the
+  file they were loaded from to the file's name, because ``anon_dump`` copies them
 * Run ``python manage.py check`` after upgrading. The new system checks stop ``migrate``, ``runserver`` and the
   ``anon_*`` commands for settings that passed before: an unknown key in ``POSTGRES_ANON`` such as a leftover
   ``ANONYMIZED_DATA_ROLE``, a value of the wrong type such as ``None`` or ``1``, and ``ENABLED`` without
@@ -31,6 +33,13 @@ Unreleased
 
 **Fixed**
 
+* Deleting a rule removes its mask, as disabling it does. The column stayed masked with no rule left to
+  show why. When another applied rule covers the column, such as a rule on the parent of a partition, the
+  column takes that rule's mask instead of losing its mask
+* ``MaskingLog`` records every mask that is removed by disabling or deleting a rule, with the staff user
+  for the admin's disable action. That action removed masks without leaving any record
+* ``anon_dump`` leaves out the rows of the ``MaskingLog`` table, which hold staff usernames and server
+  paths, and ``anon_load_yaml`` stores the name of the file it loaded in the preset's description, not its path
 * ``anon_validate`` fails, ``anon_dump`` refuses to run, and ``anon_apply`` and the admin's apply action warn
   when a rule uses a mask that needs the data ``anon.init()`` loads, in a database where it has not run.
   Masks such as ``anon.fake_email()``, ``anon.pseudo_email()`` and ``anon.lorem_ipsum()`` return NULL until
