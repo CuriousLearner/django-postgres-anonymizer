@@ -5,6 +5,7 @@ import inspect
 from collections.abc import Generator
 
 from django.db import connection, connections, transaction
+from django.db.models.query import QuerySet, RawQuerySet
 from django.http import StreamingHttpResponse
 from django.template.response import SimpleTemplateResponse
 
@@ -68,12 +69,7 @@ def anonymized_data(role_name: str | None = None, auto_create: bool = True) -> G
 
 @contextlib.contextmanager
 def _refuse_real_data():
-    def refuse(execute, sql, params, many, context):
-        if context["connection"].alias != connection.alias:
-            raise AnonymizationError(
-                f"Masked data is only available on the {connection.alias!r} database; "
-                f"this query would read real data from {context['connection'].alias!r}"
-            )
+    def refuse_without_transaction(execute, sql, params, many, context):
         # 0 is idle. The check at the end of the block can't run after a query that failed, so it is not enough
         if context["cursor"].connection.info.transaction_status == 0:
             raise AnonymizationError(
@@ -82,9 +78,39 @@ def _refuse_real_data():
             )
         return execute(sql, params, many, context)
 
-    with contextlib.ExitStack() as stack:
-        for database in connections.all():
-            stack.enter_context(database.execute_wrapper(refuse))
+    with connection.execute_wrapper(refuse_without_transaction), contextlib.ExitStack() as stack:
+        for other in connections.all():
+            if other.alias != connection.alias:
+                stack.enter_context(_refuse_queries(other))
+        yield
+
+
+@contextlib.contextmanager
+def _refuse_queries(other):
+    """Refuse every query on another database, except the ones that run while Django connects to it"""
+
+    def refuse(*args, **kwargs):
+        raise AnonymizationError(
+            f"Masked data is only available on the {connection.alias!r} database; "
+            f"this query would read real data from {other.alias!r}"
+        )
+
+    def ensure_connection():
+        # With ATOMIC_REQUESTS, Django connects in every request. It runs queries to set the connection up, and so do
+        # the apps that use its connection_created signal
+        refusals = {name: vars(other).pop(name) for name in ("create_cursor", "ensure_connection", "execute_wrappers")}
+        other.execute_wrappers = []
+        try:
+            other.ensure_connection()
+        finally:
+            vars(other).update(refusals)
+
+    with other.execute_wrapper(refuse), contextlib.ExitStack() as stack:
+        if "create_cursor" not in vars(other):  # it is there when this block is inside another one
+            # For callproc(), copy() and stream(), which execute_wrapper() does not see
+            other.create_cursor, other.ensure_connection = refuse, ensure_connection
+            stack.callback(vars(other).pop, "create_cursor")
+            stack.callback(vars(other).pop, "ensure_connection")
         yield
 
 
@@ -101,6 +127,11 @@ def mask_lazy_response(response, role_name: str | None = None, auto_create: bool
         if close:
             close()
         raise AnonymizationError("Async views and generators can't be used with masked data")
+    if isinstance(response, (QuerySet, RawQuerySet)):
+        raise AnonymizationError(
+            "A queryset can run its query after the masked block and read real data. Mask the view that uses it "
+            "instead of this function, or return list(queryset.values())."
+        )
     if isinstance(response, SimpleTemplateResponse) and not response.is_rendered:
         if hasattr(response, "data") and not hasattr(response, "accepted_renderer"):
             # Django REST framework picks the renderer after the handler returns, outside the masked block

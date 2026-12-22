@@ -41,9 +41,10 @@ def use_anonymized_data(role_name: str | None = None, auto_create: bool = True):
         - Automatically handles role switching and cleanup
         - Preserves function signatures and return values
         - Can be used with Django's method_decorator for class-based views
-        - Template and streaming responses are produced as the masked role; any other lazy
-          value returned (such as a QuerySet) is evaluated after the role is restored and
-          returns real data, so evaluate it inside the function
+        - Template and streaming responses are produced as the masked role
+        - A function that returns a QuerySet raises an AnonymizationError, because its query
+          can run after the role is restored. Other lazy values do read real data then, such as
+          a dict with a QuerySet in it, or the related objects of a model instance
     """
 
     def decorator(func: Callable) -> Callable:

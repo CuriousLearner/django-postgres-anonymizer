@@ -58,6 +58,9 @@ Unreleased
   ``ANONYMIZED_DATA_ROLE``, a value of the wrong type such as ``None`` or ``1``, and ``ENABLED`` with an empty
   ``MASKED_GROUPS`` or without ``AnonRoleMiddleware``. A project that masks with ``anonymized_data()``,
   ``@use_anonymized_data``, ``AnonymizedDataMixin`` or ``anon_dump`` alone turns ``ENABLED`` off
+* Look for functions with ``@use_anonymized_data`` that return a queryset, such as a decorated ``get_queryset()``.
+  They raise an ``AnonymizationError`` now, also for ``.none()``, for a queryset that has already run, and when the
+  caller is masked too. Mask the view that uses the queryset instead, or return ``list(queryset.values())``
 * Run ``python manage.py anon_apply`` after upgrading. Rules applied by an earlier release labeled only their
   own table, so partitions and child tables stay unmasked until the rules are applied again
 * ``anon_dump`` needs ``psql`` as well as ``pg_dump``. Run it with the ``HOST`` and ``PORT`` of the database
@@ -237,6 +240,13 @@ Unreleased
   views and materialized views built on ``anon`` functions. It now fails, names the objects that depend on
   the extension and changes nothing: the command runs in one transaction, so the labels and rules it
   removed before the drop come back
+* ``@use_anonymized_data`` refuses a function that returns a queryset. The query ran after the masked block, with
+  real data
+* Masked blocks refuse ``callproc()``, ``copy()`` and ``stream()`` on other databases, as they refuse other
+  queries there. These read real data, for example in an export from a read replica
+* Django can connect to another database inside a masked block. With ``ATOMIC_REQUESTS`` on a second database and
+  ``django.contrib.postgres`` installed, masked requests failed. After a query that the block refused, later
+  requests could use a connection that Django had not finished setting up
 * Deleting a rule removes its mask, as disabling it does. The column stayed masked with no rule left to
   show why. When another applied rule covers the column, such as a rule on the parent of a partition, the
   column takes that rule's mask instead of losing its mask
