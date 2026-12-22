@@ -21,6 +21,7 @@ from django.contrib.sessions.models import Session
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import DatabaseError, connection, connections
+from django.db.models.signals import post_save, pre_save
 from django.http import HttpResponse, StreamingHttpResponse
 from django.template import engines
 from django.template.response import TemplateResponse
@@ -683,6 +684,15 @@ def test_disabling_an_applied_rule_removes_its_label(email_rule):
     assert column_label("people", "email") is None
     log = MaskingLog.objects.get(operation="drop")
     assert log.details == {"table": "people", "column": "email", "source": "rule_disabled"}
+
+
+def test_copying_a_disabled_rule_to_another_database_keeps_its_label(email_rule):
+    """Sends the signals by hand: in the tests, the other database is a second connection to the same one"""
+    email_rule.enabled = False
+    pre_save.send(MaskingRule, instance=email_rule)
+    post_save.send(MaskingRule, instance=email_rule, created=True)
+
+    assert column_label("people", "email") is not None
 
 
 def test_deleting_an_applied_rule_removes_its_label(email_rule):

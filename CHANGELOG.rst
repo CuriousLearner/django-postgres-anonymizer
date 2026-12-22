@@ -72,6 +72,8 @@ Unreleased
   on the same connection, so with a PL/pgSQL function or server-side prepared statements the masked user
   reads real data. The 3.3 releases also stop real data from leaking through inherited tables and
   ``security_invoker`` views
+* The admin lists show whether a rule is enabled, and the operation and result of a log entry, in Django's own
+  columns, so they can be sorted
 * ``scripts/sync-docs.sh`` runs on Linux too, and the test suite shows deprecation warnings instead of hiding
   them. The ``production`` stage of the Dockerfile, ``make ci-install``, ``make ci-test`` and tool settings that
   nothing used are gone
@@ -85,6 +87,7 @@ Unreleased
 * ``MaskingPreset.preset_type`` and ``anon_load_yaml --preset-type``. Nothing used the type, and the shipped
   presets all loaded as ``custom``. A ``preset_type`` key in a YAML file is ignored
 * ``anon_init --force``, which did nothing once the extension was initialized
+* ``get_setting()`` and ``ENV_VAR_MAPPING`` from ``django_postgres_anon.config``. Use ``get_anon_setting()``
 
 **Fixed**
 

@@ -20,11 +20,12 @@ sys.path.insert(0, str(project_root))
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tests.settings")
 django.setup()
 
+from django_postgres_anon import __version__  # noqa: E402
+
 project = "Django PostgreSQL Anonymizer"
 copyright_text = "2025, Sanyam Khurana"
 author = "Sanyam Khurana"
-release = "0.1.0b3"
-version = "0.1.0"
+release = version = __version__
 
 # Sphinx expects 'copyright' variable
 copyright = copyright_text  # noqa: A001

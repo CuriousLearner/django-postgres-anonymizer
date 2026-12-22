@@ -112,19 +112,11 @@ def get_table_columns(table_name):
 
 
 def validate_function_syntax(function_expr: str) -> bool:
-    """Simple validation of anonymization function syntax"""
-    if not function_expr or not function_expr.strip():
+    """Whether the expression looks like one function call, in the anon schema unless ALLOW_CUSTOM_FUNCTIONS is on"""
+    function_expr = (function_expr or "").strip()
+    if not get_anon_setting("ALLOW_CUSTOM_FUNCTIONS") and not function_expr.startswith("anon."):
         return False
-
-    function_expr = function_expr.strip()
-
-    # Must start with anon. namespace (unless ALLOW_CUSTOM_FUNCTIONS is enabled)
-    allow_custom = get_anon_setting("ALLOW_CUSTOM_FUNCTIONS")
-    if not allow_custom and not function_expr.startswith("anon."):
-        return False
-
-    # Must have parentheses
-    if "(" not in function_expr or ")" not in function_expr:
+    if "(" not in function_expr or not function_expr.endswith(")"):
         return False
 
     # The extension validates each label itself, but accepts a -- comment that breaks masked reads of the table.
@@ -132,14 +124,7 @@ def validate_function_syntax(function_expr: str) -> bool:
     # quote, a quoted name or a block comment can hold a quote that this cannot pair up, so the whole
     # expression is searched when one is present
     hides_quotes = re.search(r'[\\$"]|/\*', function_expr)
-    if "--" in (function_expr if hides_quotes else re.sub(r"'(?:[^']|'')*'", "", function_expr)):
-        return False
-
-    # Should end with )
-    if not function_expr.endswith(")"):
-        return False
-
-    return True
+    return "--" not in (function_expr if hides_quotes else re.sub(r"'(?:[^']|'')*'", "", function_expr))
 
 
 def check_table_exists(table_name):
@@ -464,23 +449,12 @@ def apply_rules(rules) -> tuple[list, list[str]]:
     return applied, errors
 
 
-def create_operation_log(operation, user=None, **kwargs):
-    """Standardized logging for all operations"""
+def create_operation_log(operation, user=None, details=None, success=True, error_message=""):
+    """Record an operation in MaskingLog, unless ENABLE_LOGGING is off"""
     from django_postgres_anon.models import MaskingLog
 
-    # Check if logging is enabled
     if not get_anon_setting("ENABLE_LOGGING"):
         return None
-
-    # Extract common fields
-    details = kwargs.pop("details", {})
-    success = kwargs.pop("success", True)
-    error_message = kwargs.pop("error_message", "")  # Default to empty string instead of None
-
-    # Set default user if not provided (for commands without user context)
-    if user is None:
-        user = ""  # Default to empty string for commands
-
     return MaskingLog.objects.create(
-        operation=operation, user=user, details=details, success=success, error_message=error_message, **kwargs
+        operation=operation, user=user or "", details=details or {}, success=success, error_message=error_message
     )

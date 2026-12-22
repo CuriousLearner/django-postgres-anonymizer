@@ -135,39 +135,24 @@ logger = logging.getLogger(__name__)
 
 
 @receiver(pre_save, sender=MaskingRule)
-def track_rule_enabled_change(sender, instance, **kwargs):
-    """Track if the enabled field is changing, and clear applied_at if the rule's target or function changes"""
-    if instance.pk:
-        try:
-            old_instance = MaskingRule.objects.get(pk=instance.pk)
-            instance._enabled_changed = old_instance.enabled != instance.enabled
-            instance._was_enabled = old_instance.enabled
-            # The database keeps the old label until the rule is applied again
-            label_fields = ("table_name", "column_name", "function_expr")
-            if any(getattr(old_instance, f) != getattr(instance, f) for f in label_fields):
-                instance.applied_at = None
-        except MaskingRule.DoesNotExist:
-            instance._enabled_changed = False
-            instance._was_enabled = False
-    else:
-        instance._enabled_changed = False
-        instance._was_enabled = False
+def track_rule_changes(sender, instance, **kwargs):
+    """Remember whether the rule was enabled, and clear applied_at if its target or function changes"""
+    old = MaskingRule.objects.filter(pk=instance.pk).first() if instance.pk else None
+    instance._was_enabled = old is not None and old.enabled
+    # The database keeps the old label until the rule is applied again
+    label_fields = ("table_name", "column_name", "function_expr")
+    if old and any(getattr(old, field) != getattr(instance, field) for field in label_fields):
+        instance.applied_at = None
 
 
 @receiver(post_save, sender=MaskingRule)
 def handle_rule_disabled(sender, instance, created, **kwargs):
-    """Remove security labels when rule is disabled (if it was applied)"""
-    if created or not hasattr(instance, "_enabled_changed") or not instance._enabled_changed:
+    """Remove the security label of a rule that has just been disabled. Enabling a rule only stages it"""
+    # A new row for a rule that is enabled here is a copy of it in another database
+    if created or instance.enabled or not instance._was_enabled:
         return
-
-    # Only handle disable operations (not enable - that should be staging only)
-    if not (not instance.enabled and instance._was_enabled):
-        return
-
-    # Clear applied_at when rule is disabled since it's no longer applied
     if instance.applied_at:
         MaskingRule.objects.filter(pk=instance.pk).update(applied_at=None)
-
     _remove_mask(instance, "rule_disabled")
 
 

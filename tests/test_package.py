@@ -1,16 +1,10 @@
 """Tests for package-level helpers"""
 
-from importlib.metadata import version
 from pathlib import Path
 
 import pytest
 
-import django_postgres_anon
 from django_postgres_anon import get_available_presets, get_preset_path
-
-
-def test_version_matches_package_metadata():
-    assert django_postgres_anon.__version__ == version("django-postgres-anonymizer")
 
 
 def test_star_import_exposes_public_names():

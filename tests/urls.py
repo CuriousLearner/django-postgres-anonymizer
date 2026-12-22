@@ -1,3 +1,4 @@
-"""URLs for the test settings; the tests call views directly"""
+from django.contrib import admin
+from django.urls import path
 
-urlpatterns = []
+urlpatterns = [path("admin/", admin.site.urls)]

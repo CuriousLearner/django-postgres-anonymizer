@@ -7,6 +7,7 @@ from django.db.models import QuerySet
 from django.http import HttpRequest, HttpResponse
 from django.utils.html import format_html
 from django.utils.http import content_disposition_header
+from django.utils.text import Truncator
 
 from django_postgres_anon.models import MaskedRole, MaskingLog, MaskingPreset, MaskingRule
 from django_postgres_anon.utils import (
@@ -36,7 +37,7 @@ class MaskingRuleAdmin(admin.ModelAdmin):
     Alternative: Use 'python manage.py anon_apply' command for batch operations
     """
 
-    list_display = ("table_name", "column_name", "function_expr", "enabled_status", "applied_status", "created_at")
+    list_display = ("table_name", "column_name", "function_expr", "enabled", "applied_status", "created_at")
     list_filter = ("enabled", "table_name")
     search_fields = ("table_name", "column_name", "function_expr")
     readonly_fields = ("applied_at", "created_at", "updated_at")
@@ -71,12 +72,6 @@ class MaskingRuleAdmin(admin.ModelAdmin):
             },
         ),
     )
-
-    @admin.display(description="Rule Status")
-    def enabled_status(self, obj: MaskingRule) -> str:
-        if obj.enabled:
-            return format_html('<span style="color: green;">{}</span>', "✅ Enabled")
-        return format_html('<span style="color: orange;">{}</span>', "⏸️ Disabled")
 
     @admin.display(description="Database Status")
     def applied_status(self, obj: MaskingRule) -> str:
@@ -197,39 +192,24 @@ class MaskingPresetAdmin(admin.ModelAdmin):
 
     @admin.action(description="Export preset as YAML")
     def export_preset_yaml(self, request: HttpRequest, queryset: QuerySet) -> HttpResponse | None:
-        if not self._require_single_selection(request, queryset, "export"):
+        """Download one preset in the format that anon_load_yaml reads"""
+        if queryset.count() > 1:
+            self.message_user(request, "Please select only one preset to export", level=messages.ERROR)
             return None
 
         preset = queryset.first()
-        yaml_content = self._generate_preset_yaml(preset)
-        return self._create_yaml_response(yaml_content, preset.name)
-
-    def _require_single_selection(self, request: HttpRequest, queryset: QuerySet, action: str) -> bool:
-        """Validate that exactly one preset is selected for the given action"""
-        if queryset.count() > 1:
-            self.message_user(request, f"Please select only one preset to {action}", level=messages.ERROR)
-            return False
-        return True
-
-    def _generate_preset_yaml(self, preset: MaskingPreset) -> str:
-        """Generate YAML content for a preset's rules"""
-        rules_data = [self._serialize_rule(rule) for rule in preset.rules.all()]
-        return yaml.dump(rules_data, default_flow_style=False)
-
-    def _serialize_rule(self, rule: MaskingRule) -> dict:
-        """Serialize a masking rule to dictionary format for export"""
-        return {
-            "table": rule.table_name,
-            "column": rule.column_name,
-            "function": rule.function_expr,
-            "enabled": rule.enabled,
-            "notes": rule.notes,
-        }
-
-    def _create_yaml_response(self, yaml_content: str, filename: str) -> HttpResponse:
-        """Create HTTP response for YAML file download"""
-        response = HttpResponse(yaml_content, content_type="application/x-yaml")
-        response["Content-Disposition"] = content_disposition_header(True, f"{filename}.yaml")
+        rules = [
+            {
+                "table": rule.table_name,
+                "column": rule.column_name,
+                "function": rule.function_expr,
+                "enabled": rule.enabled,
+                "notes": rule.notes,
+            }
+            for rule in preset.rules.all()
+        ]
+        response = HttpResponse(yaml.dump(rules), content_type="application/x-yaml")
+        response["Content-Disposition"] = content_disposition_header(True, f"{preset.name}.yaml")
         return response
 
 
@@ -237,7 +217,7 @@ class MaskingPresetAdmin(admin.ModelAdmin):
 class MaskingLogAdmin(admin.ModelAdmin):
     """Read-only audit log: entries are created by operations and never edited or deleted"""
 
-    list_display = ("timestamp", "operation_display", "success_status", "user", "short_details")
+    list_display = ("timestamp", "operation", "success", "user", "short_details")
     list_filter = ("operation", "success", "timestamp")
     readonly_fields = ("operation", "details", "success", "error_message", "user", "timestamp")
     search_fields = ("user", "error_message")
@@ -251,35 +231,6 @@ class MaskingLogAdmin(admin.ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         return False
 
-    @admin.display(description="Operation")
-    def operation_display(self, obj: MaskingLog) -> str:
-        """Display operation with appropriate icon for better UX"""
-        # Simple icon mapping
-        icons = {
-            "init": "🔧",
-            "apply": "✅",
-            "drop": "🗑️",
-            "dump": "📁",
-            "validate": "🔍",
-            "load_yaml": "📥",
-            "role": "👤",
-        }
-        icon = icons.get(obj.operation, "❓")
-        return f"{icon} {obj.get_operation_display()}"
-
-    @admin.display(description="Status")
-    def success_status(self, obj: MaskingLog) -> str:
-        """Display success status with colored indicators"""
-        if obj.success:
-            return format_html('<span style="color: green;">{}</span>', "✅ Success")
-        return format_html('<span style="color: red;">{}</span>', "❌ Failed")
-
     @admin.display(description="Details")
     def short_details(self, obj: MaskingLog) -> str:
-        """Display truncated details for list view readability"""
-        if obj.details:
-            details_str = str(obj.details)[:100]
-            if len(str(obj.details)) > 100:
-                details_str += "..."
-            return details_str
-        return "-"
+        return Truncator(obj.details or "-").chars(100)

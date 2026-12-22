@@ -2,13 +2,13 @@
 
 from django.test import TestCase
 
-from django_postgres_anon.models import MaskingRule, track_rule_enabled_change
+from django_postgres_anon.models import MaskingRule, track_rule_changes
 
 
 class TestSignalCoverage(TestCase):
     """Test signal handlers for rule changes."""
 
-    def test_track_rule_enabled_change_does_not_exist(self):
+    def test_track_rule_changes_for_a_rule_that_does_not_exist(self):
         """Test pre_save signal when rule doesn't exist."""
 
         # Create a rule with pk but not saved to database
@@ -21,9 +21,7 @@ class TestSignalCoverage(TestCase):
         )
 
         # Call signal handler directly to test exception path
-        track_rule_enabled_change(MaskingRule, rule)
+        track_rule_changes(MaskingRule, rule)
 
         # Should handle DoesNotExist exception
-        assert hasattr(rule, "_enabled_changed")
-        assert not rule._enabled_changed
         assert not rule._was_enabled
