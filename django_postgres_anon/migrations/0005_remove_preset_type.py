@@ -6,7 +6,7 @@ from django.db import migrations
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('django_postgres_anon', '0004_shorten_preset_descriptions'),
+        ('django_postgres_anon', '0003_remove_unused_fields'),
     ]
 
     operations = [

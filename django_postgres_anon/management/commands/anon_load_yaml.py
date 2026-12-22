@@ -137,7 +137,6 @@ class Command(BaseCommand):
         """Create the preset, or reuse the one with the same name"""
         # --preset-name wins over the name in the file, and the file's own name is the last resort
         name = name or metadata.get("name") or Path(file_path).stem
-        # The file's name only: the description is copied into dumps, and a path shows the server's layout
         description = metadata.get("description") or f"Loaded from {Path(file_path).name}"
         preset, created = MaskingPreset.objects.get_or_create(name=name, defaults={"description": description})
         self.stdout.write(f"📋 {'Created' if created else 'Using existing'} preset: {preset.name}")
