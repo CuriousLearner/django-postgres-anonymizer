@@ -38,16 +38,8 @@ repos:
     rev: 1.9.4
     hooks:
       - id: bandit
-        args: [-ll, -x, tests/]
+        args: [-ll]
         files: ^django_postgres_anon/
-
-  # Dockerfile linting (disabled for now)
-  # - repo: https://github.com/hadolint/hadolint
-  #   rev: v2.12.0
-  #   hooks:
-  #     - id: hadolint-docker
-  #       files: Dockerfile$
-  #       args: [--ignore=DL3042,--ignore=DL3059,--ignore=DL3007]
 
   # YAML linting
   - repo: https://github.com/adrienverge/yamllint
@@ -67,26 +59,3 @@ repos:
 # Configuration
 default_language_version:
   python: python3
-
-exclude: |
-  (?x)^(
-    .*\.egg-info/|
-    \.eggs/|
-    \.git/|
-    \.tox/|
-    build/|
-    dist/|
-    venv/|
-    __pycache__/|
-    \.pytest_cache/|
-    \.coverage|
-    htmlcov/|
-    docs/_build/|
-    example_project/static/|
-    example_project/media/
-  )
-
-ci:
-  autofix_prs: true
-  autofix_commit_msg: "[pre-commit.ci] auto fixes from hooks"
-  autoupdate_schedule: monthly

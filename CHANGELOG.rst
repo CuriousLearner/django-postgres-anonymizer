@@ -59,6 +59,9 @@ Unreleased
   on the same connection, so with a PL/pgSQL function or server-side prepared statements the masked user
   reads real data. The 3.3 releases also stop real data from leaking through inherited tables and
   ``security_invoker`` views
+* ``scripts/sync-docs.sh`` runs on Linux too, and the test suite shows deprecation warnings instead of hiding
+  them. The ``production`` stage of the Dockerfile, ``make ci-install``, ``make ci-test`` and tool settings that
+  nothing used are gone
 * CI builds the wheel, installs it alone and runs ``migrate``, ``makemigrations --check`` and the commands
   from it, so a wheel without its commands, migrations or presets, or a model change without a migration,
   fails the build. The test suite also runs masked queries as a database user that is not a superuser, and

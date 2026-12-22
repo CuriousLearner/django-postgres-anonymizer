@@ -25,7 +25,6 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-      target: development
     environment:
       DATABASE_URL: postgresql://postgres:postgres@db:5432/test_anon_db
       DJANGO_SETTINGS_MODULE: tests.settings
@@ -35,7 +34,6 @@ services:
     volumes:
       - ../django_postgres_anon:/app/django_postgres_anon
       - ../tests:/app/tests
-      - test_reports:/app/reports
     command: pytest tests/ -v --tb=short --override-ini="addopts="
 
   # Run linting and formatting checks
@@ -43,7 +41,6 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-      target: development
     volumes:
       - ../django_postgres_anon:/app/django_postgres_anon
       - ../tests:/app/tests
@@ -61,7 +58,6 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-      target: development
     environment:
       DATABASE_URL: postgresql://postgres:postgres@db:5432/test_anon_db
       DJANGO_SETTINGS_MODULE: tests.settings
@@ -81,7 +77,6 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-      target: development
     environment:
       # The example project's settings read these, not DATABASE_URL
       DB_HOST: db
@@ -108,4 +103,3 @@ services:
 
 volumes:
   postgres_data:
-  test_reports:

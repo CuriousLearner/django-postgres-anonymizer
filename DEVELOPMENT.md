@@ -86,6 +86,10 @@ The project uses comprehensive ruff configuration in `pyproject.toml`:
 
 See `.pre-commit-config.yaml` for the complete list of hooks and their configurations.
 
+## Documentation
+
+`docs/index.rst` is generated from `README.md`. After changing the README, run `scripts/sync-docs.sh`, which needs [pandoc](https://pandoc.org/).
+
 ## Testing
 
 ### Local Testing

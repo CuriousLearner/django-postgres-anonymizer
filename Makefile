@@ -1,7 +1,7 @@
 # Makefile for Django PostgreSQL Anonymizer
 # Provides common development tasks and automation
 
-.PHONY: help install clean test test-all test-integration test-commands lint format format-check check security docs build publish-test publish dev-install venv example-setup example-run db-init db-apply db-status db-load-preset docker-build docker-test docker-shell docker-lint docker-example docker-clean version list-presets validate-presets pre-release dev test-workflow ci-install ci-test info pre-commit-install pre-commit-run pre-commit-all
+.PHONY: help install clean test test-all test-integration test-commands lint format format-check check security docs build publish-test publish dev-install venv example-setup example-run db-init db-apply db-status db-load-preset docker-build docker-test docker-shell docker-lint docker-example docker-clean version list-presets validate-presets pre-release dev test-workflow info pre-commit-install pre-commit-run pre-commit-all
 
 # Default Python and pip executables
 PYTHON := python3
@@ -60,7 +60,7 @@ clean: ## Clean up build artifacts and caches
 # Testing
 test: ## Run tests with pytest
 	@echo "$(BLUE)Running tests...$(RESET)"
-	DJANGO_SETTINGS_MODULE=tests.settings python -m pytest tests/ -v --tb=short --no-cov --disable-warnings
+	DJANGO_SETTINGS_MODULE=tests.settings python -m pytest tests/ -v --tb=short --no-cov
 
 test-all: ## Run tests with coverage report
 	@echo "$(BLUE)Running tests with coverage...$(RESET)"
@@ -69,11 +69,11 @@ test-all: ## Run tests with coverage report
 test-integration: ## Run integration tests (requires PostgreSQL with anon extension)
 	@echo "$(BLUE)Running integration tests...$(RESET)"
 	@echo "$(YELLOW)Note: Requires PostgreSQL with anon extension$(RESET)"
-	DJANGO_SETTINGS_MODULE=tests.settings python -m pytest tests/test_integration.py -v --tb=short --no-cov --disable-warnings
+	DJANGO_SETTINGS_MODULE=tests.settings python -m pytest tests/test_integration.py -v --tb=short --no-cov
 
 test-commands: ## Run tests for management commands
 	@echo "$(BLUE)Testing management commands...$(RESET)"
-	DJANGO_SETTINGS_MODULE=tests.settings python -m pytest tests/test_commands.py -v --tb=short --no-cov --disable-warnings
+	DJANGO_SETTINGS_MODULE=tests.settings python -m pytest tests/test_commands.py -v --tb=short --no-cov
 
 # Code quality
 lint: ## Run linting with ruff
@@ -211,12 +211,6 @@ dev: dev-install example-setup ## Complete development setup
 # Testing workflow
 test-workflow: install test-all lint security ## Complete testing workflow
 	@echo "$(GREEN)All tests and checks passed!$(RESET)"
-
-# CI/CD helpers
-ci-install: ## Install dependencies for CI
-	$(PIP) install -e ".[dev]"
-
-ci-test: test-all lint security ## Run CI test suite
 
 # Information
 info: ## Show environment information

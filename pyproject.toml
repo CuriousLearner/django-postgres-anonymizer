@@ -80,37 +80,16 @@ django_postgres_anon = ["config/presets/*.yaml"]
 # Coverage configuration
 [tool.coverage.run]
 source = ["django_postgres_anon"]
-omit = [
-    "*/tests/*",
-    "*/test_*.py",
-    "*/migrations/*",
-    "*/venv/*",
-    "*/env/*",
-    "setup.py",
-]
+omit = ["*/migrations/*"]
 
 [tool.coverage.report]
-exclude_lines = [
-    "pragma: no cover",
-    "def __repr__",
-    "raise AssertionError",
-    "raise NotImplementedError",
-    "if __name__ == .__main__.:",
-    "if TYPE_CHECKING:",
-]
 show_missing = true
 precision = 2
-
-[tool.coverage.html]
-directory = "htmlcov"
 
 # Pytest configuration
 [tool.pytest.ini_options]
 pythonpath = ["."]
 DJANGO_SETTINGS_MODULE = "tests.settings"
-python_files = ["tests.py", "test_*.py", "*_tests.py", "*_pytest.py"]
-python_classes = ["Test*"]
-python_functions = ["test_*"]
 addopts = [
     "--strict-markers",
     "--strict-config",
@@ -127,27 +106,6 @@ addopts = [
     "--cov-fail-under=87",
 ]
 testpaths = ["tests"]
-norecursedirs = [
-    ".git",
-    ".tox",
-    "dist",
-    "build",
-    "migrations",
-    "venv",
-    "env",
-    "node_modules",
-    "__pycache__",
-]
-filterwarnings = [
-    "ignore::DeprecationWarning",
-    "ignore::PendingDeprecationWarning",
-    "ignore::RuntimeWarning",
-]
-
-# Bandit security linting configuration
-[tool.bandit]
-exclude_dirs = ["tests", "test_*.py", "*_test.py"]
-skips = ["B101", "B601"]  # Skip assert statements and shell injection (parameterized)
 
 # Ruff configuration (fast Python linter)
 [tool.ruff]
@@ -212,7 +170,6 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["E501", "F403", "F405", "S", "PLR", "ERA"]
-"*/migrations/*" = ["E501", "ERA"]
 "example_project/*" = ["E501", "F403", "F405", "ERA", "S311"]
 "__init__.py" = ["F401"]
 "conftest.py" = ["F401", "F403"]
