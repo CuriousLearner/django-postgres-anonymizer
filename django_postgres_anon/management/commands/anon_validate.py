@@ -1,13 +1,16 @@
 from django.core.management.base import BaseCommand, CommandError
+from django.db import DatabaseError, DataError, InternalError, connection, transaction
 
 from django_postgres_anon.config import get_anon_setting
+from django_postgres_anon.context_managers import anonymized_data
+from django_postgres_anon.exceptions import AnonymizationError
 from django_postgres_anon.models import MaskingRule
 from django_postgres_anon.utils import (
-    anon_version_error,
+    _table_ref,
     check_table_exists,
+    column_labels,
     create_operation_log,
     get_table_columns,
-    installed_anon_version,
     uninitialized_mask_messages,
     unmasked_views,
     validate_anon_extension,
@@ -39,9 +42,6 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.ERROR("❌ Extension not found"))
             else:
                 self.stdout.write(self.style.SUCCESS("✅ Extension available"))
-                version_error = anon_version_error(installed_anon_version())
-                if version_error:
-                    validation_errors.append(version_error)
 
             # 2. Get rules to validate
             rules = MaskingRule.objects.all()
@@ -61,6 +61,7 @@ class Command(BaseCommand):
                 validation_errors.extend(rule_errors)
 
             if extension_installed:
+                validation_errors.extend(self._masked_read_errors(rules))
                 validation_errors.extend(uninitialized_mask_messages(rules.filter(enabled=True)))
                 # The views belong to no rule's table, so --table leaves them out
                 if not options["table"]:
@@ -157,6 +158,39 @@ class Command(BaseCommand):
 
         self.stdout.write(f"    ✅ Function renders correctly: {rule.get_rendered_function()}")
 
+        return errors
+
+    def _masked_read_errors(self, rules):
+        """Read a row of each table as the masked role and return what stops it.
+
+        The extension accepts a rule whose function does not exist or does not fit the column, and then
+        every masked read of the table fails.
+        """
+        # A disabled rule's mask is still there when the user who disabled the rule may not remove it
+        names = {r.table_name for r in rules if r.enabled or any(column_labels(r.table_name, r.column_name))}
+        # Looked up before the switch, because the masked role can fail to find a table that is there
+        tables = [name for name in sorted(names) if check_table_exists(name)]
+        errors = []
+        try:
+            with anonymized_data():
+                for table in tables:
+                    try:
+                        with transaction.atomic(), connection.cursor() as cursor:
+                            cursor.execute(f"SELECT * FROM {_table_ref(table)} LIMIT 1")  # noqa: S608  # nosec B608
+                            # Releases the lock on the table. Kept while waiting for the next table, it can block
+                            # the application or deadlock with a migration
+                            transaction.set_rollback(True)
+                    except (DataError, InternalError) as e:
+                        # These messages can quote a real value, so only the name of the error is shown
+                        errors.append(
+                            f"Masked users cannot read {table}: {type(e.__cause__).__name__} in a rule's function, "
+                            "a row-level security policy or the view's query"
+                        )
+                    except DatabaseError as e:
+                        errors.append(f"Masked users cannot read {table}: {e}")
+                transaction.set_rollback(True)  # anonymized_data() may have created the role
+        except (AnonymizationError, DatabaseError) as e:
+            errors.append(str(e))
         return errors
 
     def _print_summary(self, errors, warnings, fixes_applied):

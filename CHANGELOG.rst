@@ -28,6 +28,9 @@ Unreleased
   by ``details__dry_run`` misses every new entry. To leave out the dry runs that earlier releases recorded,
   use ``exclude(details__contains={"dry_run": True})``
 * ``anon_validate --strict`` fails when a view can show a masked column unmasked. The warning says what to do
+* ``anon_validate`` switches to the ``DEFAULT_MASKED_ROLE`` to read each table that has an enabled rule, and
+  fails when it cannot. Run it as the database user your application connects with, so that it finds what your
+  masked users would run into
 * Rules loaded from a preset by an earlier release keep their slower functions. To replace
   ``anon.lorem_ipsum()``, by far the slowest, run
   ``MaskingRule.objects.filter(function_expr="anon.lorem_ipsum()").update(function_expr="anon.dummy_words('[4,9)')")``
@@ -88,6 +91,9 @@ Unreleased
 * ``MaskingLog`` records when a masked role gets its read access to every table, every run of ``anon_init``,
   which switches dynamic masking on, and a dump that stops because a rule cannot be applied. It no longer
   records ``anon_drop --dry-run``, which looked like a real removal, or a failed ``anon_load_yaml --dry-run``
+* ``anon_validate`` reads one row of each table that has an enabled rule as the masked role, and fails when it
+  cannot. It used to pass while dynamic masking was off, and for a rule whose function does not exist or does
+  not fit its column. The extension accepts such a rule, and then every masked read of the table fails
 * ``anon_load_yaml`` keeps the ``description`` of a YAML file that has no ``name``
 * ``@use_anonymized_data`` below ``@api_view``, or on a REST framework handler, says where to put it instead of
   failing with ``.accepted_renderer not set on Response``
