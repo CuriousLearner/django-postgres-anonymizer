@@ -148,8 +148,8 @@ Safe Deployment Steps
    .. code-block:: bash
 
       # Check that every rule is applied and in place, that masked users can read the tables, that no
-      # view shows real data and that the masked groups exist. Run it as the database user your
-      # application connects with
+      # view and no other schema shows real data and that the masked groups exist. Run it as the
+      # database user your application connects with
       python manage.py anon_validate --strict
 
       # Test that anonymization is working

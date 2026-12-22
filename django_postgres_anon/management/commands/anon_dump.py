@@ -14,6 +14,7 @@ from django_postgres_anon.utils import (
     create_operation_log,
     installed_anon_version,
     uninitialized_mask_messages,
+    unmasked_schema_messages,
 )
 
 # What a connection reads: as which role, whether dynamic masking is on, and a number that changes with the masks.
@@ -149,6 +150,8 @@ class Command(BaseCommand):
                 pass
             # Apply masking rules to ensure anonymization works during dump
             self._apply_masking_rules()
+            for message in unmasked_schema_messages(masked_role):
+                self.stdout.write(self.style.WARNING(message))
 
             # Not before the masks are applied: that can take long, and a partition can be created in the meantime
             for option, names in (("--table", options["tables"]), ("--exclude-table", options["exclude_tables"])):

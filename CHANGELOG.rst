@@ -40,9 +40,10 @@ Unreleased
 * ``MaskingLog`` entries no longer have a ``dry_run`` key in their details, so a query that filters or excludes
   by ``details__dry_run`` misses every new entry. To leave out the dry runs that earlier releases recorded,
   use ``exclude(details__contains={"dry_run": True})``
-* ``anon_validate --strict`` fails when a view can show a masked column unmasked, when an enabled rule is not
-  applied, and when a name in ``MASKED_GROUPS`` belongs to no group. The warnings say what to do. In a deployment,
-  run it after ``anon_apply``
+* ``anon_validate --strict`` fails when a view can show a masked column unmasked, when a column is masked in only some
+  of the schemas that have the table, when an enabled rule is not applied, and when a name in ``MASKED_GROUPS``
+  belongs to no group. The warnings say what to do. In a deployment, run it after ``anon_apply``, and with a schema for
+  each tenant after ``anon_apply`` has run for all of them
 * These commands exit with an error where they only printed a message, so a script that went on after such a run stops:
 
   * ``anon_drop`` when it cannot remove a mask, and with ``--table`` when neither a table nor a rule has the name
@@ -127,6 +128,9 @@ Unreleased
 * ``anon_validate`` warns about views and materialized views that can show a masked column unmasked. The
   extension does not mask a table through a view, so masked users read real values there until the view's own
   columns have rules. Rules on materialized views now pass validation
+* ``anon_validate`` and ``anon_dump`` warn about a column that is masked in only some of the schemas that have the
+  table. A rule without a schema masks the table that the ``search_path`` finds. In a project with a schema for each
+  tenant, ``anon_apply`` therefore masks one tenant. Masked users see, and dumps contain, the real data of all others
 
 **Changed**
 

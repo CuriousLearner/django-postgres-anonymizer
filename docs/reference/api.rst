@@ -205,6 +205,9 @@ Checks:
 * As a warning, without ``--table``: no view or materialized view can show a masked column unmasked. The
   extension does not mask a table through a view, so masked users read real values there until the view's own
   columns have rules
+* As a warning, without ``--table``: a masked column is masked in every schema that has the same table and that the
+  masked role can use. A rule without a schema masks only the table that the ``search_path`` finds, for example that
+  of one tenant
 * No enabled rule uses a mask that needs the data ``anon.init()`` loads while it has not run. Without that
   data, masks such as ``anon.fake_email()``, ``anon.pseudo_email()`` and ``anon.lorem_ipsum()`` return NULL,
   and masks such as ``anon.seeded_email()`` fail
@@ -218,7 +221,8 @@ Checks:
 
 For a disabled rule, a missing table or column, an invalid function or a lost mask is only a warning.
 
-Reading the tables and checking the views cover only the masks that are applied, so run ``anon_apply`` first.
+Reading the tables, checking the views and comparing the schemas cover only the masks that are applied, so run
+``anon_apply`` first. With a schema for each tenant, run it for every tenant first.
 
 The command reads one row of each table as the ``DEFAULT_MASKED_ROLE``. Run it as the database user your
 application connects with, because it also fails when that user may not switch to the role, or while dynamic
@@ -239,7 +243,9 @@ masked data has a rule and the warning stays, label the view's other columns:
 
    SECURITY LABEL FOR anon ON COLUMN my_view.total IS 'NOT MASKED';
 
-Put the statement in the migration that creates the view, because recreating a view drops its labels.
+Put the statement in the migration that creates the view, because recreating a view drops its labels. If everybody may
+see a column that is masked in another schema, label it in the same way, but with its schema in the name, as in
+``tenant_b.shop_product.price``. Without the schema, the statement can replace the mask of another tenant.
 
 anon_dump
 ~~~~~~~~~
@@ -261,7 +267,7 @@ Options:
 
 Write table names as they are in the database, with capital letters and without quotes. In a name, ``*`` stands for any characters and ``?`` for one. A name without a schema finds only tables on the ``search_path``. Write ``acme.billing_card`` for a table in another schema, or ``'*.billing_card'`` for that table in every schema. The command stops when a name matches no table.
 
-Applies every enabled rule, as ``anon_apply`` does, and then creates a PostgreSQL dump with the masked data. The masks stay in the database.
+Applies every enabled rule, as ``anon_apply`` does, and then creates a PostgreSQL dump with the masked data. The masks stay in the database. The dump has the tables of every schema, and the command prints a warning when a column is masked in only some of the schemas that have the table.
 
 The command needs ``pg_dump`` and ``psql``. Never run it through a connection pooler: use the ``HOST`` and ``PORT`` of the database server itself. A pooler can run ``pg_dump``'s queries on a connection that does not have the masked role, or give a connection that has it to your application. The command stops when it sees that its connection is not masked, as with PgBouncer, but it cannot recognize every pooler. It also stops in a transaction that has not committed its masks, because ``pg_dump`` does not see them.
 
