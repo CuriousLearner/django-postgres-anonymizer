@@ -60,7 +60,7 @@
   column: amount
   function: anon.noise({col}, 0.1)
   enabled: false
-  notes: "Disabled by default - adds 10% noise to amounts"
+  notes: "Disabled - only for dumps, because masked users find the real value in the average of many reads"
 
 - table: transactions
   column: description
@@ -98,7 +98,7 @@
   column: principal_amount
   function: anon.noise({col}, 0.05)
   enabled: false
-  notes: "Adds 5% noise to loan amounts"
+  notes: "Disabled - only for dumps, because masked users find the real value in the average of many reads"
 
 # Investment Data
 - table: investments
@@ -110,4 +110,4 @@
   column: value
   function: anon.noise({col}, 0.15)
   enabled: false
-  notes: "Adds 15% noise to investment values"
+  notes: "Disabled - only for dumps, because masked users find the real value in the average of many reads"

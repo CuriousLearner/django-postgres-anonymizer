@@ -109,7 +109,7 @@
   column: result_value
   function: anon.noise({col}, 0.05)
   enabled: false
-  notes: "Adds 5% noise to numeric lab values - review clinical impact"
+  notes: "Disabled - only for dumps, because masked users find the real value in the average of many reads"
 
 - table: lab_results
   column: reference_range

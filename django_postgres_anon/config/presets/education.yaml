@@ -142,7 +142,7 @@
   column: grade
   function: anon.noise({col}, 0.05)
   enabled: false
-  notes: "Disabled - adds 5% noise to grades, review impact"
+  notes: "Disabled - only for dumps, because masked users find the real value in the average of many reads"
 
 - table: enrollments
   column: comments
@@ -165,14 +165,14 @@
   column: score
   function: anon.noise({col}, 0.02)
   enabled: false
-  notes: "Disabled - adds 2% noise to scores"
+  notes: "Disabled - only for dumps, because masked users find the real value in the average of many reads"
 
 # Tests/Exams
 - table: exam_results
   column: score
   function: anon.noise({col}, 0.03)
   enabled: false
-  notes: "Disabled - adds 3% noise to exam scores"
+  notes: "Disabled - only for dumps, because masked users find the real value in the average of many reads"
 
 - table: exam_results
   column: essay_response
@@ -200,7 +200,7 @@
   column: family_income
   function: anon.noise({col}, 0.15)
   enabled: false
-  notes: "Disabled - adds 15% noise to income data"
+  notes: "Disabled - only for dumps, because masked users find the real value in the average of many reads"
 
 - table: financial_aid
   column: fafsa_id

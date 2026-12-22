@@ -86,6 +86,42 @@ Only the owner of a table can change its masks. If the application's user is not
 the admin fails, and disabling or deleting one shows an error and leaves the mask in place. Run ``anon_apply``, or
 ``anon_drop --table TABLE --column COLUMN`` to remove a mask, as the owner instead.
 
+A Schema for Each Tenant
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+A rule for ``shop_customer`` masks the one table that this name finds on the ``search_path``. In a project with a schema
+for each tenant, ``anon_apply`` masks one tenant. Masked users then read the real data of all others, and ``anon_dump``
+writes it. Apply the rules for every tenant, and again for each new one:
+
+.. code-block:: python
+
+   # mask_tenants.py
+   from django.core.management import call_command
+   from django.db import connection
+
+   for schema in ('tenant_a', 'tenant_b'):
+       with connection.cursor() as cursor:
+           cursor.execute("SELECT set_config('search_path', %s, false)", [f'{schema}, public'])
+       call_command('anon_apply')
+
+   call_command('anon_validate', strict=True)  # fails while a tenant has no masks
+   call_command('anon_dump', 'anonymized.sql')
+
+Run the file with ``python manage.py shell < mask_tenants.py``. It stops at the first error. Lines that you paste into
+the shell do not, and the last one then writes real data. ``anon_dump`` is in the file because it applies the rules too,
+and finds their tables on the ``search_path`` of a tenant. The dump holds all tenants.
+
+With django-tenants, which sets the ``search_path`` itself, use its commands instead:
+
+.. code-block:: bash
+
+   python manage.py all_tenants_command --no-public anon_apply &&
+   python manage.py tenant_command anon_validate --strict --schema=tenant_a &&
+   python manage.py tenant_command anon_dump anonymized.sql --schema=tenant_a
+
+Name the schemas in the ``search_path`` of your application. ``"$user"`` stands for the masked role in a masked block,
+so a schema with the name of the application's database user is not found there.
+
 Upgrading the Extension
 ~~~~~~~~~~~~~~~~~~~~~~~
 

@@ -31,7 +31,7 @@ SUGGESTED_FUNCTIONS = {
     "phone": ["anon.dummy_phone_number()"],
     "ssn": ["anon.random_number_with_format('###-##-####')"],
     "address": ["anon.dummy_street_name()"],
-    "numeric": ["anon.noise({col}, 0.05)"],
+    "numeric": ["anon.random_in_numrange('[0,1000]')"],
     "text": ["anon.dummy_words('[4,9)')", "anon.partial({col}, 2, '***', 2)"],
 }
 

@@ -48,10 +48,10 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    # Directly after the last middleware that sets request.user
+    "django_postgres_anon.middleware.AnonRoleMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
-    # Django PostgreSQL Anonymizer Middleware
-    "django_postgres_anon.middleware.AnonRoleMiddleware",
 ]
 
 ROOT_URLCONF = "example_project.urls"

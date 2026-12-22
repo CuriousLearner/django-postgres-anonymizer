@@ -62,8 +62,10 @@ Step 3: Configure Django
 
    # Needed for group-based masking: without it, users in MASKED_GROUPS see real data
    MIDDLEWARE = [
-       # ... other middleware, including AuthenticationMiddleware
-       'django_postgres_anon.middleware.AnonRoleMiddleware',  # after AuthenticationMiddleware
+       # ...
+       'django.contrib.auth.middleware.AuthenticationMiddleware',
+       'django_postgres_anon.middleware.AnonRoleMiddleware',  # directly after the last middleware that sets request.user
+       # ...
    ]
 
 **Environment Variables (12-Factor Apps):**

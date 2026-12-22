@@ -177,8 +177,8 @@ Unreleased
   failed. The reference describes the format of rule files
 * ``anon_apply``, ``anon_drop`` and ``anon_validate`` fail when the name in ``--table`` is misspelt, and
   ``anon_fix_permissions --all`` when it knows no role. They did nothing and exited with 0
-* ``anon_drop`` refuses an empty ``--table`` or ``--column``, as from a variable that a script did not set. It removed the
-  masks of every table or column
+* ``anon_drop`` refuses an empty ``--table`` or ``--column``, as from a variable that a script did not set. It removed
+  the masks of every table or column
 * ``anon_dump -`` fails. It reported a success, but the dump was lost
 * ``anon_apply`` and ``anon_dump`` show the real error when they cannot connect to the database, for example because
   of a wrong password. They said that the extension is not installed
@@ -192,6 +192,13 @@ Unreleased
   project's database first, and the Docker targets call ``docker compose`` instead of the retired ``docker-compose``
 * ``AnonRoleMiddleware`` refuses the response when a middleware listed after it sets a user in ``MASKED_GROUPS``, as
   ``RemoteUserMiddleware`` does. The first request of each session showed real data
+* The usage guide says where masked users can still see real values and how to prevent it, for example on error pages,
+  in the log of Django's admin, in uploaded files, in WebSocket consumers and through ``SECURITY DEFINER`` functions. It
+  warns that saving an object that was read in a masked block overwrites the real row, and that ``anon.noise()`` does
+  not hide a value from masked users, who can average many reads. The notes of the preset rules with ``anon.noise()``,
+  all disabled, say so too. The production guide covers projects with a schema for each tenant
+* The docs and the system check say to list ``AnonRoleMiddleware`` directly after the last middleware that sets
+  ``request.user``. What an earlier middleware reads is real. The export and the tiered access examples no longer lead to real data
 * ``AnonymizedDataMixin`` masks everything that a view reads. What ``setup()``, the view's own ``dispatch()`` or a
   mixin listed before it read was real data
 * A masked request or ``anonymized_data()`` block fails when it loses the masked role on the way. A raw ``COMMIT``
