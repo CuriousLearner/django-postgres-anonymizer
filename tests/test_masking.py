@@ -1680,15 +1680,30 @@ def test_column_masked_with_another_function_is_not_masked_by_the_rule(email_rul
     assert "Not masked with this rule" in MaskingRuleAdmin(MaskingRule, None).applied_status(email_rule)
 
 
-def test_anon_drop_on_a_child_table_marks_the_parent_rule_as_not_applied(child_table_rule):
+@pytest.mark.parametrize("options", [[], ["--remove-data", "--confirm"]])
+def test_anon_drop_on_a_child_table_marks_the_parent_rule_as_not_applied(child_table_rule, options):
     """A masked role reads real values from a partition that has no label, whatever its parent's label says"""
+    leaf = child_table_rule.leaf
+    if options:  # the parent's rule covers the child table again when this one is gone
+        MaskingRule.objects.create(table_name=leaf, column_name="ssn", function_expr="anon.random_string(5)")
     assert child_table_rule.is_masked()
 
-    call_command("anon_drop", "--table", child_table_rule.leaf, stdout=StringIO())
+    call_command("anon_drop", "--table", leaf, *options, stdout=StringIO())
 
     assert not child_table_rule.is_masked()
     child_table_rule.refresh_from_db()
     assert child_table_rule.applied_at is None
+
+
+def test_anon_drop_notices_a_rule_with_a_partition_that_had_no_mask(child_table_rule):
+    """As one that was added after the last anon_apply"""
+    with connection.cursor() as cursor:
+        cursor.execute("SECURITY LABEL FOR anon ON COLUMN visits.ssn IS NULL")
+
+    for options, applied in ((["--dry-run"], True), ([], False)):
+        call_command("anon_drop", "--table", child_table_rule.leaf, *options, stdout=StringIO())
+        child_table_rule.refresh_from_db()
+        assert (child_table_rule.applied_at is not None) == applied
 
 
 def test_rule_is_not_masked_while_a_new_child_table_has_no_label(child_table_rule):
