@@ -98,20 +98,25 @@ def _refuse_queries(other):
     def ensure_connection():
         # With ATOMIC_REQUESTS, Django connects in every request. It runs queries to set the connection up, and so do
         # the apps that use its connection_created signal
-        refusals = {name: vars(other).pop(name) for name in ("create_cursor", "ensure_connection", "execute_wrappers")}
-        other.execute_wrappers = []
+        refusals = {name: vars(other).pop(name) for name in ("create_cursor", "ensure_connection")}
+        wrappers, other.execute_wrappers = other.execute_wrappers, []
         try:
             other.ensure_connection()
         finally:
-            vars(other).update(refusals)
+            # Such an app can add a wrapper that stays, for example to block writes. It goes to the front, because
+            # the masked block takes the last wrapper off when it ends
+            wrappers[:0] = [wrapper for wrapper in other.execute_wrappers if wrapper not in wrappers]
+            vars(other).update(refusals, execute_wrappers=wrappers)
 
-    with other.execute_wrapper(refuse), contextlib.ExitStack() as stack:
-        if "create_cursor" not in vars(other):  # it is there when this block is inside another one
-            # For callproc(), copy() and stream(), which execute_wrapper() does not see
-            other.create_cursor, other.ensure_connection = refuse, ensure_connection
-            stack.callback(vars(other).pop, "create_cursor")
-            stack.callback(vars(other).pop, "ensure_connection")
-        yield
+    with other.execute_wrapper(refuse):
+        # For callproc(), copy() and stream(), which execute_wrapper() does not see
+        other.create_cursor, other.ensure_connection = refuse, ensure_connection
+        try:
+            yield
+        finally:
+            if len(getattr(connection, "roles_to_restore", [])) < 2:  # the last open block, as for the role
+                vars(other).pop("create_cursor", None)
+                vars(other).pop("ensure_connection", None)
 
 
 def mask_lazy_response(response, role_name: str | None = None, auto_create: bool = True):

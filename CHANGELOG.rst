@@ -244,9 +244,9 @@ Unreleased
   real data
 * Masked blocks refuse ``callproc()``, ``copy()`` and ``stream()`` on other databases, as they refuse other
   queries there. These read real data, for example in an export from a read replica
-* Django can connect to another database inside a masked block. With ``ATOMIC_REQUESTS`` on a second database and
-  ``django.contrib.postgres`` installed, masked requests failed. After a query that the block refused, later
-  requests could use a connection that Django had not finished setting up
+* Django can connect to another database inside a masked block. With ``ATOMIC_REQUESTS`` on a second PostgreSQL
+  database and ``django.contrib.postgres`` installed, masked requests failed. After a query that the block refused,
+  later requests could use a connection that Django had not finished setting up
 * Deleting a rule removes its mask, as disabling it does. The column stayed masked with no rule left to
   show why. When another applied rule covers the column, such as a rule on the parent of a partition, the
   column takes that rule's mask instead of losing its mask
