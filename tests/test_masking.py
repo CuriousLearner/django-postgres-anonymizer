@@ -25,6 +25,7 @@ from django.http import HttpResponse, StreamingHttpResponse
 from django.template import engines
 from django.template.response import TemplateResponse
 from django.test import AsyncClient, Client, RequestFactory
+from django.test.utils import CaptureQueriesContext
 from django.urls import include, path
 from django.views import View
 
@@ -1057,6 +1058,114 @@ def test_anon_validate_fails_for_an_applied_rule_whose_label_is_gone(email_rule)
         call_command("anon_validate", stdout=out)
 
     assert "people.email is marked as applied but is not masked" in out.getvalue()
+
+
+def validation_errors():
+    out = StringIO()
+    with pytest.raises(CommandError, match="Validation failed with errors"):
+        call_command("anon_validate", stdout=out)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("column", "function_expr", "error"),
+    [
+        ("card", "anon.no_such_function()", "function anon.no_such_function() does not exist"),
+        ("dob", "anon.hash({col})", "function anon.hash(date) does not exist"),
+        # These fail only when a row is read
+        ("dob", "anon.random_string(8)", "InvalidDatetimeFormat in a rule's function"),
+        ("card", "anon.noise({col}::int, 0.1)", "NumericValueOutOfRange in a rule's function"),
+        ("card", "anon.dummy_last_name_locale({col})", "InternalError_ in a rule's function"),
+    ],
+)
+def test_anon_validate_fails_for_a_rule_that_breaks_masked_reads(email_rule, column, function_expr, error):
+    """The extension accepts these rules, and then masked users can't read the table"""
+    rule = MaskingRule.objects.create(table_name="people", column_name=column, function_expr=function_expr)
+    assert apply_rules([rule]) == ([rule], [])
+
+    errors = validation_errors()
+
+    assert f"Masked users cannot read people: {error}" in errors
+    assert REAL_CARD not in errors  # the database quotes the value that is not an integer or a locale
+
+
+def test_anon_validate_checks_every_table_and_releases_each_lock(email_rule):
+    """A lock kept while the command waits for the next table can deadlock with a migration"""
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE TABLE pets (name text)")
+    broken = [
+        MaskingRule.objects.create(table_name=table, column_name=column, function_expr="anon.no_such_function()")
+        for table, column in (("people", "card"), ("pets", "name"))
+    ]
+    assert apply_rules(broken) == (broken, [])
+    errors = validation_errors()
+    assert "Masked users cannot read people" in errors
+    assert "Masked users cannot read pets" in errors
+
+    broken[0].delete()
+    broken[1].delete()
+    with CaptureQueriesContext(connection) as queries:
+        call_command("anon_validate", stdout=StringIO())
+    statements = [query["sql"] for query in queries]
+    read = statements.index('SELECT * FROM "people" LIMIT 1')
+    assert statements[read + 1].startswith("ROLLBACK TO SAVEPOINT")
+
+
+def test_anon_validate_fails_when_masked_users_cannot_find_the_table(email_rule):
+    """The search path "$user", public names another schema for the masked role"""
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE SCHEMA AUTHORIZATION CURRENT_USER")
+        cursor.execute("SELECT quote_ident(current_user)")
+        cursor.execute(f"ALTER TABLE people SET SCHEMA {cursor.fetchone()[0]}")
+
+    assert 'Masked users cannot read people: relation "people" does not exist' in validation_errors()
+
+
+def test_anon_validate_fails_for_a_user_that_may_not_switch_to_the_masked_role(email_rule):
+    assert create_masked_role(ROLE)
+    become_application_user(
+        f"GRANT SELECT ON {MaskingRule._meta.db_table} TO test_app_user",
+        f"GRANT INSERT, SELECT ON {MaskingLog._meta.db_table} TO test_app_user",
+        "GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO test_app_user",
+    )
+
+    assert "permission denied to set role" in validation_errors()
+
+
+def test_anon_validate_checks_a_mask_that_outlived_its_rule(email_rule):
+    """A user who does not own the table can disable the rule, but the database keeps the mask"""
+    rule = MaskingRule.objects.create(table_name="people", column_name="card", function_expr="anon.no_such_function()")
+    assert apply_rules([rule]) == ([rule], [])
+    MaskingRule.objects.update(enabled=False)  # leaves the masks
+
+    assert "Masked users cannot read people" in validation_errors()
+
+
+def test_anon_validate_reads_no_table_for_a_disabled_rule(email_rule):
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE VIEW unreadable AS SELECT id / 0 AS broken FROM people")
+    MaskingRule.objects.create(
+        table_name="unreadable", column_name="broken", function_expr="anon.fake_email()", enabled=False
+    )
+
+    call_command("anon_validate", stdout=StringIO())
+
+
+def test_anon_validate_fails_while_dynamic_masking_is_off(email_rule):
+    disable_dynamic_masking()
+
+    assert "Dynamic masking is not active" in validation_errors()
+
+
+def test_anon_validate_leaves_no_masked_role_behind(email_rule, settings):
+    role = "test_masked_validate"
+    settings.POSTGRES_ANON = {**settings.POSTGRES_ANON, "DEFAULT_MASKED_ROLE": role}
+
+    call_command("anon_validate", stdout=StringIO())
+
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", [role])
+        assert cursor.fetchone() is None
 
 
 def test_anon_drop_marks_only_the_rules_it_unmasks_as_not_applied(email_rule):

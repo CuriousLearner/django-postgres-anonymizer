@@ -193,6 +193,9 @@ Checks:
 * PostgreSQL Anonymizer extension is installed, in a release the package supports
 * Each rule's table and column exist
 * Each rule's function syntax is valid (when ``VALIDATE_FUNCTIONS`` is enabled)
+* Masked users can read each table that has an enabled rule or is still masked by a disabled one. The
+  extension accepts a rule whose function does not exist or does not fit the column, such as
+  ``anon.hash({col})`` on a number, and then every masked read of the table fails
 * As a warning, without ``--table``: no view or materialized view can show a masked column unmasked. The
   extension does not mask a table through a view, so masked users read real values there until the view's own
   columns have rules
@@ -203,9 +206,22 @@ Checks:
   child tables. A migration that drops and recreates a column removes its mask, and a partition created
   since the rule was applied has none
 
-The view check sees the masks that are applied, so run ``anon_apply`` first. It cannot tell what a computed
-column such as ``count(*)`` holds. When every column that shows masked data has a rule and the warning stays,
-label the view's other columns:
+Reading the tables and checking the views cover only the masks that are applied, so run ``anon_apply`` first.
+
+The command reads one row of each table as the ``DEFAULT_MASKED_ROLE``. Run it as the database user your
+application connects with, because it also fails when that user may not switch to the role, or while dynamic
+masking is off.
+
+* To check another role, set ``POSTGRES_ANON_DEFAULT_MASKED_ROLE`` for the run
+* If row-level security policies read a setting, set it for the run, for example with
+  ``PGOPTIONS='-c app.tenant_id=7'``. If your database's ``OPTIONS`` already have ``options``, add it there,
+  because they replace ``PGOPTIONS``
+* In a table that is empty, or whose rows a policy hides, the command finds only functions that do not exist
+* To read one row of a view, the database can have to compute the whole view, which takes long for a view that
+  groups many rows
+
+The view check cannot tell what a computed column such as ``count(*)`` holds. When every column that shows
+masked data has a rule and the warning stays, label the view's other columns:
 
 .. code-block:: sql
 
