@@ -39,13 +39,42 @@ LOGIN_TABLES = (
 )
 
 
+def matching_tables(name):
+    """The tables that a name or a pattern such as events* matches, with their partitions and child tables
+
+    pg_dump would fold capital letters, take a parent without its partitions and ignore a name that matches nothing.
+    Its patterns also match PostgreSQL's own tables, which hold password hashes and samples of real values.
+    """
+    pattern = re.sub(r"([\\%_])", r"\\\1", name).replace("*", "%").replace("?", "_")
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            WITH RECURSIVE matches AS (
+                SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+                  AND ((c.relname LIKE %(pattern)s AND pg_table_is_visible(c.oid))
+                       OR (strpos(%(pattern)s, '.') > 0 AND n.nspname || '.' || c.relname LIKE %(pattern)s))
+                UNION
+                SELECT i.inhrelid FROM pg_inherits i JOIN matches ON i.inhparent = matches.oid
+            )
+            SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relname)
+            FROM matches JOIN pg_class c ON c.oid = matches.oid JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname !~ '^(pg_|information_schema$)'
+            """,
+            {"pattern": pattern},
+        )
+        return [row[0] for row in cursor.fetchall()]
+
+
 class Command(BaseCommand):
     help = "Create anonymized database dump using PostgreSQL Anonymizer extension"
 
     def add_arguments(self, parser):
         parser.add_argument("output_file", type=str, help="Output file path")
-        parser.add_argument("--tables", type=str, nargs="+", help="Specific tables to dump")
-        parser.add_argument("--exclude-tables", type=str, nargs="+", help="Tables to exclude from dump")
+        parser.add_argument("--tables", type=str, nargs="+", action="extend", help="Specific tables to dump")
+        parser.add_argument(
+            "--exclude-tables", type=str, nargs="+", action="extend", help="Tables to exclude from dump"
+        )
         parser.add_argument(
             "--format",
             type=str,
@@ -110,19 +139,6 @@ class Command(BaseCommand):
             # If we can't test, just skip the exclude option
             pass
 
-        if options["tables"]:
-            for table in options["tables"]:
-                cmd.extend(["--table", table])
-
-        if options["exclude_tables"]:
-            for table in options["exclude_tables"]:
-                cmd.extend(["--exclude-table", table])
-
-        # Keep these tables but not their rows: admin log entries name real objects, and the masking log holds staff
-        # usernames and server paths. In every schema: a name alone only finds a table that is on the search_path
-        tables = (*LOGIN_TABLES, "django_admin_log", MaskingLog._meta.db_table)
-        cmd.extend(f"--exclude-table-data=*.{table}" for table in tables)
-
         details = {
             "output_file": options["output_file"],
             "masked_role": masked_role,
@@ -134,6 +150,21 @@ class Command(BaseCommand):
         self.stdout.write(f"Output file: {options['output_file']}")
 
         try:
+            # Not before the masks are applied: that can take long, and a partition can be created in the meantime
+            for option, names in (("--table", options["tables"]), ("--exclude-table", options["exclude_tables"])):
+                for name in names or []:
+                    tables = matching_tables(name)
+                    if not tables:
+                        raise AnonymizationError(f"No table matches {name!r}")
+                    cmd += [f"{option}={table}" for table in tables]
+            # Keep these tables but not their rows: admin log entries name real objects, and the masking log holds
+            # staff usernames and server paths. In every schema: a name alone only finds tables on the search_path
+            for name in (*LOGIN_TABLES, "django_admin_log", MaskingLog._meta.db_table):
+                cmd.append(f"--exclude-table-data=*.{name}")
+                # Partitions and child tables have other names, which the pattern does not match
+                children = [table for table in matching_tables(f"*.{name}") if not table.endswith(f".{name}")]
+                cmd += [f"--exclude-table-data={table}" for table in children]
+
             connection_args, env = self._masked_connection(masked_role)
             cmd += connection_args
             result = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)  # nosec B603
@@ -164,7 +195,15 @@ class Command(BaseCommand):
         # PGOPTIONS, and go into a connection string because those in a service file would replace PGOPTIONS
         info = connection.connection.info
         role_option = " -c role=" + re.sub(r"([\\\s])", r"\\\1", masked_role)
-        params = {"host": info.host, "port": info.port, "dbname": info.dbname, "options": info.options + role_option}
+        params = {
+            "host": info.host,
+            "port": info.port,
+            "dbname": info.dbname,
+            "options": info.options + role_option,
+            # Whatever PGCLIENTENCODING says: pg_dump would misread the names of tables, and a masked connection that
+            # has to convert text crashes a server with extension 3.3
+            "client_encoding": info.parameter_status("server_encoding"),
+        }
         quoted = [f"{key}='" + re.sub(r"([\\'])", r"\\\1", str(value)) + "'" for key, value in params.items()]
         settings = {**connection.settings_dict, "NAME": " ".join(quoted)}
 

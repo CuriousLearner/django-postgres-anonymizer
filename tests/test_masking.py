@@ -34,6 +34,7 @@ from django_postgres_anon.admin import MaskingRuleAdmin
 from django_postgres_anon.context_managers import anonymized_data
 from django_postgres_anon.decorators import use_anonymized_data
 from django_postgres_anon.exceptions import AnonymizationError
+from django_postgres_anon.management.commands.anon_dump import matching_tables
 from django_postgres_anon.middleware import AnonRoleMiddleware
 from django_postgres_anon.mixins import AnonymizedDataMixin
 from django_postgres_anon.models import MaskedRole, MaskingLog, MaskingPreset, MaskingRule
@@ -1879,7 +1880,7 @@ def test_anon_dump_loads_partitions_through_their_parent(tmp_path):
     output = tmp_path / "dump.sql"
 
     try:
-        call_command("anon_dump", str(output), "--tables", "events*", verbosity=0)
+        call_command("anon_dump", str(output), "--tables", "events", verbosity=0)
     finally:
         with connection.cursor() as cursor:
             cursor.execute("DROP TABLE events")
@@ -1889,6 +1890,44 @@ def test_anon_dump_loads_partitions_through_their_parent(tmp_path):
     assert "\n1\t2026-03-" in dump
     assert "COPY public.events (id, happened) FROM stdin;" in dump
     assert "COPY public.events_2025" not in dump
+
+
+@pytest.mark.parametrize(
+    ("name", "tables"),
+    [
+        ("Secrets", ['public."Secrets"']),
+        ("Tenant.Secrets", ['"Tenant"."Secrets"']),
+        ("*.Secre?s", ['"Tenant"."Secrets"', 'public."Secrets"']),
+        ("people", ['"Tenant".guests', "public.people"]),  # with its child table
+        ("p*", ['"Tenant".guests', "public.people", "public.people_id_seq"]),  # without pg_class and the like
+    ],
+)
+def test_anon_dump_finds_tables_by_name_and_pattern(email_rule, name, tables):
+    with connection.cursor() as cursor:
+        cursor.execute('CREATE SCHEMA "Tenant"')
+        cursor.execute('CREATE TABLE "Tenant".guests () INHERITS (people)')
+        cursor.execute('CREATE TABLE "Tenant"."Secrets" (value text)')
+        cursor.execute('CREATE TABLE "Secrets" (value text)')
+
+    assert sorted(matching_tables(name)) == tables
+
+
+@pytest.mark.parametrize(
+    ("option", "name"),
+    [
+        ("--exclude-tables", "poeple"),  # pg_dump ignores it, and writes the rows that were to stay out
+        ("--exclude-tables", "peopl_"),  # only * and ? are wildcards
+        ("--tables", "pg_catalog.pg_auth*"),  # pg_dump writes the password hashes of the database users
+    ],
+)
+def test_anon_dump_refuses_names_that_match_no_table_of_the_project(email_rule, tmp_path, option, name):
+    # The second option adds to the first, as in pg_dump
+    names = [option, "people", name, option, "people"]
+
+    with pytest.raises(CommandError, match=re.escape(f"No table matches '{name}'")):
+        call_command("anon_dump", str(tmp_path / "dump.sql"), *names, stdout=StringIO())
+
+    assert name in MaskingLog.objects.get(operation="dump").error_message
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1922,7 +1961,7 @@ def test_anon_load_yaml_is_all_or_nothing(tmp_path):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_anon_dump_leaves_out_logins_logs_and_large_objects(tmp_path):
+def test_anon_dump_leaves_out_logins_logs_and_large_objects(tmp_path, monkeypatch):
     call_command("anon_load_yaml", "django_auth", stdout=StringIO())
     user = User.objects.create_user("dump_user", password="correct horse battery staple")
     client = Client()
@@ -1943,13 +1982,17 @@ def test_anon_dump_leaves_out_logins_logs_and_large_objects(tmp_path):
         cursor.execute("CREATE SCHEMA tenant")
         for table in login_tables:
             cursor.execute(f"CREATE TABLE tenant.{table} AS SELECT 'live_login' AS token")
+        cursor.execute("CREATE TABLE tenant.logins_2026 () INHERITS (tenant.django_session)")
+        cursor.execute("INSERT INTO tenant.logins_2026 VALUES ('live_login')")
+        cursor.execute("CREATE TABLE tenant.\"Schlüssel\" AS SELECT 'excluded_key' AS key")
         # The extension cannot mask it. The masked role may read it from PostgreSQL 19 on, and before that the dump failed
         cursor.execute("SELECT lo_from_bytea(0, 'uploaded file')")
         large_object = cursor.fetchone()[0]
     output = tmp_path / "dump.sql"
+    monkeypatch.setenv("PGCLIENTENCODING", "LATIN1")  # pg_dump would read the name of the excluded table as Latin 1
 
     try:
-        call_command("anon_dump", str(output), verbosity=0)
+        call_command("anon_dump", str(output), "--exclude-tables", "tenant.Schlüssel", verbosity=0)
     finally:
         call_command("anon_drop", "--table", "auth_user", stdout=StringIO())
         with connection.cursor() as cursor:
@@ -1964,6 +2007,7 @@ def test_anon_dump_leaves_out_logins_logs_and_large_objects(tmp_path):
     for table in login_tables:
         assert f"CREATE TABLE tenant.{table}" in dump
     assert "live_login" not in dump
+    assert "excluded_key" not in dump
     assert REAL_EMAIL not in dump
     assert "CREATE TABLE public.django_postgres_anon_maskinglog" in dump
     assert "staff_member_in_the_log" not in dump

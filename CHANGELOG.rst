@@ -52,9 +52,20 @@ Unreleased
 * ``anon_dump`` needs ``psql`` as well as ``pg_dump``. Run it with the ``HOST`` and ``PORT`` of the database
   server, never through a connection pooler. It stops with an error behind PgBouncer, but it cannot recognize
   every pooler
-* Check or delete the dumps that an earlier release made. They can hold real data when Django connected through a
-  pooler in transaction mode, when dynamic masking is on only in Django's ``OPTIONS``, when the command ran in an
-  open transaction, for example with ``AUTOCOMMIT: False``, or when the masked role can read large objects
+* Change scripts that pass a quoted name such as ``'"Secrets"'`` or a pattern such as ``'[a-s]*'`` to
+  ``anon_dump --tables`` or ``--exclude-tables``. Names have no quotes now, and only ``*`` and ``?`` are wildcards.
+  The command stops at the others, because no table matches them
+* Check or delete the dumps that an earlier release made. They can hold real data when
+
+  * Django connected through a pooler in transaction mode
+  * dynamic masking is on only in Django's ``OPTIONS``
+  * the command ran in an open transaction, for example with ``AUTOCOMMIT: False``
+  * the masked role can read large objects
+  * ``--exclude-tables`` was given more than once, because only the last one counted
+  * ``--exclude-tables`` named a table that has partitions, child tables or capital letters in its name, or had a
+    name that matched no table, for example a misspelt one
+  * ``--tables`` got a pattern that also matches PostgreSQL's own tables, such as ``p*``
+
 * Those dumps also hold live logins when the project uses ``rest_framework.authtoken``, ``allauth.usersessions``,
   django-oauth-toolkit or the token blacklist of simplejwt, or has a ``django_session`` table outside the default
   ``search_path``, for example in a schema for each tenant. Revoke them if somebody else had the dump. Tokens of
@@ -113,12 +124,17 @@ Unreleased
   connection's startup options, and the command stops unless a new connection has it and sees the masks
 * ``anon_dump`` passes the ``options`` from the database's ``OPTIONS`` to ``pg_dump``. When dynamic masking was
   switched on only there, the dump held real data
-* ``anon_dump`` leaves out the rows of ``django_session``, ``django_admin_log`` and ``MaskingLog`` in every schema.
-  It dumped the rows of a table outside the default ``search_path``
+* ``anon_dump`` leaves out the rows of ``django_session``, ``django_admin_log`` and ``MaskingLog`` in every schema,
+  and those of their partitions and child tables. It dumped the rows of a table outside the default ``search_path``
 * ``anon_dump`` leaves out the tokens of Django REST framework, simplejwt and django-oauth-toolkit, and the session
   keys that django-allauth stores. They are live logins on the source database
 * ``anon_dump`` stops in a transaction that has not committed its masks. ``pg_dump`` does not see such masks and
   wrote real data
+* ``anon_dump --exclude-tables`` leaves out every table that it names. A table with capital letters in its name,
+  the partitions and child tables of a table, and a table whose name was misspelt stayed in the dump without an
+  error. When the option was given twice, only the last one counted. ``--tables`` had the same limits, and a
+  pattern such as ``p*`` also dumped the password hashes in ``pg_authid``. The command now stops when a name
+  matches no table
 * ``anon_dump`` leaves out large objects, which the extension cannot mask. The dump failed on them with
   ``permission denied for large object``, or held their real contents if the masked role can read them, as it
   always can from PostgreSQL 19 on

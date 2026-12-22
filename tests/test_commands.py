@@ -703,14 +703,14 @@ def test_anon_dump_logs_pg_dump_failure(tmp_path):
     MaskingRule.objects.create(table_name="auth_user", column_name="email", function_expr="anon.fake_email()")
 
     try:
-        with pytest.raises(CommandError, match="pg_dump failed: .*no matching tables"):
-            call_command("anon_dump", str(tmp_path / "dump.sql"), "--tables", "no_such_table", stdout=StringIO())
+        with pytest.raises(CommandError, match="pg_dump failed: .*could not open output file"):
+            call_command("anon_dump", str(tmp_path / "missing" / "dump.sql"), stdout=StringIO())
     finally:
         call_command("anon_drop", "--table", "auth_user", stdout=StringIO())
 
     log = MaskingLog.objects.get(operation="dump")
     assert not log.success
-    assert "no matching tables" in log.error_message
+    assert "could not open output file" in log.error_message
 
 
 @pytest.mark.django_db
