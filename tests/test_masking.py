@@ -6,7 +6,7 @@ enables transparent dynamic masking, so these tests check what users actually se
 
 import re
 import subprocess
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from io import StringIO
 from itertools import zip_longest
 
@@ -1761,6 +1761,76 @@ def test_view_warning_tells_masks_from_other_labels(email_rule):
         # A label set by hand can be in lower case
         cursor.execute("SECURITY LABEL FOR anon ON COLUMN people.card IS 'masked with value NULL'")
         assert view_warnings() == [("public.report", "public.people.card")]
+
+
+def schema_warnings(command="anon_validate", *args):
+    out = StringIO()
+    with suppress(CommandError):  # anon_dump warns, but then stops because the test does not commit its masks
+        call_command(command, *args, stdout=out)
+    return re.findall(r"schema that has the table: (.+?)\. Masked .* values in: (.+?)\. Run", out.getvalue())
+
+
+def test_warns_about_the_same_column_in_other_schemas(email_rule, tmp_path):
+    """A rule without a schema masks the table that the search_path finds, for example that of one tenant"""
+    card_rule = MaskingRule.objects.create(
+        table_name="people", column_name="card", function_expr="anon.partial({col}, 1, '*', 1)"
+    )
+    assert apply_rules([card_rule]) == ([card_rule], [])
+    with connection.cursor() as cursor:
+        cursor.execute("SECURITY LABEL FOR anon ON COLUMN people.dob IS 'NOT MASKED'")  # masked in no schema
+        cursor.execute("CREATE SCHEMA tenant1")
+        cursor.execute("CREATE TABLE tenant1.people (LIKE people)")
+        cursor.execute("CREATE SCHEMA tenant2")
+        cursor.execute("CREATE MATERIALIZED VIEW tenant2.people AS SELECT * FROM public.people")
+        assert schema_warnings() == [("people.card, people.email", "tenant1, tenant2")]
+        assert schema_warnings("anon_dump", str(tmp_path / "dump.sql")) == schema_warnings()
+        assert schema_warnings("anon_validate", "--table", "people") == []
+
+        cursor.execute("SECURITY LABEL FOR anon ON COLUMN tenant2.people.email IS 'NOT MASKED'")
+        assert schema_warnings() == [("people.email", "tenant1"), ("people.card", "tenant1, tenant2")]
+
+        cursor.execute("SET LOCAL search_path = tenant1, public")
+        assert apply_rules([email_rule, card_rule]) == ([email_rule, card_rule], [])
+        assert schema_warnings() == [("people.card", "tenant2")]
+
+
+def test_does_not_warn_about_schemas_that_the_masked_role_cannot_use(email_rule):
+    assert create_masked_role(ROLE)
+    with connection.cursor() as cursor:
+        for schema in ("audit", "tenant1"):
+            cursor.execute(f"CREATE SCHEMA {schema}")
+            cursor.execute(f"CREATE TABLE {schema}.people (LIKE people)")
+        cursor.execute(f"REVOKE pg_read_all_data FROM {ROLE}")
+        cursor.execute(f"GRANT USAGE ON SCHEMA tenant1 TO {ROLE}")
+
+    assert schema_warnings() == [("people.email", "tenant1")]
+
+    # Masked only in the closed schema: the masked role skips that one and reads public.people
+    with connection.cursor() as cursor:
+        cursor.execute("SECURITY LABEL FOR anon ON COLUMN people.email IS NULL")
+        cursor.execute("SECURITY LABEL FOR anon ON COLUMN audit.people.email IS 'MASKED WITH VALUE NULL'")
+    assert schema_warnings() == [("people.email", "public, tenant1")]
+
+
+def test_counts_a_partition_in_another_schema_as_its_table(db):
+    """Each tenant can have other partitions"""
+    rule = MaskingRule.objects.create(table_name="events", column_name="email", function_expr="anon.fake_email()")
+    with connection.cursor() as cursor:
+        for schema in ("public", "tenant1"):
+            cursor.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+            cursor.execute(f"CREATE TABLE {schema}.events (email text) PARTITION BY LIST (email)")
+            cursor.execute(f"CREATE TABLE {schema}.events_{schema} PARTITION OF {schema}.events DEFAULT")
+        assert apply_rules([rule]) == ([rule], [])
+        assert schema_warnings() == [("events.email", "tenant1")]
+
+        mask = "MASKED WITH FUNCTION anon.fake_email()"
+        cursor.execute(f"SECURITY LABEL FOR anon ON COLUMN tenant1.events.email IS '{mask}'")
+        assert schema_warnings() == [("events.email", "tenant1")]
+
+        # With one schema, the check of the rule itself reports the partition that has no mask
+        cursor.execute("SECURITY LABEL FOR anon ON COLUMN events_public.email IS NULL")
+        cursor.execute("DROP SCHEMA tenant1 CASCADE")
+        assert schema_warnings() == []
 
 
 def test_rule_on_a_materialized_view_passes_validation(email_rule, settings):

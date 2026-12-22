@@ -433,6 +433,47 @@ def unmasked_views() -> list[tuple[str, str]]:
         return cursor.fetchall()
 
 
+def unmasked_schema_messages(role_name: str) -> list[str]:
+    """Say which columns are masked in one schema, but not in another one that has the same table.
+
+    A rule without a schema masks only the table that its name finds on the search_path, for example that of one tenant.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute(
+            r"""
+            SELECT string_agg(name, ', ' ORDER BY name), schemas
+            FROM (
+                SELECT t.relname || '.' || a.attname AS name,
+                       string_agg(DISTINCT n.nspname::text, ', ' ORDER BY n.nspname::text)
+                           FILTER (WHERE l.label IS NULL) AS schemas
+                FROM pg_class c
+                -- A partition has its own name, so it counts as its table
+                JOIN pg_class t ON t.oid = coalesce(pg_partition_root(c.oid), c.oid)
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                JOIN pg_attribute a ON a.attrelid = c.oid
+                LEFT JOIN pg_seclabel l ON l.objoid = c.oid AND l.objsubid = a.attnum
+                    AND l.classoid = 'pg_class'::regclass AND l.provider = 'anon'
+                WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname !~ '^(pg_|information_schema$)'
+                  -- A missing mask counts only where the role may read. NULL when the role does not exist yet
+                  AND (l.label IS NOT NULL OR has_schema_privilege(to_regrole(%s), n.oid, 'USAGE') IS NOT FALSE)
+                GROUP BY t.relname, a.attname
+                HAVING bool_or(l.label ~* 'masked\s+with') AND bool_or(l.label IS NULL)
+                    AND count(DISTINCT n.oid) > 1
+            ) AS columns
+            GROUP BY schemas
+            ORDER BY schemas
+            """,
+            [quote_ident(role_name)],
+        )
+        return [
+            f"Masked, but not in every schema that has the table: {columns}. Masked users and anon_dump read the real "
+            f"values in: {schemas}. Run anon_apply once for each of these schemas, with that schema first in the "
+            "search_path, or add rules that name the schema. If everybody may see the values, label the columns NOT "
+            "MASKED there"
+            for columns, schemas in cursor.fetchall()
+        ]
+
+
 def apply_rules(rules) -> tuple[list, list[str]]:
     """Apply each rule's security label and mark it applied.
 
