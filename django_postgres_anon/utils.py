@@ -513,7 +513,7 @@ def apply_rules(rules) -> tuple[list, list[str]]:
     validate = get_anon_setting("VALIDATE_FUNCTIONS")
     for rule in rules:
         if validate and not validate_function_syntax(rule.function_expr):
-            errors.append(f"{rule}: invalid function expression {rule.function_expr!r}")
+            errors.append(f"{rule}: invalid function expression")
             continue
         try:
             with transaction.atomic(), connection.cursor() as cursor:
@@ -521,7 +521,8 @@ def apply_rules(rules) -> tuple[list, list[str]]:
                     cursor.execute(generate_anonymization_sql(rule, table_ref))
                 rule.mark_applied()
         except DatabaseError as e:
-            errors.append(f"{rule}: {e}")
+            # MaskingLog keeps the errors, and staff who may view it may not view rules. A function can contain a salt
+            errors.append(f"{rule}: {e}".replace(rule.get_rendered_function(), "the function"))
         else:
             applied.append(rule)
     return applied, errors

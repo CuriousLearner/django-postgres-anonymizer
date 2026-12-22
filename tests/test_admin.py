@@ -3,7 +3,7 @@
 from io import StringIO
 
 import pytest
-from django.contrib.admin.sites import AdminSite
+from django.contrib.admin.sites import AdminSite, site
 from django.contrib.auth.models import Permission, User
 from django.contrib.messages import get_messages
 from django.core.management import call_command
@@ -107,6 +107,25 @@ def test_view_only_staff_cannot_run_actions_that_change_rules(request_from_admin
     assert {"enable_selected_rules", "disable_selected_rules", "apply_rules_to_database"} <= set(
         rule_admin.get_actions(request_from_admin)
     )
+
+
+@pytest.mark.django_db
+def test_only_staff_who_may_view_rules_can_export_a_preset(client, monkeypatch):
+    """The file has the function of each rule, and that can contain a salt"""
+    preset = MaskingPreset.objects.create(name="salted")
+    staff = baker.make(User, is_staff=True)
+    client.force_login(staff)
+    data = {"action": "export_preset_yaml", "_selected_action": preset.pk}
+
+    for codename, content_type in (("view_maskingpreset", "text/html"), ("view_maskingrule", "application/x-yaml")):
+        staff.user_permissions.add(Permission.objects.get(codename=codename))
+        response = client.post("/admin/django_postgres_anon/maskingpreset/", data, follow=True)
+        assert response["Content-Type"].startswith(content_type)
+
+    # A project can register an admin class of its own that shows rules to fewer people
+    monkeypatch.setattr(site.get_model_admin(MaskingRule), "has_view_permission", lambda request: False)
+    response = client.post("/admin/django_postgres_anon/maskingpreset/", data, follow=True)
+    assert response["Content-Type"].startswith("text/html")
 
 
 @pytest.mark.django_db

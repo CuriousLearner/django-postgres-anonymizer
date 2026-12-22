@@ -32,6 +32,7 @@ from django.test import AsyncClient, Client, RequestFactory
 from django.test.utils import CaptureQueriesContext
 from django.urls import include, path
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.views import View
 from django.views.generic import ListView
 from rest_framework.views import APIView
@@ -1018,6 +1019,7 @@ def test_extension_refuses_chained_statements(email_rule):
 
     assert applied == []
     assert "is not a valid label for a column" in errors[0]
+    assert "anon.fake_email" not in errors[0]  # the error is in MaskingLog too, and a function can contain a salt
     assert column_label("people", "card") is None
 
 
@@ -1640,7 +1642,9 @@ def recreate_email_column():
 
 def test_admin_shows_an_applied_rule_as_not_masked_once_its_label_is_gone(email_rule):
     rule_admin = MaskingRuleAdmin(MaskingRule, None)
-    assert "✅ Applied" in rule_admin.applied_status(email_rule)
+    email_rule.applied_at = parse_datetime("2026-01-01T20:00Z")
+    with timezone.override("Asia/Kolkata"):
+        assert "✅ Applied 2026-01-02 01:30" in rule_admin.applied_status(email_rule)
 
     recreate_email_column()
 

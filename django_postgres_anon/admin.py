@@ -8,6 +8,7 @@ from django.http import HttpRequest, HttpResponse
 from django.utils.html import format_html
 from django.utils.http import content_disposition_header
 from django.utils.text import Truncator
+from django.utils.timezone import template_localtime
 
 from django_postgres_anon.models import MaskedRole, MaskingLog, MaskingPreset, MaskingRule
 from django_postgres_anon.utils import (
@@ -91,9 +92,8 @@ class MaskingRuleAdmin(admin.ModelAdmin):
                 return format_html(
                     '<span style="color: red;">{}</span>', "⚠️ Not masked with this rule's function, apply again"
                 )
-            return format_html(
-                '<span style="color: blue;">✅ Applied {}</span>', obj.applied_at.strftime("%Y-%m-%d %H:%M")
-            )
+            applied_at = template_localtime(obj.applied_at).strftime("%Y-%m-%d %H:%M")
+            return format_html('<span style="color: blue;">✅ Applied {}</span>', applied_at)
         elif obj.enabled:
             return format_html('<span style="color: orange;">{}</span>', "⏳ Ready to Apply")
         else:
@@ -192,7 +192,7 @@ class MaskingRuleAdmin(admin.ModelAdmin):
 class MaskedRoleAdmin(admin.ModelAdmin):
     list_display = ("role_name", "is_applied", "created_at")
     list_filter = ("is_applied",)
-    readonly_fields = ("created_at",)
+    readonly_fields = ("is_applied", "created_at")
 
 
 @admin.register(MaskingPreset)
@@ -206,10 +206,14 @@ class MaskingPresetAdmin(admin.ModelAdmin):
     def rules_count(self, obj: MaskingPreset) -> int:
         return obj.rules.count()
 
-    @admin.action(description="Export preset as YAML")
+    def has_view_rules_permission(self, request: HttpRequest) -> bool:
+        site = self.admin_site  # a project can register its own class for rules
+        return site.is_registered(MaskingRule) and site.get_model_admin(MaskingRule).has_view_permission(request)
+
+    @admin.action(description="Export preset as YAML", permissions=["view_rules"])  # a rule can contain a salt
     def export_preset_yaml(self, request: HttpRequest, queryset: QuerySet) -> HttpResponse | None:
         """Download one preset in the format that anon_load_yaml reads"""
-        if queryset.count() > 1:
+        if queryset.count() != 1:
             self.message_user(request, "Please select only one preset to export", level=messages.ERROR)
             return None
 

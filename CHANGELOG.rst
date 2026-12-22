@@ -334,8 +334,13 @@ Unreleased
   ``NOINHERIT``
 * A masking function with ``--`` inside a single-quoted string argument, such as
   ``anon.partial({col}, 2, '--', 2)``, is accepted. Validation rejected it as a comment
+* The admin exports a preset only for staff who may view rules. The file shows the function of each rule, which can
+  contain a salt. The error of a rule that cannot be applied no longer quotes the function, because ``MaskingLog`` keeps
+  it and has readers of its own
 * The preset export in the admin escapes the preset name in the download's file name. A quote or a
   non-ASCII letter in the name produced a malformed ``Content-Disposition`` header
+* The admin shows in local time when a rule was applied, and staff can no longer tick that a masked role is applied. The
+  package sets this when it has set the role up
 * ``anon_drop --remove-extension`` no longer drops the extension with ``CASCADE``, which silently dropped
   views and materialized views built on ``anon`` functions. It now fails, names the objects that depend on
   the extension and changes nothing: the command runs in one transaction, so the labels and rules it
