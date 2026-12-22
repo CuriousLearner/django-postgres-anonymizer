@@ -23,6 +23,8 @@ Unreleased
   package's tables. Migration ``0005`` drops ``MaskingPreset.preset_type``, and ``0006`` adds an operation type
   to ``MaskingLog``
 * Remove ``--force`` from ``anon_init`` and ``--preset-type`` from ``anon_load_yaml`` in your scripts
+* Change scripts that look for an emoji in the output of a command. The commands print none now, so a check for the red
+  cross of ``anon_status`` stays silent when dynamic masking is off. ``anon_validate`` exits with an error then
 * Make ``MaskedGroupsMixin`` the first base class of the Django REST framework views that users in
   ``MASKED_GROUPS`` call with a token, a JWT or basic authentication. ``AnonRoleMiddleware`` now raises an
   error instead of sending them the view's response, which held real data. A view that hands out or deletes
