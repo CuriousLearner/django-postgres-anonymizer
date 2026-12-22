@@ -2,10 +2,11 @@
 Comprehensive tests for AnonRoleMiddleware focusing on request/response behavior
 """
 
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from django.contrib.auth.models import Group, User
+from django.contrib.auth.models import AnonymousUser, Group, User
 from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpResponse
 from django.test import RequestFactory, override_settings
@@ -100,13 +101,12 @@ def test_middleware_bypasses_when_disabled(request_factory, mock_get_response, u
 
 
 @pytest.mark.django_db
-def test_middleware_handles_anonymous_user(request_factory, mock_get_response):
-    """Test middleware handles anonymous users properly"""
-    from django.contrib.auth.models import AnonymousUser
-
+@pytest.mark.parametrize("user", [AnonymousUser(), SimpleNamespace(is_authenticated=False)])
+def test_middleware_handles_anonymous_user(request_factory, mock_get_response, user):
+    """Test middleware handles anonymous users properly, also when another middleware set one without a pk"""
     middleware = AnonRoleMiddleware(mock_get_response)
     request = request_factory.get("/")
-    request.user = AnonymousUser()
+    request.user = user
 
     response = middleware(request)
 

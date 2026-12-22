@@ -19,6 +19,8 @@ Mixins
 .. autoclass:: django_postgres_anon.mixins.AnonymizedDataMixin
    :members:
 
+.. autoclass:: django_postgres_anon.mixins.MaskedGroupsMixin
+
 Models
 ------
 

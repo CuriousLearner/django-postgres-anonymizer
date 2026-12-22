@@ -20,6 +20,10 @@ Unreleased
   file they were loaded from to the file's name, because ``anon_dump`` copies them. Migration ``0005`` drops
   ``MaskingPreset.preset_type``
 * Remove ``--force`` from ``anon_init`` and ``--preset-type`` from ``anon_load_yaml`` in your scripts
+* Make ``MaskedGroupsMixin`` the first base class of the Django REST framework views that users in
+  ``MASKED_GROUPS`` call with a token, a JWT or basic authentication. ``AnonRoleMiddleware`` now raises an
+  error instead of sending them the view's response, which held real data. A view that hands out or deletes
+  their tokens needs a URL named ``login`` or ``logout`` instead
 * ``anon_validate --strict`` fails when a view can show a masked column unmasked. The warning says what to do
 * Rules loaded from a preset by an earlier release keep their slower functions. To replace
   ``anon.lorem_ipsum()``, by far the slowest, run
@@ -39,6 +43,9 @@ Unreleased
 
 **Added**
 
+* ``MaskedGroupsMixin`` masks a Django REST framework view for users in ``MASKED_GROUPS``. The framework
+  authenticates inside the view, after ``AnonRoleMiddleware`` has chosen the database role, so those users got
+  real data. The middleware now refuses such a response when the view did not mask its data
 * System checks for the ``POSTGRES_ANON`` settings. ``manage.py check`` reports a misspelt key, a value of the
   wrong type (such as a string for ``MASKED_GROUPS``), ``ENABLED`` without ``AnonRoleMiddleware`` in
   ``MIDDLEWARE`` and an invalid value in a ``POSTGRES_ANON_*`` environment variable, and warns about a
@@ -76,6 +83,11 @@ Unreleased
 **Fixed**
 
 * ``anon_load_yaml`` keeps the ``description`` of a YAML file that has no ``name``
+* ``@use_anonymized_data`` below ``@api_view``, or on a REST framework handler, says where to put it instead of
+  failing with ``.accepted_renderer not set on Response``
+* Users in ``MASKED_GROUPS`` who have a session can sign in as another user, and can log out through
+  django-allauth, dj-rest-auth and django-rest-knox. The middleware masked those requests, so writing the
+  session or token failed
 * The example project's README and the docs say to put your own masking functions in a schema of your own that
   is labeled ``TRUSTED``. The README created one in the ``anon`` schema, which blocks ``DROP EXTENSION anon`` and
   so upgrading the extension. Its production settings now turn ``ENABLED`` on
@@ -99,8 +111,7 @@ Unreleased
   whitelist-based function validation, encryption, immutable logs or GDPR, HIPAA and SOX compliance, and
   their examples no longer query log operations and a ``duration`` field that do not exist. The usage guide
   says which masked queries slow down with table size and that a view over a masked table needs rules of
-  its own, and the README says that views which authenticate the user themselves, as Django REST framework's
-  token authentication does, are not masked by the middleware
+  its own
 * The audit report example in the production guide counts operations per type. It ordered by timestamp
   first, which put every log entry in its own group
 * The error for a role that is not set up for masking suggests a ``GRANT`` that the server accepts.
@@ -148,7 +159,7 @@ Unreleased
 * The production guide's setup for an application that doesn't connect as a superuser creates and
   initializes the ``anon`` extension. Without those statements ``anon_apply`` reported a missing
   extension, or ``anon.fake_*()`` masks returned NULL
-* The settings reference says that only the middleware reads ``ENABLED``, and the getting started guide no
+* The settings reference says what works without ``ENABLED``, and the getting started guide no
   longer builds ``MASKED_GROUPS`` from an environment variable in a way that masks nobody when it is unset
 * The usage guide lists caches, threads and background tasks among the things a masked block doesn't
   cover, and the production guide says to run ``anon_apply`` after every ``migrate``

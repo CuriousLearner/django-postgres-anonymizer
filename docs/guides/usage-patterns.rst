@@ -56,8 +56,11 @@ Pattern 1: Middleware (Automatic)
 3. If yes, switches to anonymized role for the entire request
 4. All queries automatically return anonymized data
 
-Masked roles can't write, so views that save data fail for users in ``MASKED_GROUPS``. Logout still works:
-the middleware doesn't mask URLs named ``logout``, such as Django's and the admin's logout views.
+Masked roles can't write, so views that save data fail for users in ``MASKED_GROUPS``. Logging in and out
+still works. The middleware doesn't mask a URL named ``logout``, or a ``POST`` to one named ``login``. Django
+and its admin use these names, and the middleware also knows the ones of django-allauth, dj-rest-auth and
+django-rest-knox. If you write such a view yourself, give its URL one of the two names. A login page that comes
+back after a wrong password is not masked either, so keep customer data out of the template it extends.
 
 **Example:**
 
@@ -69,6 +72,46 @@ the middleware doesn't mask URLs named ``logout``, such as Django's and the admi
    def dashboard(request):
        users = User.objects.all()  # Anonymized for analysts
        return render(request, 'dashboard.html', {'users': users})
+
+Django REST framework views
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A REST framework view authenticates the user itself, with a token or a JWT for example. By then the
+middleware has already chosen the database role. Make ``MaskedGroupsMixin`` the first base class of the view,
+and it masks its data for users in ``MASKED_GROUPS``:
+
+.. code-block:: python
+
+   from django_postgres_anon.mixins import MaskedGroupsMixin
+
+   class CustomerViewSet(MaskedGroupsMixin, viewsets.ReadOnlyModelViewSet):
+       queryset = Customer.objects.all()
+       serializer_class = CustomerSerializer
+
+To cover every view at once, put the mixin on your project's base view.
+
+Masking starts after authentication, so a token class can still write to the database. Load data after
+``super().initial()``: what the view reads before it, or in ``dispatch()``, is real.
+
+Without the mixin the view reads real data, so the middleware raises ``AnonymizationError`` instead of sending
+the response to a user in ``MASKED_GROUPS``. The view has run by then, and what it wrote stays written. These
+responses go through:
+
+- Responses without a body, such as a 204
+- Responses from the login and logout URLs above, and from a view that logs the user in with a session
+- Responses from a view that ``AnonymizedDataMixin`` or ``@use_anonymized_data`` masks for everyone
+
+An ``anonymized_data()`` block inside the view is not enough: the view could read more data outside it.
+
+The middleware can't recognize a user that the view doesn't store in ``request.user``, or a user object
+without Django groups. An object that a JWT library builds from the token alone has no groups.
+
+A function with ``@api_view`` can't use the mixin. Write it as a class, or set ``request.user`` in a middleware
+that runs before ``AnonRoleMiddleware``. The view then authenticates inside the masked block: basic
+authentication fails while ``auth_user.password`` is masked, and a token class can't write.
+
+The framework counts requests for its rate limits in Django's cache, inside the masked block. Keep that cache
+outside the database. The masked role can't save the counts there, so masked users would never reach the limit.
 
 Pattern 2: Context Manager (Manual)
 ------------------------------------
@@ -130,6 +173,9 @@ Pattern 3: Decorator (View-Level)
        def get(self, request):
            data = User.objects.all()
            return JsonResponse({'data': list(data.values())})
+
+With Django REST framework, put the decorator above ``@api_view``, or on the view's ``dispatch`` method. The
+view then authenticates inside the masked block, with the limits listed in `Django REST framework views`_.
 
 **Or use the Mixin:**
 
@@ -219,9 +265,9 @@ as PgBouncer in transaction mode. Some consequences:
   the real values to masked users, also when a model with ``managed = False`` reads it. Add a rule for each
   column of the view that shows masked data, with the view's name as the rule's table. A view built on
   another view needs its own rules too. ``anon_validate`` lists the views that need rules.
-- **The middleware only sees users set by AuthenticationMiddleware.** Users authenticated later inside
-  the view, such as with Django REST framework token or JWT authentication, are not masked by the
-  middleware.
+- **The middleware only sees users set by AuthenticationMiddleware.** When a view authenticates the user
+  itself, the middleware refuses the response to a user in ``MASKED_GROUPS`` unless the view masks its data.
+  See `Django REST framework views`_.
 - **Caches are not masked.** A cached page, template fragment or value is served as it was stored, so
   data cached during an unmasked request is shown to masked users. Keep masked requests out of shared
   caches, or vary the cache key.

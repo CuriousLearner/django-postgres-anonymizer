@@ -81,8 +81,19 @@ def mask_lazy_response(response, role_name: str | None = None, auto_create: bool
         if close:
             close()
         raise AnonymizationError("Async views and generators can't be used with masked data")
-    if isinstance(response, SimpleTemplateResponse):
+    if isinstance(response, SimpleTemplateResponse) and not response.is_rendered:
+        if hasattr(response, "data") and not hasattr(response, "accepted_renderer"):
+            # Django REST framework picks the renderer after the handler returns, outside the masked block
+            raise AnonymizationError(
+                "@use_anonymized_data can't wrap a REST framework handler. Put it above @api_view, or on the "
+                "dispatch method of a class-based view."
+            )
+        # With ATOMIC_REQUESTS, Django REST framework marks the transaction for rollback before it renders an
+        # error, and Django then blocks the queries of the page
+        needs_rollback = transaction.get_rollback()
+        transaction.set_rollback(False)
         response.render()
+        transaction.set_rollback(needs_rollback)
     elif isinstance(response, StreamingHttpResponse):
         if response.is_async:
             raise AnonymizationError("Async streaming responses cannot be served with masked data")

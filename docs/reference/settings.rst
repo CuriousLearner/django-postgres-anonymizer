@@ -32,7 +32,7 @@ ENABLED
 **Default:** ``False``
 **Environment Variable:** ``POSTGRES_ANON_ENABLED``
 
-Controls whether ``AnonRoleMiddleware`` masks requests from users in ``MASKED_GROUPS``.
+Controls whether ``AnonRoleMiddleware`` and ``MaskedGroupsMixin`` mask requests from users in ``MASKED_GROUPS``.
 
 .. code-block:: python
 
@@ -52,8 +52,8 @@ Controls whether ``AnonRoleMiddleware`` masks requests from users in ``MASKED_GR
 **Notes:**
 
 - When disabled, users in ``MASKED_GROUPS`` see real data
-- Only the middleware reads this setting. ``anonymized_data()``, ``@use_anonymized_data``,
-  ``AnonymizedDataMixin`` and the management commands work the same either way
+- ``anonymized_data()``, ``@use_anonymized_data``, ``AnonymizedDataMixin`` and the management commands work
+  the same either way
 - Useful for development environments where you need real data
 - Can be toggled without code changes using environment variables
 
@@ -82,6 +82,7 @@ List of Django user groups that should automatically see anonymized data.
 **Notes:**
 
 - Users in these groups see anonymized data automatically via middleware
+- Django REST framework views need ``MaskedGroupsMixin``, see :doc:`../guides/usage-patterns`
 - Group names must match Django auth groups exactly
 - Empty list means no automatic anonymization
 - Case-sensitive group name matching
@@ -310,10 +311,10 @@ commands refuse to run until they are fixed:
 
 - A key in ``POSTGRES_ANON`` that is not a setting, such as a misspelt name
 - A value of the wrong type, such as a string for ``MASKED_GROUPS`` or ``None`` for any setting
-- ``ENABLED`` without ``AnonRoleMiddleware`` in ``MIDDLEWARE``. Only the middleware reads ``ENABLED``, so
-  turn it off if the project masks with ``anonymized_data()``, ``@use_anonymized_data``,
-  ``AnonymizedDataMixin`` or ``anon_dump`` alone. If a function or another class wraps the middleware, add
-  ``django_postgres_anon.E004`` to ``SILENCED_SYSTEM_CHECKS``
+- ``ENABLED`` without ``AnonRoleMiddleware`` in ``MIDDLEWARE``. Turn ``ENABLED`` off if the project masks with
+  ``anonymized_data()``, ``@use_anonymized_data``, ``AnonymizedDataMixin`` or ``anon_dump`` alone, but not if
+  it uses ``MaskedGroupsMixin``, which masks nobody then. If a function or another class wraps the middleware,
+  add ``django_postgres_anon.E004`` to ``SILENCED_SYSTEM_CHECKS``
 - An invalid value in a ``POSTGRES_ANON_*`` environment variable
 
 A ``POSTGRES_ANON_*`` environment variable that is not a setting, such as a misspelt name, is reported as a

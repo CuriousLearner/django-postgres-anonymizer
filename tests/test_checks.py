@@ -57,7 +57,7 @@ def test_reports_enabled_masking_without_the_middleware(settings, monkeypatch):
 
     (error,) = run_checks()
     assert error.id == "django_postgres_anon.E004"
-    assert "turn it off" in error.hint  # the way out for projects that only use the decorator or context manager
+    assert "turn ENABLED off" in error.hint  # the way out for projects that only use the decorator or context manager
 
     # Projects configured through the environment alone have no POSTGRES_ANON
     del settings.POSTGRES_ANON
