@@ -94,7 +94,7 @@ MaskingLog.objects.filter(success=False)
 - Operation type (see `MaskingLog.OPERATION_CHOICES`) and its details
 - Timestamp
 - Success or failure, with the database's error message
-- The staff user, for the admin's apply and disable actions
+- The staff user, when a rule is applied, disabled or deleted in the admin
 
 Requests that run as the masked role are not recorded, and neither is a
 masked role that cannot be set up: the `django_postgres_anon` logger

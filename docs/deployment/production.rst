@@ -65,6 +65,10 @@ Without the last grant, switching to the masked role fails with ``permission den
 Then restart the application and any connection pooler such as PgBouncer. Masked requests fail on connections
 that were open before ``ALTER DATABASE``.
 
+Only the owner of a table can change its masks. If the application's user is not the owner, applying a rule in
+the admin fails, and disabling or deleting one shows an error and leaves the mask in place. Run ``anon_apply``, or
+``anon_drop --table TABLE --column COLUMN`` to remove a mask, as the owner instead.
+
 Upgrading the Extension
 ~~~~~~~~~~~~~~~~~~~~~~~
 

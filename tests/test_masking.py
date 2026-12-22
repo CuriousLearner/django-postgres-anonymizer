@@ -12,7 +12,7 @@ from io import StringIO
 import pytest
 import yaml
 from asgiref.sync import async_to_sync, sync_to_async
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.contrib.admin.models import ADDITION, LogEntry
 from django.contrib.auth import SESSION_KEY
 from django.contrib.auth.models import Group, User
@@ -22,7 +22,7 @@ from django.contrib.sessions.models import Session
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import DatabaseError, connection, connections, transaction
-from django.db.models.signals import post_save, pre_save
+from django.db.models.signals import post_save, pre_delete, pre_save
 from django.http import HttpResponse, StreamingHttpResponse
 from django.template import engines
 from django.template.response import TemplateResponse
@@ -660,7 +660,8 @@ def test_rule_fields_cannot_inject_sql(email_rule, settings):
 
 
 def test_failed_rule_does_not_undo_other_rules_in_admin(email_rule, admin_user):
-    MaskingRule.objects.create(table_name="missing_table", column_name="x", function_expr="anon.fake_email()")
+    for column in "abcd":
+        MaskingRule.objects.create(table_name="missing_table", column_name=column, function_expr="anon.fake_email()")
     card = MaskingRule.objects.create(
         table_name="people", column_name="card", function_expr="anon.partial({col}, 0, 'XXXX-XXXX-XXXX-', 4)"
     )
@@ -674,6 +675,10 @@ def test_failed_rule_does_not_undo_other_rules_in_admin(email_rule, admin_user):
     card.refresh_from_db()
     assert card.applied_at is not None
     assert column_label("people", "card") == "MASKED WITH FUNCTION anon.partial(\"card\", 0, 'XXXX-XXXX-XXXX-', 4)"
+    error = str(list(request._messages)[-1])
+    assert "Failed to apply 4 rule(s): missing_table.a: " in error
+    assert error.count("missing_table.") == 3
+    assert error.endswith("; and 1 more")
 
 
 def test_disabling_an_applied_rule_removes_its_label(email_rule):
@@ -787,16 +792,66 @@ def test_rule_is_deleted_and_the_failure_logged_when_its_label_cannot_be_removed
     assert column_label("people", "email") is not None
 
 
-def test_admin_disable_action_logs_who_removed_the_mask(email_rule, admin_user):
-    request = RequestFactory().post("/")
-    request.user = admin_user
-    request.session = {}
-    request._messages = FallbackStorage(request)
+@pytest.mark.parametrize("owns_the_table", [True, False])
+@pytest.mark.parametrize(
+    ("url", "data"),
+    [
+        ("", {"action": "disable_selected_rules", "_selected_action": "{pk}"}),
+        ("", {"action": "delete_selected", "_selected_action": "{pk}", "post": "yes"}),
+        ("{pk}/change/", {"table_name": "people", "column_name": "email", "function_expr": "anon.fake_email()"}),
+        ("{pk}/delete/", {"post": "yes"}),
+    ],
+    ids=["disable action", "delete action", "change form", "delete page"],
+)
+def test_admin_logs_who_removes_a_mask_and_says_when_it_stays(email_rule, admin_client, url, data, owns_the_table):
+    """Only the owner of a table can remove its masks, and the application's database user may not be the owner"""
+    if not owns_the_table:
+        become_application_user(
+            "GRANT ALL ON ALL TABLES IN SCHEMA public TO test_app_user",
+            "GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO test_app_user",
+        )
+    pk = email_rule.pk
 
-    MaskingRuleAdmin(MaskingRule, None).disable_selected_rules(request, MaskingRule.objects.all())
+    response = admin_client.post(
+        f"/admin/django_postgres_anon/maskingrule/{url.format(pk=pk)}",
+        {name: value.format(pk=pk) for name, value in data.items()},
+        follow=True,
+    )
 
-    assert column_label("people", "email") is None
-    assert MaskingLog.objects.get(operation="drop").user == admin_user.username
+    assert not MaskingRule.objects.filter(pk=pk, enabled=True).exists()
+    log = MaskingLog.objects.get(operation="drop")
+    assert (log.user, log.success) == (response.context["user"].username, owns_the_table)
+    assert (column_label("people", "email") is None) == owns_the_table
+    errors = [str(message) for message in response.context["messages"] if message.level == messages.ERROR]
+    refused = "❌ Failed to remove the mask of 1 rule(s): people.email: must be owner of relation people"
+    assert [error.strip() for error in errors] == ([] if owns_the_table else [refused])
+
+
+@pytest.mark.parametrize(("action", "signal"), [("disable_selected_rules", pre_save), ("delete_selected", pre_delete)])
+def test_admin_action_changes_every_selected_rule_or_none(email_rule, admin_client, action, signal):
+    card = MaskingRule.objects.create(table_name="people", column_name="card", function_expr="anon.fake_iban()")
+    assert apply_rules([card]) == ([card], [])
+
+    def fail_on_the_second(sender, instance, **kwargs):
+        if instance == email_rule:
+            raise DatabaseError
+
+    def send():
+        data = {"action": action, "_selected_action": [card.pk, email_rule.pk], "post": "yes"}
+        admin_client.post("/admin/django_postgres_anon/maskingrule/", data)
+
+    signal.connect(fail_on_the_second, sender=MaskingRule)
+    try:
+        with pytest.raises(DatabaseError):
+            send()
+    finally:
+        signal.disconnect(fail_on_the_second, sender=MaskingRule)
+    assert MaskingRule.objects.filter(enabled=True).count() == 2
+    assert None not in (column_label("people", "card"), column_label("people", "email"))
+
+    send()
+    assert not MaskingRule.objects.filter(enabled=True).exists()
+    assert column_label("people", "card") is column_label("people", "email") is None
 
 
 def test_disabling_or_deleting_a_rule_that_masks_nothing_logs_nothing(db):

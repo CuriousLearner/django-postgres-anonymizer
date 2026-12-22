@@ -182,7 +182,7 @@ def _remove_mask(rule, source):
             covered_by = _relabel(cursor, unlabeled, rule)
     except DatabaseError as e:
         # Don't break the save or the delete. The savepoint undid the removal: the column keeps its mask
-        error = str(e)
+        error = rule._unmask_error = str(e)  # MaskingRuleAdmin shows it
         logger.error("Failed to remove security label for %s: %s", rule, e)
     details = {"table": rule.table_name, "column": rule.column_name, "source": source}
     if covered_by:

@@ -168,8 +168,11 @@ Unreleased
 * Deleting a rule removes its mask, as disabling it does. The column stayed masked with no rule left to
   show why. When another applied rule covers the column, such as a rule on the parent of a partition, the
   column takes that rule's mask instead of losing its mask
-* ``MaskingLog`` records every mask that is removed by disabling or deleting a rule, with the staff user
-  for the admin's disable action. That action removed masks without leaving any record
+* ``MaskingLog`` records every mask that is removed by disabling or deleting a rule, with the staff user when
+  that happens in the admin. The admin's disable action removed masks without leaving any record
+* The admin shows an error when the database refuses to remove the mask of a rule that is disabled or deleted,
+  for example because the application's database user does not own the table. The disable action said that the
+  mask was removed, and the other pages said nothing
 * ``anon_dump`` leaves out the rows of the ``MaskingLog`` table, which hold staff usernames and server
   paths, and ``anon_load_yaml`` stores the name of the file it loaded in the preset's description, not its path
 * ``anon_validate`` fails, ``anon_dump`` refuses to run, and ``anon_apply`` and the admin's apply action warn

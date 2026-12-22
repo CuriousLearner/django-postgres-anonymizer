@@ -1,4 +1,4 @@
-import logging
+from contextlib import contextmanager
 
 import yaml
 from django.contrib import admin, messages
@@ -17,10 +17,13 @@ from django_postgres_anon.utils import (
     validate_anon_extension,
 )
 
-logger = logging.getLogger(__name__)
-
 # Number of failed rules listed in the admin message; the rest are summarised
 MAX_ERRORS_SHOWN = 3
+
+
+def _summary(errors: list[str]) -> str:
+    more = [f"and {len(errors) - MAX_ERRORS_SHOWN} more"] if len(errors) > MAX_ERRORS_SHOWN else []
+    return "; ".join(errors[:MAX_ERRORS_SHOWN] + more)
 
 
 @admin.register(MaskingRule)
@@ -106,26 +109,41 @@ class MaskingRuleAdmin(admin.ModelAdmin):
 
     @admin.action(description="Disable selected rules (removes from database if applied)", permissions=["change"])
     def disable_selected_rules(self, request: HttpRequest, queryset: QuerySet) -> None:
-        disabled_count = 0
-        failed_count = 0
-
-        for rule in queryset.filter(enabled=True):
-            try:
-                rule.enabled = False
-                rule._unmasked_by = request.user.get_username()  # for the log entry of the removed label
-                rule.save()  # This triggers the signal to remove security label
-                disabled_count += 1
-            except Exception as e:
-                failed_count += 1
-                logger.error(f"Failed to disable rule {rule}: {e}")
-
-        if disabled_count > 0:
-            message = f"⏸️ Disabled {disabled_count} rule(s) (removed from database if applied)"
-            if failed_count > 0:
-                message += f" ({failed_count} failed)"
-            self.message_user(request, message)
-        else:
+        rules = list(queryset.filter(enabled=True))
+        if not rules:
             self.message_user(request, "No rules were disabled", level=messages.WARNING)
+            return
+        with transaction.atomic(), self._removing_masks(request, rules):
+            for rule in rules:
+                rule.enabled = False
+                rule.save()  # This triggers the signal to remove security label
+        self.message_user(request, f"⏸️ Disabled {len(rules)} rule(s)")
+
+    def save_model(self, request, obj, form, change):
+        with self._removing_masks(request, [obj]):
+            super().save_model(request, obj, form, change)
+
+    def delete_model(self, request, obj):
+        with self._removing_masks(request, [obj]):
+            super().delete_model(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        rules = list(queryset)
+        with transaction.atomic(), self._removing_masks(request, rules):
+            for rule in rules:
+                rule.delete()
+
+    @contextmanager
+    def _removing_masks(self, request, rules):
+        """Log who removes the masks of these rules, and tell them what the database refused"""
+        for rule in rules:
+            rule._unmasked_by = request.user.get_username()
+        yield
+        failures = [(rule, vars(rule).pop("_unmask_error", None)) for rule in rules]
+        errors = [f"{rule}: {error}" for rule, error in failures if error]
+        if errors:
+            message = f"❌ Failed to remove the mask of {len(errors)} rule(s): {_summary(errors)}"
+            self.message_user(request, message, level=messages.ERROR)
 
     @admin.action(
         description="🚀 Apply selected rules to database (⚠️ modifies database - only enabled rules)",
@@ -153,10 +171,8 @@ class MaskingRuleAdmin(admin.ModelAdmin):
             for message in uninitialized_mask_messages(applied):
                 self.message_user(request, message, level=messages.WARNING)
         if errors:
-            summary = "; ".join(errors[:MAX_ERRORS_SHOWN])
-            if len(errors) > MAX_ERRORS_SHOWN:
-                summary += f"; and {len(errors) - MAX_ERRORS_SHOWN} more"
-            self.message_user(request, f"❌ Failed to apply {len(errors)} rule(s): {summary}", level=messages.ERROR)
+            message = f"❌ Failed to apply {len(errors)} rule(s): {_summary(errors)}"
+            self.message_user(request, message, level=messages.ERROR)
 
         create_operation_log(
             operation="apply",
