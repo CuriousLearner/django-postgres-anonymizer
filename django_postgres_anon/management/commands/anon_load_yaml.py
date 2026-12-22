@@ -11,6 +11,18 @@ from django_postgres_anon.models import MaskingPreset, MaskingRule
 from django_postgres_anon.utils import create_operation_log, validate_function_syntax
 
 
+class RulesLoader(yaml.SafeLoader):
+    """Refuses a rule with the same key twice. YAML keeps the last one, so a forgotten dash would drop a rule"""
+
+    def construct_mapping(self, node, deep=False):
+        keys = [key.value for key, _value in node.value]
+        if len(keys) > len(set(keys)):
+            raise yaml.constructor.ConstructorError(
+                None, None, "The same key twice in one rule. Is a dash missing before the next rule?", node.start_mark
+            )
+        return super().construct_mapping(node, deep)
+
+
 class Command(BaseCommand):
     help = "Load anonymization rules from YAML presets"
 
@@ -23,7 +35,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         file_path = options["file_path"]
-        if not os.path.exists(file_path):
+        if not os.path.exists(file_path) or os.path.isdir(file_path):  # an app's folder can have a preset's name
             try:
                 file_path = get_preset_path(file_path)
             except FileNotFoundError:
@@ -37,7 +49,8 @@ class Command(BaseCommand):
             rules_to_disable = self._rules_to_disable(rules_data) if options["disable_existing"] else []
 
             if options["dry_run"]:
-                self._print_dry_run(rules_data, rules_to_disable)
+                created, updated = self._rules_to_save(rules_data, options["overwrite"])
+                self._print_dry_run(created + updated, rules_to_disable)
                 return
 
             # One transaction, so a failed load cannot leave rules disabled and their columns unmasked
@@ -49,7 +62,16 @@ class Command(BaseCommand):
                     self.stdout.write(f"🔄 Disabled {len(rules_to_disable)} existing rules")
 
                 preset = self._get_preset(options["preset_name"], metadata, file_path)
-                rules = self._save_rules(rules_data, preset, options["overwrite"])
+                # After the preset: its unique name makes a second load of the same file wait for the first one
+                created, updated = self._rules_to_save(rules_data, options["overwrite"])
+                rules = created + updated
+                for rule in rules:
+                    rule.save()
+                    preset.rules.add(rule)
+                if created:
+                    self.stdout.write(f"✅ Created {len(created)} new rules")
+                if updated:
+                    self.stdout.write(f"🔄 Updated {len(updated)} existing rules")
 
             create_operation_log(
                 operation="load_yaml",
@@ -78,7 +100,7 @@ class Command(BaseCommand):
         """Return the preset's name and description, when the file has them, and its list of rules"""
         with open(file_path, encoding="utf-8") as f:
             try:
-                data = yaml.safe_load(f)
+                data = RulesLoader(f).get_single_data()
             except yaml.YAMLError as e:
                 raise CommandError(f"Invalid YAML syntax: {e}")
 
@@ -101,13 +123,15 @@ class Command(BaseCommand):
                 "column_name": data.get("column_name") or data.get("column"),
                 "function_expr": data.get("function_expr") or data.get("function"),
                 "enabled": MaskingRule._meta.get_field("enabled").to_python(data.get("enabled", True)),
-                "notes": data.get("notes", ""),
+                "notes": data.get("notes") or "",
             }
             function_expr = rule["function_expr"]
-            if not (rule["table_name"] and rule["column_name"] and function_expr):
+            names = (rule["table_name"], rule["column_name"])
+            if not (all(name and isinstance(name, str) for name in names) and function_expr):
                 errors.append(
                     f"Rule {number}: Missing required fields "
-                    "(table/table_name, column/column_name, function/function_expr)"
+                    "(table/table_name, column/column_name, function/function_expr). "
+                    "A name that YAML does not read as text, such as 2024 or no, needs quotes"
                 )
             elif get_anon_setting("VALIDATE_FUNCTIONS") and not validate_function_syntax(str(function_expr)):
                 errors.append(f"Rule {number}: Invalid function syntax: {function_expr}")
@@ -133,6 +157,25 @@ class Command(BaseCommand):
             if (rule.table_name, rule.column_name) not in loaded_columns
         ]
 
+    def _rules_to_save(self, rules_data, overwrite):
+        """Return the new rules, and the existing ones with the values of the file when ``overwrite`` is on"""
+        rules = {(rule.table_name, rule.column_name): rule for rule in MaskingRule.objects.all()}
+        created, updated, skipped = [], [], 0
+        for data in rules_data:
+            key = (data["table_name"], data["column_name"])
+            if key not in rules:
+                rules[key] = MaskingRule(**data)
+                created.append(rules[key])
+            elif overwrite:
+                for field, value in data.items():
+                    setattr(rules[key], field, value)
+                updated.append(rules[key])
+            else:
+                skipped += 1
+        if skipped:
+            self.stdout.write(f"⏭️ Skipped {skipped} existing rules (use --overwrite to update)")
+        return created, updated
+
     def _get_preset(self, name, metadata, file_path):
         """Create the preset, or reuse the one with the same name"""
         # --preset-name wins over the name in the file, and the file's own name is the last resort
@@ -142,37 +185,12 @@ class Command(BaseCommand):
         self.stdout.write(f"📋 {'Created' if created else 'Using existing'} preset: {preset.name}")
         return preset
 
-    def _save_rules(self, rules_data, preset, overwrite):
-        """Create the rules, or update those that exist when ``overwrite`` is on, and add them to the preset"""
-        created, updated, skipped = [], [], 0
-        for data in rules_data:
-            rule = MaskingRule.objects.filter(table_name=data["table_name"], column_name=data["column_name"]).first()
-            if rule is None:
-                rule = MaskingRule(**data)
-                created.append(rule)
-            elif overwrite:
-                for field, value in data.items():
-                    setattr(rule, field, value)
-                updated.append(rule)
-            else:
-                skipped += 1
-                continue
-            rule.save()
-            preset.rules.add(rule)
-
-        if created:
-            self.stdout.write(f"✅ Created {len(created)} new rules")
-        if updated:
-            self.stdout.write(f"🔄 Updated {len(updated)} existing rules")
-        if skipped:
-            self.stdout.write(f"⏭️ Skipped {skipped} existing rules (use --overwrite to update)")
-        return created + updated
-
-    def _print_dry_run(self, rules_data, rules_to_disable):
+    def _print_dry_run(self, rules, rules_to_disable):
         self.stdout.write(self.style.SUCCESS("\n🔍 DRY RUN SUMMARY"))
-        self.stdout.write(f"Would load {len(rules_data)} rules:")
-        for rule in rules_data:
-            status = "✅" if rule["enabled"] else "⏸️"
-            self.stdout.write(f"  {status} {rule['table_name']}.{rule['column_name']} -> {rule['function_expr']}")
+        self.stdout.write(f"Would load {len(rules)} rules:")
+        for rule in rules:
+            status = "✅" if rule.enabled else "⏸️"
+            self.stdout.write(f"  {status} {rule} -> {rule.function_expr}")
         if rules_to_disable:
-            self.stdout.write(f"\nWould disable {len(rules_to_disable)} existing rules")
+            names = ", ".join(map(str, rules_to_disable))
+            self.stdout.write(f"\nWould disable {len(rules_to_disable)} existing rules: {names}")
