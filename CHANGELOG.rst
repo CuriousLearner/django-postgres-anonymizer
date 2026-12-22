@@ -304,6 +304,11 @@ Unreleased
 * Deleting a rule removes its mask, as disabling it does. The column stayed masked with no rule left to
   show why. When another applied rule covers the column, such as a rule on the parent of a partition, the
   column takes that rule's mask instead of losing its mask
+* Disabling or deleting a rule keeps a mask with another function. Disabling removed a mask that was set in SQL, even if
+  the rule was never applied, and masked users then saw the real values. The old mask of a rule whose function was
+  edited and not applied again stays too. The admin and the log say when a mask stays, and which command removes it
+* A save with ``update_fields`` clears ``applied_at`` when it changes the function, the table or the column of a rule.
+  A health check that looks for rules without ``applied_at`` missed such a change
 * ``MaskingLog`` records every mask that is removed by disabling or deleting a rule, with the staff user when
   that happens in the admin. The admin's disable action removed masks without leaving any record
 * The admin shows an error when the database refuses to remove the mask of a rule that is disabled or deleted,

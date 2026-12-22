@@ -37,9 +37,16 @@ Defines anonymization rules for database columns.
   column, as in ``anon.partial({col}, 2, '***', 2)``
 * ``enabled`` - Whether rule is active
 
-Disabling or deleting a rule removes its mask from the column, and ``MaskingLog`` records the removal as a
-``drop`` operation. If another applied rule covers the column, such as a rule on the parent of a partition,
+Disabling or deleting a rule removes the mask with its function from the column, and ``MaskingLog`` records the removal
+as a ``drop`` operation. If another applied rule covers the column, such as a rule on the parent of a partition,
 the column takes that rule's mask.
+
+A mask with another function stays, and the admin and the log say so. It can be one that was set in SQL, or the old mask
+of a rule whose function was edited and not applied again. If no other rule needs the mask, remove it with
+``anon_drop --table TABLE --column COLUMN``. While only a partition or a child table has a mask, masked users get an
+error when they read the parent table.
+
+If you change the table or the column of a rule, the mask on the old column stays, and no message says so.
 
 MaskingPreset
 ~~~~~~~~~~~~~
@@ -364,8 +371,8 @@ Options:
 * ``preset`` - Preset name or path to YAML file
 * ``--preset-name`` - Name for the created preset
 * ``--overwrite`` - Replace existing rules. Without it they stay as they are
-* ``--disable-existing`` - Disable the other rules for the same tables. Masked users see the real values of those
-  columns at once
+* ``--disable-existing`` - Disable the other rules for the same tables. This removes their masks, so masked users see
+  the real values of those columns at once
 * ``--dry-run`` - Preview what would be loaded
 
 Built-in presets: ``django_auth``, ``ecommerce``, ``healthcare``, ``finance``, ``social_media``, ``education``

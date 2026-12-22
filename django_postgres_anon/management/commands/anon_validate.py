@@ -167,8 +167,8 @@ class Command(BaseCommand):
         The extension accepts a rule whose function does not exist or does not fit the column, and then
         every masked read of the table fails.
         """
-        # A disabled rule's mask is still there when the user who disabled the rule may not remove it
-        names = {r.table_name for r in rules if r.enabled or any(column_labels(r.table_name, r.column_name))}
+        # The column of a disabled rule can still have a mask, for example one that the rule did not set
+        names = {r.table_name for r in rules if r.enabled or any(column_labels(r.table_name, r.column_name).values())}
         # Looked up before the switch, because the masked role can fail to find a table that is there
         tables = [name for name in sorted(names) if check_table_exists(name)]
         errors = []
