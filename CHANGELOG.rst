@@ -103,6 +103,7 @@ Unreleased
   presets all loaded as ``custom``. A ``preset_type`` key in a YAML file is ignored
 * ``anon_init --force``, which did nothing once the extension was initialized
 * ``get_setting()`` and ``ENV_VAR_MAPPING`` from ``django_postgres_anon.config``. Use ``get_anon_setting()``
+* ``make test-integration``. ``make test`` runs those tests
 
 **Fixed**
 

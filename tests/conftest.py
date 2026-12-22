@@ -1,6 +1,8 @@
 """Pytest configuration and fixtures for django-postgres-anonymizer tests"""
 
 import pytest
+from django.contrib.messages.storage.fallback import FallbackStorage
+from django.test import RequestFactory
 
 # Django models will be imported in fixtures to avoid import-time issues
 
@@ -19,35 +21,9 @@ def django_db_setup(django_db_setup, django_db_blocker):
 
 
 @pytest.fixture
-def admin_user():
-    """Create an admin user"""
-    from django.contrib.auth.models import User
-    from model_bakery import baker
-
-    return baker.make(User, is_superuser=True, is_staff=True, email="admin@example.com")
-
-
-# Model fixtures using Model Bakery
-@pytest.fixture
-def sample_masking_rule():
-    """Create a sample masking rule"""
-    from model_bakery import baker
-
-    from django_postgres_anon.models import MaskingRule
-
-    return baker.make(MaskingRule, table_name="auth_user", column_name="email", function_expr="anon.fake_email()")
-
-
-@pytest.fixture
-def multiple_masking_rules():
-    """Create multiple masking rules"""
-    from model_bakery import baker
-
-    from django_postgres_anon.models import MaskingRule
-
-    return [
-        baker.make(MaskingRule, enabled=True),
-        baker.make(MaskingRule, enabled=True),
-        baker.make(MaskingRule, enabled=False),
-        baker.make(MaskingRule, enabled=False),
-    ]
+def request_from_admin(admin_user):
+    request = RequestFactory().post("/admin/")
+    request.user = admin_user
+    request.session = {}
+    request._messages = FallbackStorage(request)
+    return request

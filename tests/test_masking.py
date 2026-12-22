@@ -5,7 +5,6 @@ enables transparent dynamic masking, so these tests check what users actually se
 """
 
 import re
-import shutil
 import subprocess
 from io import StringIO
 
@@ -17,7 +16,6 @@ from django.contrib.admin.models import ADDITION, LogEntry
 from django.contrib.auth import SESSION_KEY
 from django.contrib.auth.models import Group, User
 from django.contrib.auth.views import LogoutView
-from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.models import Session
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -265,6 +263,26 @@ def test_decorator_and_mixin_return_masked_data(email_rule):
     assert is_fake_email(ReportView.as_view()(RequestFactory().get("/")).content.decode())
 
 
+def test_decorator_and_mixin_use_the_role_they_name(db):
+    @use_anonymized_data("test_masked_report")
+    def report():
+        return current_role()
+
+    class ReportView(AnonymizedDataMixin, View):
+        anonymized_role = "test_masked_view"
+
+        def get(self, request):
+            return HttpResponse(current_role())
+
+    with pytest.raises(AnonymizationError, match="not set up for masking"):
+        use_anonymized_data("test_masked_report", auto_create=False)(report)()
+    assert report() == "test_masked_report"
+    assert report.__name__ == "report"
+    with pytest.raises(AnonymizationError, match="not set up for masking"):
+        ReportView.as_view(auto_create_role=False)(RequestFactory().get("/"))
+    assert ReportView.as_view()(RequestFactory().get("/")).content.decode() == "test_masked_view"
+
+
 @pytest.mark.django_db(databases=["default", "other"])
 def test_refuses_queries_on_other_databases(email_rule):
     """Only the default connection is switched, so other databases would return real data"""
@@ -287,6 +305,7 @@ def test_masked_block_leaves_no_session_state():
 def test_create_masked_role_refuses_real_accounts(db):
     with connection.cursor() as cursor:
         cursor.execute('CREATE ROLE "test_login_role" LOGIN')
+        cursor.execute("SECURITY LABEL FOR anon ON ROLE test_login_role IS 'MASKED'")
         cursor.execute("SELECT session_user")
         session_user = cursor.fetchone()[0]
 
@@ -294,11 +313,11 @@ def test_create_masked_role_refuses_real_accounts(db):
     assert not create_masked_role(session_user)
     with connection.cursor() as cursor:
         cursor.execute(
-            "SELECT count(*) FROM pg_shseclabel l JOIN pg_roles r ON r.oid = l.objoid"
-            " WHERE l.provider = 'anon' AND r.rolname IN ('test_login_role', %s)",
+            "SELECT pg_has_role('test_login_role', 'pg_read_all_data', 'MEMBER'), count(*)"
+            " FROM pg_shseclabel l JOIN pg_roles r ON r.oid = l.objoid WHERE l.provider = 'anon' AND r.rolname = %s",
             [session_user],
         )
-        assert cursor.fetchone()[0] == 0
+        assert cursor.fetchone() == (False, 0)
 
 
 def test_create_masked_role_refuses_existing_roles_not_labeled_masked(db):
@@ -378,8 +397,14 @@ def test_refuses_async_views_and_generators(email_rule):
     async def async_view(request):
         return HttpResponse(read())
 
+    @use_anonymized_data
+    async def async_rows():
+        yield await sync_to_async(read)()
+
     with pytest.raises(AnonymizationError):
         rows()
+    with pytest.raises(AnonymizationError):
+        async_rows()
     with pytest.raises(AnonymizationError):
         async_view(RequestFactory().get("/"))
 
@@ -390,7 +415,7 @@ def test_refuses_async_views_and_generators(email_rule):
 @pytest.fixture
 def masked_request(db):
     user = User.objects.create_user("masked_user")
-    user.groups.add(Group.objects.create(name="view_masked_data"))
+    user.groups.add(Group.objects.create(name="qa_team"))
     request = RequestFactory().get("/")
     request.user = user
     return request
@@ -469,7 +494,7 @@ def test_requests_through_django_handlers_are_masked(settings):
     settings.ROOT_URLCONF = __name__
     create_people_table()
     user = User.objects.create_user("handler_user")
-    user.groups.add(Group.objects.create(name="view_masked_data"))
+    user.groups.add(Group.objects.create(name="qa_team"))
     wsgi, asgi = Client(), AsyncClient()
     wsgi.force_login(user)
     async_to_sync(asgi.aforce_login)(user)
@@ -477,6 +502,7 @@ def test_requests_through_django_handlers_are_masked(settings):
     try:
         bodies = [wsgi.get(url).content for url in ("/sync/", "/async/")]
         bodies += [async_to_sync(asgi.get)(url).content for url in ("/sync/", "/async/")]
+        bodies.append(wsgi.post("/sync/").content)  # only signing in and out is not masked
     finally:
         with connection.cursor() as cursor:
             cursor.execute("DROP TABLE people")
@@ -491,7 +517,7 @@ def test_masked_users_can_log_out(email_rule, settings, url, is_staff):
     """Logging out deletes the session row, which the masked role cannot do"""
     settings.ROOT_URLCONF = __name__
     user = User.objects.create_user("logout_user", is_staff=is_staff)
-    user.groups.add(Group.objects.create(name="view_masked_data"))
+    user.groups.add(Group.objects.create(name="qa_team"))
     client = Client()
     client.force_login(user)
     session_row = Session.objects.filter(session_key=client.session.session_key)
@@ -507,7 +533,7 @@ def test_masked_users_can_sign_in_as_another_user(email_rule, settings):
     settings.ROOT_URLCONF = __name__
     settings.LOGIN_REDIRECT_URL = "/sync/"
     user = User.objects.create_user("first_user")
-    user.groups.add(Group.objects.create(name="view_masked_data"))
+    user.groups.add(Group.objects.create(name="qa_team"))
     second_user = User.objects.create_user("second_user", password="pw")
     client = Client()
     client.force_login(user)
@@ -659,25 +685,22 @@ def test_rule_fields_cannot_inject_sql(email_rule, settings):
         assert cursor.fetchone()[0]
 
 
-def test_failed_rule_does_not_undo_other_rules_in_admin(email_rule, admin_user):
+def test_failed_rule_does_not_undo_other_rules_in_admin(email_rule, request_from_admin):
     for column in "abcd":
         MaskingRule.objects.create(table_name="missing_table", column_name=column, function_expr="anon.fake_email()")
     card = MaskingRule.objects.create(
         table_name="people", column_name="card", function_expr="anon.partial({col}, 0, 'XXXX-XXXX-XXXX-', 4)"
     )
-    request = RequestFactory().post("/")
-    request.user = admin_user
-    request.session = {}
-    request._messages = FallbackStorage(request)
-
-    MaskingRuleAdmin(MaskingRule, None).apply_rules_to_database(request, MaskingRule.objects.exclude(pk=email_rule.pk))
+    rules = MaskingRule.objects.exclude(pk=email_rule.pk)
+    MaskingRuleAdmin(MaskingRule, None).apply_rules_to_database(request_from_admin, rules)
 
     card.refresh_from_db()
     assert card.applied_at is not None
     assert column_label("people", "card") == "MASKED WITH FUNCTION anon.partial(\"card\", 0, 'XXXX-XXXX-XXXX-', 4)"
-    error = str(list(request._messages)[-1])
+    error = str(list(request_from_admin._messages)[-1])
     assert "Failed to apply 4 rule(s): missing_table.a: " in error
     assert error.count("missing_table.") == 3
+    assert not MaskingLog.objects.get(operation="apply").success
     assert error.endswith("; and 1 more")
 
 
@@ -1063,13 +1086,20 @@ def test_rule_with_an_unusable_table_name_does_not_block_other_rules(email_rule)
     assert column_label("people", "email") is not None
     assert len(errors) == 1
     assert errors[0].startswith("other_database.public.users.email: ")
+    assert not bad_rule.is_masked()
+    bad_rule.delete()  # finds no mask to remove
 
 
-@pytest.mark.parametrize(("column", "enabled"), [("ssn", False), ("region", True)])
-def test_only_an_enabled_rule_for_the_same_column_keeps_the_parent_rule_out(child_table_rule, column, enabled):
+@pytest.mark.parametrize(
+    ("table", "column", "enabled"), [("leaf", "ssn", False), ("leaf", "region", True), ("missing_table", "ssn", True)]
+)
+def test_only_an_enabled_rule_for_the_same_column_keeps_the_parent_rule_out(child_table_rule, table, column, enabled):
     leaf = child_table_rule.leaf
     MaskingRule.objects.create(
-        table_name=leaf, column_name=column, function_expr="anon.random_string(5)", enabled=enabled
+        table_name=leaf if table == "leaf" else table,
+        column_name=column,
+        function_expr="anon.random_string(5)",
+        enabled=enabled,
     )
     with connection.cursor() as cursor:
         cursor.execute(f"SECURITY LABEL FOR anon ON COLUMN {leaf}.ssn IS NULL")
@@ -1220,7 +1250,7 @@ def validation_errors():
         ("card", "anon.no_such_function()", "function anon.no_such_function() does not exist"),
         ("dob", "anon.hash({col})", "function anon.hash(date) does not exist"),
         # These fail only when a row is read
-        ("dob", "anon.random_string(8)", "InvalidDatetimeFormat in a rule's function"),
+        ("dob", "anon.partial({col}::text, 1, 'x', 1)", "InvalidDatetimeFormat in a rule's function"),
         ("card", "anon.noise({col}::int, 0.1)", "NumericValueOutOfRange in a rule's function"),
         ("card", "anon.dummy_last_name_locale({col})", "InternalError_ in a rule's function"),
     ],
@@ -1526,6 +1556,21 @@ def test_anon_init_enables_dynamic_masking_for_new_connections(db):
         assert "anon.transparent_dynamic_masking=on" in cursor.fetchone()[0]
 
 
+def test_nothing_runs_masked_on_a_server_without_the_anon_library(db):
+    """ALTER DATABASE would store the setting there, but nothing reads it and masked roles see real data"""
+    with connection.cursor() as cursor:
+        # A temporary view comes before the system view of the same name
+        cursor.execute(
+            "CREATE TEMP VIEW pg_settings AS SELECT * FROM pg_catalog.pg_settings WHERE name NOT LIKE 'anon.%'"
+        )
+
+    with pytest.raises(CommandError, match="The anon library is not loaded"):
+        call_command("anon_init", stdout=StringIO())
+    assert MaskingLog.objects.get(operation="init").success is False
+    with pytest.raises(AnonymizationError, match="Dynamic masking is not active"), anonymized_data(ROLE):
+        pass
+
+
 def test_anon_init_initializes_an_installed_extension(email_rule):
     """A database created from a template with the extension (like template1 in the official image) has no fake data"""
     with connection.cursor() as cursor:
@@ -1588,17 +1633,12 @@ def test_only_enabled_rules_whose_mask_needs_the_fake_data_are_reported(email_ru
     assert ("needs the data that anon.init() loads" in out.getvalue()) == reported
 
 
-def test_admin_apply_action_warns_about_masks_that_need_the_fake_data(email_rule, admin_user):
+def test_admin_apply_action_warns_about_masks_that_need_the_fake_data(email_rule, request_from_admin):
     with connection.cursor() as cursor:
         cursor.execute("SELECT anon.reset()")
-    request = RequestFactory().post("/")
-    request.user = admin_user
-    request.session = {}
-    request._messages = FallbackStorage(request)
+    MaskingRuleAdmin(MaskingRule, None).apply_rules_to_database(request_from_admin, MaskingRule.objects.all())
 
-    MaskingRuleAdmin(MaskingRule, None).apply_rules_to_database(request, MaskingRule.objects.all())
-
-    assert any("needs the data that anon.init() loads" in str(message) for message in request._messages)
+    assert any("needs the data that anon.init() loads" in str(message) for message in request_from_admin._messages)
 
 
 def test_masks_that_need_no_fake_data_pass_validation_before_initialization(email_rule):
@@ -1710,8 +1750,6 @@ def without_the_role(args):
 @pytest.mark.parametrize("change", [list, without_the_role], ids=["as is", "role lost after the check"])
 def test_anon_dump_writes_masked_data(tmp_path, monkeypatch, change):
     """Also when pg_dump's connection starts with another role than the one checked, as a login trigger can set it"""
-    if not shutil.which("pg_dump"):
-        pytest.skip("pg_dump is not installed")
     run = subprocess.run
     monkeypatch.setattr(subprocess, "run", lambda args, **kw: run(change(args) if args[0] == "pg_dump" else args, **kw))
     # The options in a libpq service file replace those in PGOPTIONS, and must not replace the masked role
@@ -1722,7 +1760,7 @@ def test_anon_dump_writes_masked_data(tmp_path, monkeypatch, change):
     output = tmp_path / "dump.sql"
 
     try:
-        call_command("anon_dump", str(output), "--tables", "people", verbosity=0)
+        call_command("anon_dump", str(output), "--tables", "auth_group", "people", verbosity=0)
     finally:
         with connection.cursor() as cursor:
             cursor.execute("DROP TABLE people")
@@ -1739,8 +1777,6 @@ def test_anon_dump_writes_masked_data(tmp_path, monkeypatch, change):
 @pytest.mark.django_db(transaction=True)
 def test_anon_dump_connects_as_django_does(tmp_path, monkeypatch):
     """With its startup options and SSL settings, and as a role whose name needs escaping"""
-    if not shutil.which("pg_dump"):
-        pytest.skip("pg_dump is not installed")
     run, calls = subprocess.run, []
     monkeypatch.setattr(subprocess, "run", lambda args, **kw: calls.append((args, kw)) or run(args, **kw))
     monkeypatch.setitem(connection.settings_dict, "OPTIONS", {"sslmode": "prefer", "options": "-c app.tenant_id=7"})
@@ -1789,8 +1825,6 @@ def test_anon_dump_connects_as_django_does(tmp_path, monkeypatch):
 )
 def test_anon_dump_refuses_when_its_own_connection_is_not_masked(tmp_path, monkeypatch, change, error):
     """pg_dump opens a new connection. Behind a pooler, its queries can run as the real user"""
-    if not shutil.which("psql"):
-        pytest.skip("psql is not installed")
     run = subprocess.run
     monkeypatch.setattr(subprocess, "run", lambda args, **kw: run(change(args) if args[0] == "psql" else args, **kw))
     create_people_table()
@@ -1811,8 +1845,6 @@ def test_anon_dump_refuses_when_its_own_connection_is_not_masked(tmp_path, monke
 
 @pytest.mark.django_db(transaction=True)
 def test_anon_dump_refuses_while_the_masks_are_not_committed(tmp_path):
-    if not shutil.which("psql"):
-        pytest.skip("psql is not installed")
     assert create_masked_role(ROLE)
 
     with pytest.raises(CommandError, match="Run anon_dump outside of a transaction"), transaction.atomic():
@@ -1834,8 +1866,6 @@ def test_anon_dump_refuses_while_dynamic_masking_is_off(email_rule, tmp_path):
 @pytest.mark.django_db(transaction=True)
 def test_anon_dump_loads_partitions_through_their_parent(tmp_path):
     """A masked partition key no longer fits the partition its row came from, so restoring into it fails"""
-    if not shutil.which("pg_dump"):
-        pytest.skip("pg_dump is not installed")
     with connection.cursor() as cursor:
         cursor.execute("CREATE TABLE events (id int, happened date) PARTITION BY RANGE (happened)")
         cursor.execute("CREATE TABLE events_2025 PARTITION OF events FOR VALUES FROM ('2025-01-01') TO ('2026-01-01')")
@@ -1893,8 +1923,6 @@ def test_anon_load_yaml_is_all_or_nothing(tmp_path):
 
 @pytest.mark.django_db(transaction=True)
 def test_anon_dump_leaves_out_logins_logs_and_large_objects(tmp_path):
-    if not shutil.which("pg_dump"):
-        pytest.skip("pg_dump is not installed")
     call_command("anon_load_yaml", "django_auth", stdout=StringIO())
     user = User.objects.create_user("dump_user", password="correct horse battery staple")
     client = Client()

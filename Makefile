@@ -1,7 +1,7 @@
 # Makefile for Django PostgreSQL Anonymizer
 # Provides common development tasks and automation
 
-.PHONY: help install clean test test-all test-integration test-commands lint format format-check check security docs build publish-test publish dev-install venv example-setup example-run db-init db-apply db-status db-load-preset docker-build docker-test docker-shell docker-lint docker-example docker-clean version list-presets validate-presets pre-release dev test-workflow info pre-commit-install pre-commit-run pre-commit-all
+.PHONY: help install clean test test-all test-commands lint format format-check check security docs build publish-test publish dev-install venv example-setup example-run db-init db-apply db-status db-load-preset docker-build docker-test docker-shell docker-lint docker-example docker-clean version list-presets validate-presets pre-release dev test-workflow info pre-commit-install pre-commit-run pre-commit-all
 
 # Default Python and pip executables
 PYTHON := python3
@@ -65,11 +65,6 @@ test: ## Run tests with pytest
 test-all: ## Run tests with coverage report
 	@echo "$(BLUE)Running tests with coverage...$(RESET)"
 	DJANGO_SETTINGS_MODULE=tests.settings python -m pytest tests/ -v --tb=short
-
-test-integration: ## Run integration tests (requires PostgreSQL with anon extension)
-	@echo "$(BLUE)Running integration tests...$(RESET)"
-	@echo "$(YELLOW)Note: Requires PostgreSQL with anon extension$(RESET)"
-	DJANGO_SETTINGS_MODULE=tests.settings python -m pytest tests/test_integration.py -v --tb=short --no-cov
 
 test-commands: ## Run tests for management commands
 	@echo "$(BLUE)Testing management commands...$(RESET)"

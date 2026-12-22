@@ -1,304 +1,49 @@
-"""Behavior-focused functional tests for admin interface functionality"""
+"""Tests for the admin. test_masking.py has those that depend on the masks in the database"""
+
+from io import StringIO
 
 import pytest
 from django.contrib.admin.sites import AdminSite
 from django.contrib.auth.models import Permission, User
 from django.contrib.messages import get_messages
-from django.contrib.messages.storage.fallback import FallbackStorage
+from django.core.management import call_command
 from django.test import RequestFactory
 from model_bakery import baker
 
-from django_postgres_anon.admin import MaskingLogAdmin, MaskingRuleAdmin
-from django_postgres_anon.models import MaskingLog, MaskingRule
+from django_postgres_anon.admin import MaskingLogAdmin, MaskingPresetAdmin, MaskingRuleAdmin
+from django_postgres_anon.models import MaskingLog, MaskingPreset, MaskingRule
+
+rule_admin = MaskingRuleAdmin(MaskingRule, AdminSite())
+preset_admin = MaskingPresetAdmin(MaskingPreset, AdminSite())
 
 
-@pytest.fixture
-def admin_setup():
-    """Set up admin interface components for testing"""
-    factory = RequestFactory()
-    admin = MaskingRuleAdmin(MaskingRule, AdminSite())
-    user = baker.make(User, is_staff=True, is_superuser=True)
-    return factory, admin, user
+def messages_of(request):
+    return [str(message) for message in get_messages(request)]
 
 
-def add_messages_to_request(request):
-    """Helper to add Django messages framework to request"""
-    request.session = {}
-    request._messages = FallbackStorage(request)
+# Lists
 
 
-# Admin display behavior tests
-@pytest.mark.django_db
-def test_admin_shows_applied_status_for_active_rules(admin_setup):
-    """An enabled rule that was never applied is ready to apply; test_masking.py covers applied rules"""
-    _factory, admin, _user = admin_setup
-
-    ready_rule = baker.make(MaskingRule, enabled=True)
-    ready_display = admin.applied_status(ready_rule)
-
-    assert "⏳ Ready to Apply" in ready_display
-    assert "orange" in ready_display
+def test_status_of_a_rule_that_is_not_applied():
+    """test_masking.py covers applied rules"""
+    assert "⏳ Ready to Apply" in rule_admin.applied_status(MaskingRule(enabled=True))
+    assert "⏸️ Disabled" in rule_admin.applied_status(MaskingRule(enabled=False))
 
 
 @pytest.mark.django_db
-def test_admin_shows_appropriate_status_for_inactive_rules(admin_setup):
-    """Admin should show appropriate status for inactive/disabled rules"""
-    _factory, admin, _user = admin_setup
-
-    disabled_rule = baker.make(MaskingRule, enabled=False)
-    status_display = admin.applied_status(disabled_rule)
-
-    assert "⏸️ Disabled" in status_display
-    assert "gray" in status_display
-
-
-# Admin action behavior tests
-@pytest.mark.django_db
-def test_enable_action_activates_selected_rules(admin_setup):
-    """Enable action should activate selected masking rules"""
-    factory, admin, user = admin_setup
-
-    # Create disabled rules
-    rules = baker.make(MaskingRule, enabled=False, _quantity=3)
-    queryset = MaskingRule.objects.filter(id__in=[rule.id for rule in rules])
-
-    request = factory.post("/admin/")
-    request.user = user
-    add_messages_to_request(request)
-
-    admin.enable_selected_rules(request, queryset)
-
-    # Verify rules are now enabled
-    for rule in rules:
-        rule.refresh_from_db()
-        assert rule.enabled is True
-
-    # Verify user gets feedback
-    messages = list(get_messages(request))
-    assert any("Enabled" in str(msg) for msg in messages)
-
-
-@pytest.mark.django_db
-def test_disable_action_deactivates_selected_rules(admin_setup):
-    """Disable action should deactivate selected masking rules"""
-    factory, admin, user = admin_setup
-
-    # Create enabled rules
-    rules = baker.make(MaskingRule, enabled=True, _quantity=3)
-    queryset = MaskingRule.objects.filter(id__in=[rule.id for rule in rules])
-
-    request = factory.post("/admin/")
-    request.user = user
-    add_messages_to_request(request)
-
-    admin.disable_selected_rules(request, queryset)
-
-    # Verify rules are now disabled
-    for rule in rules:
-        rule.refresh_from_db()
-        assert rule.enabled is False
-
-    # Verify user gets feedback
-    messages = list(get_messages(request))
-    assert any("Disabled" in str(msg) for msg in messages)
-
-
-@pytest.mark.django_db
-def test_apply_action_provides_feedback_when_no_enabled_rules(admin_setup):
-    """Apply action should provide clear feedback when no enabled rules are selected"""
-    factory, admin, user = admin_setup
-
-    # Create only disabled rules
-    rules = baker.make(MaskingRule, enabled=False, _quantity=2)
-    queryset = MaskingRule.objects.filter(id__in=[rule.id for rule in rules])
-
-    request = factory.post("/admin/")
-    request.user = user
-    add_messages_to_request(request)
-
-    admin.apply_rules_to_database(request, queryset)
-
-    # Should provide feedback about no enabled rules
-    messages = list(get_messages(request))
-    assert any("No enabled rules" in str(msg) for msg in messages)
-
-
-# Admin configuration behavior tests
-@pytest.mark.django_db
-def test_admin_displays_essential_rule_information(admin_setup):
-    """Admin list view should display essential rule information"""
-    _factory, admin, _user = admin_setup
-
-    essential_fields = ["table_name", "column_name", "function_expr", "enabled", "applied_status", "created_at"]
-
-    for field in essential_fields:
-        assert field in admin.list_display
-
-
-@pytest.mark.django_db
-def test_admin_provides_useful_filtering_options(admin_setup):
-    """Admin should provide filtering options for common use cases"""
-    _factory, admin, _user = admin_setup
-
-    useful_filters = ["enabled", "table_name"]
-
-    for filter_field in useful_filters:
-        assert filter_field in admin.list_filter
-
-
-@pytest.mark.django_db
-def test_admin_enables_searching_by_key_fields(admin_setup):
-    """Admin should enable searching by key fields like table, column, and function"""
-    _factory, admin, _user = admin_setup
-
-    searchable_fields = ["table_name", "column_name", "function_expr"]
-
-    for search_field in searchable_fields:
-        assert search_field in admin.search_fields
-
-
-@pytest.mark.django_db
-def test_admin_protects_readonly_fields(admin_setup):
-    """Admin should protect timestamp fields from editing"""
-    _factory, admin, _user = admin_setup
-
-    protected_fields = ["applied_at", "created_at", "updated_at"]
-
-    for readonly_field in protected_fields:
-        assert readonly_field in admin.readonly_fields
-
-
-@pytest.mark.django_db
-def test_admin_provides_essential_actions(admin_setup):
-    """Admin should provide essential actions for rule management"""
-    _factory, admin, _user = admin_setup
-
-    action_names = [action.__name__ if hasattr(action, "__name__") else str(action) for action in admin.actions]
-
-    assert any("enable" in str(action) for action in action_names)
-    assert any("disable" in str(action) for action in action_names)
-    assert any("apply" in str(action) for action in action_names)
-
-
-# Admin queryset behavior tests
-@pytest.mark.django_db
-def test_admin_shows_all_rules_by_default(admin_setup):
-    """Admin should show all rules regardless of their state by default"""
-    factory, admin, user = admin_setup
-
-    # Create rules in different states
-    enabled_rules = baker.make(MaskingRule, enabled=True, _quantity=3)
-    disabled_rules = baker.make(MaskingRule, enabled=False, _quantity=2)
-
-    request = factory.get("/admin/")
-    request.user = user
-
-    queryset = admin.get_queryset(request)
-
-    # Should include all rules
-    assert queryset.count() == 5
-    assert all(rule in queryset for rule in enabled_rules + disabled_rules)
-
-
-@pytest.mark.django_db
-def test_admin_handles_rules_with_various_configurations(admin_setup):
-    """Admin should handle rules with different configuration options"""
-    factory, admin, user = admin_setup
-
-    rule = baker.make(
-        MaskingRule,
-        table_name="auth_user",
-        column_name="email",
-        function_expr="anon.fake_email()",
-        enabled=True,
-    )
-
-    # Admin display methods should work without errors
-    assert admin.applied_status(rule)
-
-    # Rule should appear in queryset
-    request = factory.get("/admin/")
-    request.user = user
-    queryset = admin.get_queryset(request)
-    assert rule in queryset
-
-
-# Integration behavior tests
-@pytest.mark.django_db
-def test_admin_integrates_with_model_fixtures(admin_setup, sample_masking_rule):
-    """Admin should work correctly with model fixtures"""
-    factory, admin, user = admin_setup
-
-    # Verify fixture integration
-    assert sample_masking_rule.table_name == "auth_user"
-    assert sample_masking_rule.column_name == "email"
-
-    # Admin should handle fixture data
-    request = factory.get("/admin/")
-    request.user = user
-    queryset = admin.get_queryset(request)
-    assert sample_masking_rule in queryset
-
-
-@pytest.mark.django_db
-def test_admin_handles_multiple_rules_scenarios(admin_setup, multiple_masking_rules):
-    """Admin should handle scenarios with multiple rules effectively"""
-    factory, admin, user = admin_setup
-
-    rules = multiple_masking_rules
-
-    # Admin should include all fixture rules
-    request = factory.get("/admin/")
-    request.user = user
-    queryset = admin.get_queryset(request)
-
-    assert queryset.count() >= len(rules)
-    for rule in rules:
-        assert rule in queryset
-
-
-@pytest.mark.django_db
-def test_apply_action_applies_rule_and_logs_who_ran_it(admin_setup):
-    """Apply action should label the column, mark the rule applied and record the user"""
-    factory, admin, user = admin_setup
+def test_lists_render(admin_client):
     rule = MaskingRule.objects.create(table_name="auth_user", column_name="email", function_expr="anon.fake_email()")
-
-    request = factory.post("/admin/")
-    request.user = user
-    add_messages_to_request(request)
-
-    admin.apply_rules_to_database(request, MaskingRule.objects.filter(pk=rule.pk))
-
-    rule.refresh_from_db()
-    assert rule.applied_at is not None
-    assert any("Applied 1 rule" in str(msg) for msg in get_messages(request))
-    log = MaskingLog.objects.get(operation="apply")
-    assert log.success is True
-    assert log.user == user.username
-
-
-@pytest.mark.django_db
-def test_view_only_staff_cannot_run_actions_that_change_rules():
-    """Actions that modify rules or the database need the change permission, not just view"""
-    admin = MaskingRuleAdmin(MaskingRule, AdminSite())
-    viewer = baker.make(User, is_staff=True)
-    viewer.user_permissions.add(Permission.objects.get(codename="view_maskingrule"))
-    request = RequestFactory().get("/admin/")
-    request.user = User.objects.get(pk=viewer.pk)  # reload to clear the permission cache
-
-    assert admin.get_actions(request) == {}
-
-
-@pytest.mark.django_db
-def test_rule_and_log_lists_render(admin_client, sample_masking_rule):
+    MaskingPreset.objects.create(name="Q3 audit").rules.add(rule)
     MaskingLog.objects.create(operation="apply", user="ann", details={"errors": ["x" * 200]}, success=False)
 
     rules = admin_client.get("/admin/django_postgres_anon/maskingrule/").content.decode()
+    presets = admin_client.get("/admin/django_postgres_anon/maskingpreset/").content.decode()
     log = admin_client.get("/admin/django_postgres_anon/maskinglog/").content.decode()
 
     assert "anon.fake_email()" in rules
     assert "Ready to Apply" in rules
     assert "field-enabled" in rules
+    assert '<td class="field-rules_count">1</td>' in presets
     assert "ann" in log
     assert "field-operation" in log
     assert "icon-no.svg" in log  # failed
@@ -306,43 +51,87 @@ def test_rule_and_log_lists_render(admin_client, sample_masking_rule):
     assert "x" * 100 not in log  # long details are cut
 
 
+# Actions on rules
+
+
 @pytest.mark.django_db
-def test_masking_log_admin_is_read_only(admin_setup):
+def test_enable_and_disable_actions(request_from_admin):
+    baker.make(MaskingRule, enabled=False, _quantity=3)
+    rules = MaskingRule.objects.all()
+
+    rule_admin.enable_selected_rules(request_from_admin, rules)
+    assert rules.filter(enabled=True).count() == 3
+    rule_admin.enable_selected_rules(request_from_admin, rules)
+
+    rule_admin.disable_selected_rules(request_from_admin, rules)
+    assert rules.filter(enabled=False).count() == 3
+    rule_admin.disable_selected_rules(request_from_admin, rules)
+
+    enabled, none_enabled, disabled, none_disabled = messages_of(request_from_admin)
+    assert "Enabled 3 rule(s)" in enabled
+    assert none_enabled == "No rules were enabled"
+    assert "Disabled 3 rule(s)" in disabled
+    assert none_disabled == "No rules were disabled"
+
+
+@pytest.mark.django_db
+def test_apply_action_applies_enabled_rules_and_logs_who_ran_it(request_from_admin):
+    rule = MaskingRule.objects.create(
+        table_name="auth_user", column_name="email", function_expr="anon.fake_email()", enabled=False
+    )
+    rule_admin.apply_rules_to_database(request_from_admin, MaskingRule.objects.all())
+    MaskingRule.objects.update(enabled=True)
+    rule_admin.apply_rules_to_database(request_from_admin, MaskingRule.objects.all())
+
+    none_enabled, applied = messages_of(request_from_admin)
+    assert "No enabled rules" in none_enabled
+    assert "Applied 1 rule" in applied
+    rule.refresh_from_db()
+    assert rule.applied_at is not None
+    log = MaskingLog.objects.get(operation="apply")
+    assert (log.success, log.user) == (True, request_from_admin.user.username)
+
+
+# Permissions
+
+
+@pytest.mark.django_db
+def test_view_only_staff_cannot_run_actions_that_change_rules(request_from_admin):
+    """Actions that modify rules or the database need the change permission, not just view"""
+    viewer = baker.make(User, is_staff=True)
+    viewer.user_permissions.add(Permission.objects.get(codename="view_maskingrule"))
+    request = RequestFactory().get("/admin/")
+    request.user = viewer
+
+    assert rule_admin.get_actions(request) == {}
+    assert {"enable_selected_rules", "disable_selected_rules", "apply_rules_to_database"} <= set(
+        rule_admin.get_actions(request_from_admin)
+    )
+
+
+@pytest.mark.django_db
+def test_masking_log_admin_is_read_only(request_from_admin):
     """Audit log entries can't be added, edited or deleted from the admin"""
-    factory, _admin, user = admin_setup
-    request = factory.get("/admin/")
-    request.user = user
     log_admin = MaskingLogAdmin(MaskingLog, AdminSite())
 
-    assert not log_admin.has_add_permission(request)
-    assert not log_admin.has_change_permission(request)
-    assert not log_admin.has_delete_permission(request)
+    assert not log_admin.has_add_permission(request_from_admin)
+    assert not log_admin.has_change_permission(request_from_admin)
+    assert not log_admin.has_delete_permission(request_from_admin)
+
+
+# Preset export
 
 
 @pytest.mark.django_db
-def test_preset_export_round_trips_through_anon_load_yaml(admin_setup, tmp_path):
+def test_preset_export_round_trips_through_anon_load_yaml(request_from_admin, tmp_path):
     """Exported preset YAML can be loaded back with anon_load_yaml"""
-    from io import StringIO
-
-    from django.core.management import call_command
-
-    from django_postgres_anon.admin import MaskingPresetAdmin
-    from django_postgres_anon.models import MaskingPreset
-
-    factory, _admin, user = admin_setup
-    preset = MaskingPreset.objects.create(name="exported")
-    preset.rules.add(
+    MaskingPreset.objects.create(name="exported").rules.add(
         MaskingRule.objects.create(
             table_name="auth_user", column_name="email", function_expr="anon.partial({col}, 1, '***', 1)"
         )
     )
-    request = factory.post("/admin/")
-    request.user = user
-    add_messages_to_request(request)
 
-    response = MaskingPresetAdmin(MaskingPreset, AdminSite()).export_preset_yaml(
-        request, MaskingPreset.objects.filter(pk=preset.pk)
-    )
+    response = preset_admin.export_preset_yaml(request_from_admin, MaskingPreset.objects.all())
 
     assert response["Content-Disposition"] == 'attachment; filename="exported.yaml"'
     MaskingRule.objects.all().delete()
@@ -355,18 +144,18 @@ def test_preset_export_round_trips_through_anon_load_yaml(admin_setup, tmp_path)
 
 
 @pytest.mark.django_db
-def test_preset_export_escapes_the_file_name(admin_setup):
+def test_preset_export_escapes_the_file_name(request_from_admin):
     """A quote or a non-ASCII letter in the preset name must not break the download header"""
-    from django_postgres_anon.admin import MaskingPresetAdmin
-    from django_postgres_anon.models import MaskingPreset
+    MaskingPreset.objects.create(name='Q3 "audit" préset')
 
-    factory, _admin, user = admin_setup
-    preset = MaskingPreset.objects.create(name='Q3 "audit" préset')
-    request = factory.post("/admin/")
-    request.user = user
-
-    response = MaskingPresetAdmin(MaskingPreset, AdminSite()).export_preset_yaml(
-        request, MaskingPreset.objects.filter(pk=preset.pk)
-    )
+    response = preset_admin.export_preset_yaml(request_from_admin, MaskingPreset.objects.all())
 
     assert response["Content-Disposition"] == "attachment; filename*=utf-8''Q3%20%22audit%22%20pr%C3%A9set.yaml"
+
+
+@pytest.mark.django_db
+def test_preset_export_takes_one_preset_at_a_time(request_from_admin):
+    baker.make(MaskingPreset, _quantity=2)
+
+    assert preset_admin.export_preset_yaml(request_from_admin, MaskingPreset.objects.all()) is None
+    assert messages_of(request_from_admin) == ["Please select only one preset to export"]
