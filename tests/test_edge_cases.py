@@ -226,7 +226,7 @@ def test_preset_system_handles_empty_and_complex_configurations():
     and the system should handle these scenarios properly.
     """
     # Test 1: Empty preset (no rules)
-    empty_preset = baker.make(MaskingPreset, name="Empty Configuration Preset", preset_type="custom")
+    empty_preset = baker.make(MaskingPreset, name="Empty Configuration Preset")
 
     assert empty_preset.rules.count() == 0
     assert str(empty_preset)  # String representation shouldn't crash

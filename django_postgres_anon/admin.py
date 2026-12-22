@@ -186,8 +186,7 @@ class MaskedRoleAdmin(admin.ModelAdmin):
 
 @admin.register(MaskingPreset)
 class MaskingPresetAdmin(admin.ModelAdmin):
-    list_display = ("name", "preset_type", "rules_count", "created_at")
-    list_filter = ("preset_type",)
+    list_display = ("name", "rules_count", "created_at")
     filter_horizontal = ("rules",)
     readonly_fields = ("created_at",)
     actions = ("export_preset_yaml",)

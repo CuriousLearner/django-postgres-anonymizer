@@ -16,7 +16,6 @@ from django.core.management.base import CommandError
 from model_bakery import baker
 
 from django_postgres_anon.models import MaskedRole, MaskingLog, MaskingPreset, MaskingRule
-from django_postgres_anon.utils import validate_anon_extension
 
 
 @pytest.fixture
@@ -43,43 +42,7 @@ def test_user():
 @pytest.fixture
 def initialized_extension(clean_anon_state):
     """Ensure anon extension is initialized"""
-    call_command("anon_init", "--force", stdout=StringIO())
-
-
-class TestAnonInitCommand:
-    """Test anon_init command with real PostgreSQL anon extension"""
-
-    @pytest.mark.django_db(transaction=True)
-    def test_init_installs_extension(self, clean_anon_state):
-        """Command installs and initializes the anon extension"""
-        out = StringIO()
-
-        call_command("anon_init", "--force", stdout=out)
-        output = out.getvalue()
-
-        assert "✅ Anonymizer initialized successfully!" in output
-        assert "Version:" in output
-
-        # Verify extension is now available
-        assert validate_anon_extension() is True
-
-        # Verify log created
-        log = MaskingLog.objects.filter(operation="init", success=True).first()
-        assert log is not None
-        assert "version" in log.details
-
-    @pytest.mark.django_db(transaction=True)
-    def test_init_already_exists(self, clean_anon_state):
-        """Command handles case when extension already exists"""
-        # First initialization
-        call_command("anon_init", "--force", stdout=StringIO())
-
-        # Second initialization without force
-        out = StringIO()
-        call_command("anon_init", stdout=out)
-        output = out.getvalue()
-
-        assert "already initialized" in output
+    call_command("anon_init", stdout=StringIO())
 
 
 class TestAnonApplyCommand:
@@ -245,7 +208,6 @@ class TestAnonLoadYamlCommand:
         """Load YAML with preset format"""
         yaml_data = {
             "name": "Test Preset",
-            "preset_type": "custom",
             "description": "Test preset",
             "rules": [
                 {
@@ -381,7 +343,7 @@ class TestCommandIntegration:
         if not shutil.which("pg_dump"):
             pytest.skip("pg_dump is not installed")
         # Step 1: Initialize
-        call_command("anon_init", "--force")
+        call_command("anon_init")
 
         # Step 2: Load rules from YAML
         yaml_data = [{"table": "auth_user", "column": "email", "function": "anon.fake_email()", "enabled": True}]

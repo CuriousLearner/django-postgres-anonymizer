@@ -7,9 +7,6 @@ from django_postgres_anon.utils import anon_version_error, create_operation_log,
 class Command(BaseCommand):
     help = "Initialize PostgreSQL anonymizer extension and enable dynamic masking"
 
-    def add_arguments(self, parser):
-        parser.add_argument("--force", action="store_true", help="Force re-initialization even if already setup")
-
     def handle(self, *args, **options):
         try:
             with connection.cursor() as cursor:
@@ -17,7 +14,7 @@ class Command(BaseCommand):
                 cursor.execute("SELECT 1 FROM pg_extension WHERE extname='anon';")
                 exists = cursor.fetchone() is not None
 
-                if exists and not options["force"]:
+                if exists:
                     # The extension can exist without its fake data, e.g. in a database created from a template
                     cursor.execute("SELECT anon.is_initialized();")
                     if cursor.fetchone()[0]:
@@ -49,8 +46,7 @@ class Command(BaseCommand):
                 self._warn_about_old_release()
 
                 create_operation_log(
-                    operation="init",
-                    details={"version": version, "privacy_by_default": privacy_default, "forced": options["force"]},
+                    operation="init", details={"version": version, "privacy_by_default": privacy_default}
                 )
 
         except Exception as e:
