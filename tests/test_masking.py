@@ -497,6 +497,19 @@ def test_rules_with_string_arguments_apply(email_rule):
         assert read("card") == "XXXX-XXXX-XXXX-1111"
 
 
+def test_rules_with_dashes_in_string_arguments_apply(email_rule):
+    """Only a -- outside a string starts a comment"""
+    rule = MaskingRule(table_name="people", column_name="card", function_expr="anon.partial({col}, 2, '--', 2)")
+    rule.full_clean()  # the admin form runs the same validation
+    rule.save()
+
+    _applied, errors = apply_rules([rule])
+
+    assert errors == []
+    with anonymized_data(ROLE):
+        assert read("card") == "41--11"
+
+
 def test_rules_with_sql_keywords_in_string_arguments_apply(email_rule):
     rule = MaskingRule.objects.create(
         table_name="people", column_name="card", function_expr="anon.random_in(ARRAY['CREATED', 'UPDATED'])"
