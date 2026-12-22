@@ -145,6 +145,13 @@ Unreleased
   failed. The reference describes the format of rule files
 * ``AnonymizedDataMixin`` masks everything that a view reads. What ``setup()``, the view's own ``dispatch()`` or a
   mixin listed before it read was real data
+* A masked request or ``anonymized_data()`` block fails when it loses the masked role on the way. A raw ``COMMIT``
+  or ``ROLLBACK`` ends the role, also when a library such as SQLAlchemy sends it on Django's connection, and what
+  the block read after that was real data
+* Two generators that each have an ``anonymized_data()`` block with the same role can be read in turns. When the
+  one that started first also ended first, the other one went on with real data
+* An ``anonymized_data()`` block inside another one, or inside a transaction, no longer ends in an error after a
+  failed query that the code in it has handled
 * ``anon_dump`` no longer writes real data when Django connects through a pooler in transaction mode, such as
   PgBouncer. ``pg_dump`` could switch to the masked role on one server connection and read the tables on
   another, and the role stayed on a connection that other clients then used. The role is now also one of the

@@ -6,7 +6,9 @@ enables transparent dynamic masking, so these tests check what users actually se
 
 import re
 import subprocess
+from contextlib import nullcontext
 from io import StringIO
+from itertools import zip_longest
 
 import pytest
 import yaml
@@ -354,6 +356,56 @@ def test_masked_block_leaves_no_session_state():
     with connection.cursor() as cursor:
         cursor.execute("SHOW role")
         assert cursor.fetchone()[0] == "none"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("statement", ["ROLLBACK", "RESET ROLE"])
+def test_fails_when_the_block_loses_the_masked_role(statement):
+    """An error that leaves the block can hold real data, as the message of a 404 page does, so it must not hide this"""
+    with pytest.raises(AnonymizationError, match=f"lost the role '{ROLE}'"), anonymized_data(ROLE):
+        with connection.cursor() as cursor:
+            cursor.execute(statement)
+        raise ValueError
+
+
+@pytest.mark.django_db(transaction=True)
+def test_refuses_queries_after_the_transaction_has_ended():
+    """A view that handles the error of a failed query would hide from the end of the block that the role was lost"""
+    with pytest.raises(AnonymizationError), anonymized_data(ROLE), connection.cursor() as cursor:
+        cursor.execute("COMMIT")
+        with pytest.raises(AnonymizationError, match="transaction of the masked block has ended"):
+            cursor.execute("SELECT no_such_column")
+
+
+def test_code_in_a_nested_block_can_handle_a_failed_query(email_rule):
+    with anonymized_data(ROLE):
+        with anonymized_data(ROLE), connection.cursor() as cursor, pytest.raises(DatabaseError):
+            cursor.execute("SELECT no_such_column")
+        assert is_fake_email(read())
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("around", [nullcontext, transaction.atomic])
+def test_a_handled_query_error_keeps_the_callbacks_of_the_block(around):
+    callbacks = []
+    with around(), anonymized_data(ROLE), connection.cursor() as cursor:
+        transaction.on_commit(lambda: callbacks.append("called"))
+        with pytest.raises(DatabaseError):
+            cursor.execute("SELECT no_such_column")
+    assert callbacks == ["called"]
+
+
+def test_generators_that_are_read_in_turns_stay_masked(db):
+    """The block that started first ends first, while the other one still reads"""
+
+    def roles(count):
+        with anonymized_data(ROLE):
+            for _ in range(count):
+                yield current_role()
+
+    before = current_role()
+    assert list(zip_longest(roles(1), roles(3))) == [(ROLE, ROLE), (None, ROLE), (None, ROLE)]
+    assert current_role() == before
 
 
 def test_create_masked_role_refuses_real_accounts(db):

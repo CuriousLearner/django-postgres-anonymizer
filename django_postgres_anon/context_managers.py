@@ -45,29 +45,46 @@ def anonymized_data(role_name: str | None = None, auto_create: bool = True) -> G
     Raises:
         AnonymizationError: If dynamic masking is not active, or the role is not set up for
             masking and cannot be created. The block never runs with real data in that case.
+            Also at the end of a block that lost the role, for example through a raw COMMIT.
     """
+    masked_role = role_name or get_anon_setting("DEFAULT_MASKED_ROLE")
     with transaction.atomic():
-        # Before the other databases are refused: a router can keep the log entry about a new role in one of them
-        previous_role = switch_to_role(role_name or get_anon_setting("DEFAULT_MASKED_ROLE"), auto_create=auto_create)
+        # Before real data is refused: a router can keep the log entry about a new role in another database
+        previous_role = switch_to_role(masked_role, auto_create=auto_create)
+        # On the connection, as Django keeps its savepoints: generators that are read in turns each have a block, and
+        # the block that started first can end first. The role must stay until the last one ends
+        connection.roles_to_restore = [*getattr(connection, "roles_to_restore", []), previous_role]
         try:
-            with _refuse_other_databases():
+            with _refuse_real_data():
                 yield
         finally:
-            restore_role(previous_role)
+            if not restore_role(connection.roles_to_restore.pop(), masked_role):
+                raise AnonymizationError(
+                    f"The masked block lost the role {masked_role!r}, so it can have read real data. Don't commit, "
+                    "roll back or change the role with SQL inside it, and don't let a library do so on Django's "
+                    "connection."
+                )
 
 
 @contextlib.contextmanager
-def _refuse_other_databases():
+def _refuse_real_data():
     def refuse(execute, sql, params, many, context):
-        raise AnonymizationError(
-            f"Masked data is only available on the {connection.alias!r} database; "
-            f"this query would read real data from {context['connection'].alias!r}"
-        )
+        if context["connection"].alias != connection.alias:
+            raise AnonymizationError(
+                f"Masked data is only available on the {connection.alias!r} database; "
+                f"this query would read real data from {context['connection'].alias!r}"
+            )
+        # 0 is idle. The check at the end of the block can't run after a query that failed, so it is not enough
+        if context["cursor"].connection.info.transaction_status == 0:
+            raise AnonymizationError(
+                "The transaction of the masked block has ended, and the masked role with it. This query would read "
+                "real data."
+            )
+        return execute(sql, params, many, context)
 
     with contextlib.ExitStack() as stack:
-        for other in connections.all():
-            if other.alias != connection.alias:
-                stack.enter_context(other.execute_wrapper(refuse))
+        for database in connections.all():
+            stack.enter_context(database.execute_wrapper(refuse))
         yield
 
 
