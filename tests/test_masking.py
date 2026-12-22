@@ -32,6 +32,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import include, path
 from django.views import View
 from django.views.generic import ListView
+from rest_framework.views import APIView
 
 from django_postgres_anon import get_available_presets, get_preset_path
 from django_postgres_anon.admin import MaskingRuleAdmin
@@ -40,7 +41,7 @@ from django_postgres_anon.decorators import use_anonymized_data
 from django_postgres_anon.exceptions import AnonymizationError
 from django_postgres_anon.management.commands.anon_dump import matching_tables
 from django_postgres_anon.middleware import AnonRoleMiddleware
-from django_postgres_anon.mixins import AnonymizedDataMixin
+from django_postgres_anon.mixins import AnonymizedDataMixin, MaskedGroupsMixin
 from django_postgres_anon.models import MaskedRole, MaskingLog, MaskingPreset, MaskingRule
 from django_postgres_anon.utils import (
     anon_version_error,
@@ -721,8 +722,15 @@ class MixinUsernameView(AnonymizedDataMixin, View):
         return async_to_sync(async_username_view)(request)
 
 
+class MaskedGroupsView(MaskedGroupsMixin, APIView):
+    def get(self, request):
+        return HttpResponse(read())
+
+
 urlpatterns = [
     path("sync/", lambda request: HttpResponse(read())),
+    path("api/", MaskedGroupsView.as_view()),
+    path("api/no-authentication/", MaskedGroupsView.as_view(authentication_classes=[])),
     path("async/", async_email_view),
     path("async-user/", async_username_view),
     path("decorated/", decorated_username_view),
@@ -788,6 +796,28 @@ def test_masked_users_can_sign_in_as_another_user(email_rule, settings):
     client.post("/accounts/login/", {"username": "second_user", "password": "pw"})
 
     assert client.session[SESSION_KEY] == str(second_user.pk)
+
+
+def test_middleware_refuses_a_masked_user_that_a_later_middleware_sets(email_rule, settings):
+    """The role is already chosen, so this user's first request would show real data"""
+    settings.ROOT_URLCONF = __name__
+    settings.AUTHENTICATION_BACKENDS = ["django.contrib.auth.backends.RemoteUserBackend"]
+    *others, anon = settings.MIDDLEWARE
+    remote = "django.contrib.auth.middleware.RemoteUserMiddleware"
+    user = User.objects.create_user("remote_user")
+    user.groups.add(Group.objects.create(name="qa_team"))
+
+    settings.MIDDLEWARE = [*others, anon, remote]
+    # A 404 page can show data too, and REST framework replaces a user that the view's own classes do not know
+    for url in ("/sync/", "/missing/", "/api/no-authentication/"):
+        with pytest.raises(AnonymizationError, match="List AnonRoleMiddleware after every middleware"):
+            Client().get(url, REMOTE_USER="remote_user")
+    assert Client().get("/decorated/", REMOTE_USER="remote_user").content == b"remote_user"
+    assert is_fake_email(Client().get("/api/", REMOTE_USER="remote_user").content.decode())
+    assert Client().get("/sync/", REMOTE_USER="regular_user").content.decode() == REAL_EMAIL
+
+    settings.MIDDLEWARE = [*others, remote, anon]
+    assert is_fake_email(Client().get("/sync/", REMOTE_USER="remote_user").content.decode())
 
 
 @pytest.mark.parametrize(
