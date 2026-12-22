@@ -289,9 +289,9 @@ Unreleased
   was logged out
 * ``@use_anonymized_data`` below ``@api_view``, or on a REST framework handler, says where to put it instead of
   failing with ``.accepted_renderer not set on Response``
-* Users in ``MASKED_GROUPS`` who have a session can sign in as another user, and can log out through
-  django-allauth, dj-rest-auth and django-rest-knox. The middleware masked those requests, so writing the
-  session or token failed
+* Users in ``MASKED_GROUPS`` who have a session can sign in as another user, can log out through django-allauth and its
+  API, dj-rest-auth, django-rest-knox and mozilla-django-oidc, and stay logged in when mozilla-django-oidc renews their
+  login. The middleware masked those requests, so writing the session or token failed
 * The example project's README and the docs say to put your own masking functions in a schema of your own that
   is labeled ``TRUSTED``. The README created one in the ``anon`` schema, which blocks ``DROP EXTENSION anon`` and
   so upgrading the extension. Its production settings now turn ``ENABLED`` on
