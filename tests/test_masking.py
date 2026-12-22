@@ -1039,6 +1039,92 @@ def test_validate_fix_disables_only_rules_whose_table_or_column_is_gone(email_ru
     assert MaskingLog.objects.get(operation="validate").details["fixes_applied"] == 2
 
 
+def view_warnings(*args):
+    out = StringIO()
+    call_command("anon_validate", *args, stdout=out)  # warnings fail only with --strict
+    return re.findall(r"The view (\S+) can show the masked column (\S+) unmasked", out.getvalue())
+
+
+def test_anon_validate_warns_about_views_that_show_masked_columns(email_rule):
+    """The extension masks a role's reads of tables, not what a view reads on its behalf"""
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE VIEW people_emails AS SELECT id, email FROM people")
+        cursor.execute("CREATE MATERIALIZED VIEW people_emails_copy AS SELECT id, email FROM people")
+        cursor.execute("CREATE VIEW emails_report AS SELECT email FROM people_emails")
+        cursor.execute("CREATE VIEW people_ids AS SELECT id FROM people")
+        # A view's other rules can use the masked column, but show nothing
+        cursor.execute("CREATE RULE ids AS ON UPDATE TO people_ids DO INSTEAD UPDATE people SET email = NULL")
+    with anonymized_data(ROLE), connection.cursor() as cursor:
+        cursor.execute("SELECT email FROM people_emails")
+        assert cursor.fetchone()[0] == REAL_EMAIL  # the leak the warning is about
+
+    assert view_warnings() == [
+        ("public.people_emails", "public.people.email"),
+        ("public.people_emails_copy", "public.people.email"),
+    ]
+    assert view_warnings("--table", "people") == []  # --table checks that table's rules alone
+    with pytest.raises(CommandError, match="strict mode"):
+        call_command("anon_validate", "--strict", stdout=StringIO())
+
+    # A rule for the view's own column masks it. The name in the warning is the rule's table
+    view_rules = [
+        MaskingRule.objects.create(table_name=view, column_name="email", function_expr="anon.fake_email()")
+        for view in ("public.people_emails", "public.people_emails_copy")
+    ]
+    assert apply_rules(view_rules) == (view_rules, [])
+    with anonymized_data(ROLE), connection.cursor() as cursor:
+        cursor.execute("SELECT email FROM people_emails")
+        assert is_fake_email(cursor.fetchone()[0])
+
+    # A view built on a masked view needs a rule of its own
+    assert view_warnings() == [("public.emails_report", "public.people_emails.email")]
+
+
+@pytest.mark.parametrize(
+    ("query", "columns"),
+    [
+        # The columns that can show the masked email, each of which needs a label
+        ("SELECT id, email AS contact, dob AS email FROM people", ["contact"]),
+        ("SELECT email, lower(email) AS lowered FROM people", ["email", "lowered"]),
+        ("SELECT id, to_jsonb(p) AS doc FROM people p", ["doc"]),
+        ("SELECT card AS c FROM people UNION SELECT email FROM people", ["c"]),
+        ("WITH p AS (SELECT email AS c FROM people) SELECT c FROM p", ["c"]),
+        # Computed, so PostgreSQL does not say that it shows no email
+        ("SELECT count(*) AS total FROM people WHERE email IS NOT NULL", ["total"]),
+        # These use the email without showing it
+        ("SELECT id, card FROM people WHERE email IS NOT NULL ORDER BY email", []),
+    ],
+)
+def test_view_is_listed_until_each_column_that_can_show_a_masked_one_has_a_label(email_rule, query, columns):
+    with connection.cursor() as cursor:
+        cursor.execute(f"CREATE VIEW report AS {query}")
+        for column in columns:
+            assert view_warnings() == [("public.report", "public.people.email")]
+            cursor.execute(f"SECURITY LABEL FOR anon ON COLUMN report.{column} IS 'NOT MASKED'")
+
+    assert view_warnings() == []
+
+
+def test_view_warning_tells_masks_from_other_labels(email_rule):
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE VIEW report AS SELECT dob, card FROM people")
+        cursor.execute("SECURITY LABEL FOR anon ON COLUMN people.dob IS 'NOT MASKED'")
+        assert view_warnings() == []
+
+        # A label set by hand can be in lower case
+        cursor.execute("SECURITY LABEL FOR anon ON COLUMN people.card IS 'masked with value NULL'")
+        assert view_warnings() == [("public.report", "public.people.card")]
+
+
+def test_rule_on_a_materialized_view_passes_validation(email_rule):
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE MATERIALIZED VIEW people_copy AS SELECT id, email FROM people")
+    rule = MaskingRule.objects.create(table_name="people_copy", column_name="email", function_expr="anon.fake_email()")
+    assert apply_rules([rule]) == ([rule], [])
+
+    call_command("anon_validate", "--strict", stdout=StringIO())
+
+
 def test_validate_fix_keeps_valid_schema_qualified_rules(db):
     """--fix must not disable (and so unmask) a rule whose table lives in another schema"""
     with connection.cursor() as cursor:

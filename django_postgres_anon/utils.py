@@ -56,29 +56,19 @@ def validate_anon_extension():
 
 
 def get_table_columns(table_name):
-    """Get list of columns for a table, resolving its name the same way the rule SQL does"""
+    """Get list of columns for a table or view, resolving its name the same way the rule SQL does"""
     with connection.cursor() as cursor:
+        # From the catalog: information_schema.columns leaves out materialized views, which rules can mask
         cursor.execute(
             """
-            SELECT column_name, data_type, is_nullable, column_default
-            FROM information_schema.columns
-            WHERE (table_schema, table_name) = (
-                SELECT n.nspname, c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-                WHERE c.oid = to_regclass(%s)
-            )
-            ORDER BY ordinal_position
+            SELECT attname, format_type(atttypid, NULL)
+            FROM pg_attribute
+            WHERE attrelid = to_regclass(%s) AND attnum > 0 AND NOT attisdropped
+            ORDER BY attnum
             """,
             [_table_ref(table_name)],
         )
-        return [
-            {
-                "column_name": row[0],
-                "data_type": row[1],
-                "is_nullable": row[2],
-                "column_default": row[3],
-            }
-            for row in cursor.fetchall()
-        ]
+        return [{"column_name": row[0], "data_type": row[1]} for row in cursor.fetchall()]
 
 
 def validate_function_syntax(function_expr: str) -> bool:
@@ -352,6 +342,59 @@ def uninitialized_mask_messages(rules) -> list[str]:
         for rule in rules
         if _MASKS_NEEDING_INIT.search(rule.function_expr)
     ]
+
+
+def unmasked_views() -> list[tuple[str, str]]:
+    """Views and materialized views that can show a masked column unmasked, as (view, masked column).
+
+    The extension masks a role's reads of tables, not what a view reads on its behalf, so a masked role
+    gets the real values through a view until the view's own columns carry labels. PostgreSQL stores
+    which table column each view column comes from. A view is listed while one that comes from the masked
+    column, or that is computed and so can hold its values, has no label.
+
+    shortcut: a mask set on a partition alone is not seen through a view of its parent. Follow
+    pg_inherits here if such rules turn out to be used.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute(
+            r"""
+            WITH views AS (
+                SELECT v.oid, r.oid AS rule, n.nspname || '.' || v.relname AS name, r.ev_action::text AS query,
+                       -- A whole-row reference such as to_jsonb(t) reads every column without depending on one
+                       strpos(r.ev_action::text, ':varattno 0 ') > 0 AS reads_whole_rows
+                FROM pg_rewrite r JOIN pg_class v ON v.oid = r.ev_class JOIN pg_namespace n ON n.oid = v.relnamespace
+                WHERE r.rulename = '_RETURN'  -- the view's own query, not the rules for writing to it
+            ),
+            unlabeled AS (
+                -- The view columns without a label, and the table column each one comes from: 0 when computed
+                SELECT a.attrelid AS view, origin[2]::oid AS origin_table, origin[3]::int AS origin_column
+                FROM views CROSS JOIN LATERAL regexp_matches(
+                    query,
+                    ':resno (\d+) :resname (?:\S|\\\s)+ :ressortgroupref \d+ :resorigtbl (\d+) :resorigcol (\d+) ',
+                    'g'
+                ) AS origin
+                JOIN pg_attribute a ON a.attrelid = views.oid AND a.attnum = origin[1]::int
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM pg_seclabel l
+                    WHERE l.objoid = a.attrelid AND l.objsubid = a.attnum AND l.provider = 'anon'
+                )
+            )
+            SELECT DISTINCT views.name, n.nspname || '.' || t.relname || '.' || a.attname
+            FROM views
+            JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = views.rule
+                AND d.refclassid = 'pg_class'::regclass AND d.refobjid <> views.oid
+            JOIN pg_seclabel l ON l.objoid = d.refobjid AND l.classoid = 'pg_class'::regclass
+                AND l.provider = 'anon' AND l.label ~* 'masked\s+with'
+                AND (l.objsubid = d.refobjsubid OR views.reads_whole_rows)
+            JOIN unlabeled u ON u.view = views.oid AND (
+                u.origin_table = 0 OR (u.origin_table = l.objoid AND u.origin_column IN (0, l.objsubid))
+            )
+            JOIN pg_attribute a ON a.attrelid = l.objoid AND a.attnum = l.objsubid
+            JOIN pg_class t ON t.oid = l.objoid JOIN pg_namespace n ON n.oid = t.relnamespace
+            ORDER BY 1, 2
+            """
+        )
+        return cursor.fetchall()
 
 
 def apply_rules(rules) -> tuple[list, list[str]]:

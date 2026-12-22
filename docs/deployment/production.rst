@@ -111,6 +111,9 @@ Safe Deployment Steps
 
    .. code-block:: bash
 
+      # Check that the applied rules are in place and that no view shows masked data
+      python manage.py anon_validate
+
       # Test that anonymization is working
       python manage.py shell -c "
       from django_postgres_anon.context_managers import anonymized_data

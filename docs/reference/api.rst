@@ -196,12 +196,25 @@ Checks:
 * PostgreSQL Anonymizer extension is installed, in a release the package supports
 * Each rule's table and column exist
 * Each rule's function syntax is valid (when ``VALIDATE_FUNCTIONS`` is enabled)
+* As a warning, without ``--table``: no view or materialized view can show a masked column unmasked. The
+  extension does not mask a table through a view, so masked users read real values there until the view's own
+  columns have rules
 * No enabled rule uses a mask that needs the data ``anon.init()`` loads while it has not run. Without that
   data, masks such as ``anon.fake_email()``, ``anon.pseudo_email()`` and ``anon.lorem_ipsum()`` return NULL,
   and masks such as ``anon.seeded_email()`` fail
 * Each applied rule's column still carries the rule's mask, in the rule's table and in its partitions and
   child tables. A migration that drops and recreates a column removes its mask, and a partition created
   since the rule was applied has none
+
+The view check sees the masks that are applied, so run ``anon_apply`` first. It cannot tell what a computed
+column such as ``count(*)`` holds. When every column that shows masked data has a rule and the warning stays,
+label the view's other columns:
+
+.. code-block:: sql
+
+   SECURITY LABEL FOR anon ON COLUMN my_view.total IS 'NOT MASKED';
+
+Put the statement in the migration that creates the view, because recreating a view drops its labels.
 
 anon_dump
 ~~~~~~~~~

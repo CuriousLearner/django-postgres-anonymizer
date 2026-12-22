@@ -218,7 +218,7 @@ as PgBouncer in transaction mode. Some consequences:
 - **Views are not masked through their tables.** A view or a materialized view over a masked table returns
   the real values to masked users, also when a model with ``managed = False`` reads it. Add a rule for each
   column of the view that shows masked data, with the view's name as the rule's table. A view built on
-  another view needs its own rules too.
+  another view needs its own rules too. ``anon_validate`` lists the views that need rules.
 - **The middleware only sees users set by AuthenticationMiddleware.** Users authenticated later inside
   the view, such as with Django REST framework token or JWT authentication, are not masked by the
   middleware.
