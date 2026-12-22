@@ -20,7 +20,8 @@ pandoc README.md -f markdown -t rst -o docs/index.rst
 
 # Fix mermaid code blocks for Sphinx
 # Pandoc converts ```mermaid to .. code:: mermaid, but we need .. mermaid::
-sed -i '' 's/\.\. code:: mermaid/.. mermaid::/g' docs/index.rst
+sed -i.bak 's/\.\. code:: mermaid/.. mermaid::/g' docs/index.rst
+rm docs/index.rst.bak
 
 # Append toctree to docs/index.rst
 cat >> docs/index.rst << 'EOF'

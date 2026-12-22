@@ -127,7 +127,9 @@ class TestAnonStatusCommand:
         """Command displays extension and rule status"""
         # Create test rules
         baker.make(MaskingRule, table_name="auth_user", column_name="email", enabled=True, applied_at=None)
-        baker.make(MaskingRule, table_name="auth_user", column_name="first_name", enabled=True, applied_at="2023-01-01")
+        baker.make(
+            MaskingRule, table_name="auth_user", column_name="first_name", enabled=True, applied_at="2023-01-01T00:00Z"
+        )
         baker.make(MaskingRule, enabled=False)
 
         out = StringIO()

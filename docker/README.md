@@ -54,7 +54,7 @@ make docker-clean
 
 ## Files
 
-- `Dockerfile` - Multi-stage build for different environments
+- `Dockerfile` - Image of the `test`, `lint`, `shell` and `example` services
 - `docker-compose.yml` - Service definitions and configuration
 
 ## Usage Examples
@@ -82,5 +82,5 @@ docker-compose -f docker/docker-compose.yml exec db psql -U postgres test_anon_d
 - The Docker setup uses the official PostgreSQL Anonymizer image from GitLab
 - This provides PostgreSQL with the `anon` extension pre-installed
 - The extension is the core functionality that this Django package wraps
-- Volumes are used to persist database data and test reports
+- A volume keeps the database between runs
 - The setup is optimized for development and testing, not production use

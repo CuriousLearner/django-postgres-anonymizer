@@ -1,7 +1,7 @@
 # Simplified Dockerfile for django-postgres-anon testing and development
 
 # Base Python image
-FROM python:3.13-slim AS base
+FROM python:3.13-slim
 
 # Set environment variables
 ENV PYTHONUNBUFFERED=1
@@ -25,9 +25,6 @@ COPY MANIFEST.in .
 
 RUN pip install --no-cache-dir --upgrade pip
 
-# Development/Test image
-FROM base AS development
-
 # Copy application code
 COPY django_postgres_anon/ ./django_postgres_anon/
 COPY tests/ ./tests/
@@ -36,23 +33,5 @@ COPY example_project/ ./example_project/
 # Install the package with test and development dependencies
 RUN pip install --no-cache-dir -e ".[dev]" ipython
 
-# Create directories for reports
-RUN mkdir -p /app/reports
-
 # Default command
 CMD ["pytest", "tests/", "-v"]
-
-# Production image (minimal)
-FROM base AS production
-
-# Copy only necessary files
-COPY django_postgres_anon/ ./django_postgres_anon/
-
-# Install package
-RUN pip install .
-
-# Non-root user for security
-RUN useradd --create-home --shell /bin/bash app
-USER app
-
-CMD ["python", "-c", "import django_postgres_anon; print(f'Django PostgreSQL Anonymizer v{django_postgres_anon.__version__}')"]
