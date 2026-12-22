@@ -1892,7 +1892,7 @@ def test_anon_load_yaml_is_all_or_nothing(tmp_path):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_anon_dump_leaves_out_sessions_password_hashes_and_logs(tmp_path):
+def test_anon_dump_leaves_out_logins_logs_and_large_objects(tmp_path):
     if not shutil.which("pg_dump"):
         pytest.skip("pg_dump is not installed")
     call_command("anon_load_yaml", "django_auth", stdout=StringIO())
@@ -1915,6 +1915,9 @@ def test_anon_dump_leaves_out_sessions_password_hashes_and_logs(tmp_path):
         cursor.execute("CREATE SCHEMA tenant")
         for table in login_tables:
             cursor.execute(f"CREATE TABLE tenant.{table} AS SELECT 'live_login' AS token")
+        # The extension cannot mask it. The masked role may read it from PostgreSQL 19 on, and before that the dump failed
+        cursor.execute("SELECT lo_from_bytea(0, 'uploaded file')")
+        large_object = cursor.fetchone()[0]
     output = tmp_path / "dump.sql"
 
     try:
@@ -1923,6 +1926,7 @@ def test_anon_dump_leaves_out_sessions_password_hashes_and_logs(tmp_path):
         call_command("anon_drop", "--table", "auth_user", stdout=StringIO())
         with connection.cursor() as cursor:
             cursor.execute("DROP SCHEMA tenant CASCADE")
+            cursor.execute("SELECT lo_unlink(%s)", [large_object])
 
     dump = output.read_text()
     assert "COPY public.auth_user" in dump
@@ -1935,3 +1939,4 @@ def test_anon_dump_leaves_out_sessions_password_hashes_and_logs(tmp_path):
     assert REAL_EMAIL not in dump
     assert "CREATE TABLE public.django_postgres_anon_maskinglog" in dump
     assert "staff_member_in_the_log" not in dump
+    assert b"uploaded file".hex() not in dump

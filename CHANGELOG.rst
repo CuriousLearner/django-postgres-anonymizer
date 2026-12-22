@@ -53,8 +53,8 @@ Unreleased
   server, never through a connection pooler. It stops with an error behind PgBouncer, but it cannot recognize
   every pooler
 * Check or delete the dumps that an earlier release made. They can hold real data when Django connected through a
-  pooler in transaction mode, when dynamic masking is on only in Django's ``OPTIONS``, or when the command ran in
-  an open transaction, for example with ``AUTOCOMMIT: False``
+  pooler in transaction mode, when dynamic masking is on only in Django's ``OPTIONS``, when the command ran in an
+  open transaction, for example with ``AUTOCOMMIT: False``, or when the masked role can read large objects
 * Those dumps also hold live logins when the project uses ``rest_framework.authtoken``, ``allauth.usersessions``,
   django-oauth-toolkit or the token blacklist of simplejwt, or has a ``django_session`` table outside the default
   ``search_path``, for example in a schema for each tenant. Revoke them if somebody else had the dump. Tokens of
@@ -118,6 +118,9 @@ Unreleased
   keys that django-allauth stores. They are live logins on the source database
 * ``anon_dump`` stops in a transaction that has not committed its masks. ``pg_dump`` does not see such masks and
   wrote real data
+* ``anon_dump`` leaves out large objects, which the extension cannot mask. The dump failed on them with
+  ``permission denied for large object``, or held their real contents if the masked role can read them, as it
+  always can from PostgreSQL 19 on
 * ``MaskingLog`` records when a masked role gets its read access to every table, every run of ``anon_init``,
   which switches dynamic masking on, and a dump that stops because a rule cannot be applied. It no longer
   records ``anon_drop --dry-run``, which looked like a real removal, or a failed ``anon_load_yaml --dry-run``
