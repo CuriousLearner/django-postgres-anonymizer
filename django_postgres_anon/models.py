@@ -1,7 +1,7 @@
 import logging
 
 from django.core.exceptions import ValidationError
-from django.db import DatabaseError, connection, models, transaction
+from django.db import DatabaseError, connection, models, router, transaction
 from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
 from django.utils import timezone
@@ -21,6 +21,14 @@ from django_postgres_anon.utils import (
 )
 
 
+class MaskingRuleQuerySet(models.QuerySet):
+    """Reads rules from the database they are written to: a replica can be behind, and misses open transactions"""
+
+    @property
+    def db(self):
+        return self._db or router.db_for_write(self.model, **self._hints)
+
+
 class MaskingRule(models.Model):
     """Store masking rules for database columns"""
 
@@ -37,6 +45,8 @@ class MaskingRule(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     applied_at = models.DateTimeField(null=True, blank=True, help_text="When rule was last applied")
+
+    objects = MaskingRuleQuerySet.as_manager()
 
     class Meta:
         unique_together = ("table_name", "column_name")
@@ -135,10 +145,12 @@ logger = logging.getLogger(__name__)
 
 
 @receiver(pre_save, sender=MaskingRule)
-def track_rule_changes(sender, instance, **kwargs):
+def track_rule_changes(sender, instance, update_fields=None, **kwargs):
     """Remember whether the rule was enabled, and clear applied_at if its target or function changes"""
     old = MaskingRule.objects.filter(pk=instance.pk).first() if instance.pk else None
     instance._was_enabled = old is not None and old.enabled
+    if old and not update_fields:
+        instance.applied_at = old.applied_at  # the rule can have been applied or disabled since it was read
     # The database keeps the old label until the rule is applied again
     label_fields = ("table_name", "column_name", "function_expr")
     if old and any(getattr(old, field) != getattr(instance, field) for field in label_fields):
@@ -146,21 +158,18 @@ def track_rule_changes(sender, instance, **kwargs):
 
 
 @receiver(post_save, sender=MaskingRule)
-def handle_rule_disabled(sender, instance, created, **kwargs):
+def handle_rule_disabled(sender, instance, **kwargs):
     """Remove the security label of a rule that has just been disabled. Enabling a rule only stages it"""
-    # A new row for a rule that is enabled here is a copy of it in another database
-    if created or instance.enabled or not instance._was_enabled:
-        return
-    if instance.applied_at:
-        MaskingRule.objects.filter(pk=instance.pk).update(applied_at=None)
-    _remove_mask(instance, "rule_disabled")
+    # Ask the database: the object can be an older copy that saves other fields, or be saved in another database
+    if instance._was_enabled and MaskingRule.objects.filter(pk=instance.pk, enabled=False).update(applied_at=None):
+        _remove_mask(instance, "rule_disabled")
 
 
 @receiver(post_delete, sender=MaskingRule)
-def handle_rule_deleted(sender, instance, **kwargs):
+def handle_rule_deleted(sender, instance, using, **kwargs):
     """Remove the security label of a deleted rule, as disabling it does"""
-    # A disabled rule's label was removed when it was disabled
-    if instance.enabled:
+    # A disabled rule's label was removed when it was disabled, and a copy in another database has none
+    if instance.enabled and using == router.db_for_write(MaskingRule):
         _remove_mask(instance, "rule_deleted")
 
 
@@ -197,10 +206,9 @@ def _relabel(cursor, unlabeled, removed_rule) -> list[str]:
 
     Returns those rules as text. ``unlabeled`` holds quoted table references, as label_targets() returns.
     """
-    applied = MaskingRule.objects.filter(enabled=True, column_name=removed_rule.column_name).exclude(applied_at=None)
     others = {
         _table_ref(other.table_name): other
-        for other in applied.exclude(pk=removed_rule.pk)
+        for other in MaskingRule.objects.filter(enabled=True, column_name=removed_rule.column_name)
         if _is_local_name(other.table_name)
     }
     if not others:
@@ -220,6 +228,8 @@ def _relabel(cursor, unlabeled, removed_rule) -> list[str]:
     covered_by = []
     for (name,) in cursor.fetchall():
         other = others[name]
+        if not (other.applied_at or any(column_labels(other.table_name, other.column_name))):
+            continue  # never applied. An edited rule counts as not applied too, but its old label is still there
         cursor.execute(
             """
             SELECT lost FROM unnest(%s::text[]) AS lost

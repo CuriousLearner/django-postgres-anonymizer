@@ -178,6 +178,12 @@ Unreleased
 * The admin shows an error when the database refuses to remove the mask of a rule that is disabled or deleted,
   for example because the application's database user does not own the table. The disable action said that the
   mask was removed, and the other pages said nothing
+* The mask of an enabled rule stays when an older copy of the rule saves other fields with ``update_fields``, or
+  when a copy of it is saved in another database. These removed the mask, and masked users read real data
+* The commands and the admin read rules from the database they are written to, also when a router sends reads to a
+  replica. A replica can be behind, so ``anon_apply`` and ``anon_dump`` could miss a rule that was just saved
+* Saving a rule that was read earlier does not overwrite when it was last applied. A rule that was disabled and
+  enabled again showed as applied, although its mask was gone
 * ``anon_dump`` leaves out the rows of the ``MaskingLog`` table, which hold staff usernames and server
   paths, and ``anon_load_yaml`` stores the name of the file it loaded in the preset's description, not its path
 * ``anon_validate`` fails, ``anon_dump`` refuses to run, and ``anon_apply`` and the admin's apply action warn
