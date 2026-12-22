@@ -160,7 +160,8 @@ Unreleased
 * CI builds the wheel, installs it alone and runs ``migrate``, ``makemigrations --check`` and the commands
   from it, so a wheel without its commands, migrations or presets, or a model change without a migration,
   fails the build. The test suite also runs masked queries as a database user that is not a superuser, and
-  covers ``anon_validate --fix``. One CI job runs on a 3.3 release of the extension
+  covers ``anon_validate --fix``. One CI job runs on a 3.3 release of the extension. A stuck job stops after 15
+  minutes instead of six hours
 
 **Removed**
 
