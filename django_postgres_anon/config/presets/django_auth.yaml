@@ -23,6 +23,6 @@
 
 - table: auth_user
   column: username
-  function: anon.dummy_username()
+  function: anon.random_string(20)
   enabled: false
   notes: "Disabled by default - may break login"

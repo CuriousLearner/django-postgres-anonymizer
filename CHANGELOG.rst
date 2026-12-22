@@ -57,12 +57,16 @@ Unreleased
 * ``anon_validate`` switches to the ``DEFAULT_MASKED_ROLE`` to read each table that has an enabled rule, and
   fails when it cannot. Run it as the database user your application connects with, so that it finds what your
   masked users would run into
-* Rules loaded from a preset by an earlier release keep their slower functions. To replace
-  ``anon.lorem_ipsum()``, by far the slowest, run
-  ``MaskingRule.objects.filter(function_expr="anon.lorem_ipsum()").update(function_expr="anon.dummy_words('[4,9)')")``
-  in ``manage.py shell``, then ``python manage.py anon_apply``. Do not load the preset again with
-  ``--overwrite`` for this: it also disables the rules that are off in the preset, such as the one for
-  ``auth_user.username``, and that unmasks their columns
+* Rules loaded from a preset by an earlier release keep their functions. Replace these two in ``manage.py shell``,
+  and then run ``python manage.py anon_apply``:
+
+  * ``anon.lorem_ipsum()``, by far the slowest:
+    ``MaskingRule.objects.filter(function_expr="anon.lorem_ipsum()").update(function_expr="anon.dummy_words('[4,9)')")``
+  * ``anon.dummy_username()``, when its rule is on. It repeats names, so a dump with a unique column fails to restore:
+    ``MaskingRule.objects.filter(function_expr="anon.dummy_username()").update(function_expr="anon.random_string(20)")``
+
+  Do not load the preset again with ``--overwrite`` for this. It also disables the rules that are off in the preset,
+  such as the one for ``auth_user.username``, and that unmasks their columns
 * Run ``python manage.py check`` after upgrading. The new system checks stop ``migrate``, ``runserver``, ``test``
   and the ``anon_*`` commands for settings that passed before: an unknown key in ``POSTGRES_ANON`` such as a leftover
   ``ANONYMIZED_DATA_ROLE``, a value of the wrong type such as ``None`` or ``1``, and ``ENABLED`` with an empty
@@ -73,6 +77,9 @@ Unreleased
   caller is masked too. Mask the view that uses the queryset instead, or return ``list(queryset.values())``
 * Run ``python manage.py anon_apply`` after upgrading. Rules applied by an earlier release labeled only their
   own table, so partitions and child tables stay unmasked until the rules are applied again
+* Deleting a rule unmasks its column now, so a script that deletes the rules and loads them again shows masked users
+  the real values until it has run ``anon_apply``. Load them with ``anon_load_yaml --overwrite`` instead, which keeps
+  the masks, and then run ``anon_apply``
 * ``anon_dump`` needs ``psql`` as well as ``pg_dump``. Run it with the ``HOST`` and ``PORT`` of the database
   server, never through a connection pooler. It stops with an error behind PgBouncer, but it cannot recognize
   every pooler
@@ -81,6 +88,7 @@ Unreleased
   The command stops at the others, because no table matches them
 * Check or delete the dumps that an earlier release made. They can hold real data when
 
+  * a rule is on a table that has partitions or child tables, because only the parent was masked
   * Django connected through a pooler in transaction mode
   * dynamic masking is on only in Django's ``OPTIONS``
   * the command ran in an open transaction, for example with ``AUTOCOMMIT: False``
@@ -165,6 +173,9 @@ Unreleased
   of a wrong password. They said that the extension is not installed
 * ``anon_status`` shows whether dynamic masking is on. When the server does not load the ``anon`` library, it stopped
   with ``unrecognized configuration parameter``
+* The ``django_auth`` and ``social_media`` presets mask the column ``username`` with ``anon.random_string(20)``. The
+  column is unique, and ``anon.dummy_username()`` repeats its values, so with the rule on, a dump with 1,000 users
+  could rarely be restored. The reference says how to restore a dump and how to dump tables with row-level security
 * ``AnonymizedDataMixin`` masks everything that a view reads. What ``setup()``, the view's own ``dispatch()`` or a
   mixin listed before it read was real data
 * A masked request or ``anonymized_data()`` block fails when it loses the masked role on the way. A raw ``COMMIT``
