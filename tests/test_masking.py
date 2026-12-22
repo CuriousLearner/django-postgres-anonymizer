@@ -16,7 +16,7 @@ import yaml
 from asgiref.sync import async_to_sync, sync_to_async
 from django.contrib import admin, messages
 from django.contrib.admin.models import ADDITION, LogEntry
-from django.contrib.auth import SESSION_KEY
+from django.contrib.auth import SESSION_KEY, logout
 from django.contrib.auth.models import AnonymousUser, Group, User
 from django.contrib.auth.views import LogoutView
 from django.contrib.sessions.models import Session
@@ -732,6 +732,11 @@ class MaskedGroupsView(MaskedGroupsMixin, APIView):
         return HttpResponse(read())
 
 
+def sign_out_view(request):
+    logout(request)
+    return HttpResponse()
+
+
 urlpatterns = [
     path("sync/", lambda request: HttpResponse(read())),
     path("api/", MaskedGroupsView.as_view()),
@@ -743,6 +748,10 @@ urlpatterns = [
     path("accounts/", include("django.contrib.auth.urls")),
     path("allauth/login/", lambda request: HttpResponse(read()), name="account_login"),
     path("allauth/logout/", LogoutView.as_view(), name="account_logout"),
+    path("allauth/", include(([path("session/", sign_out_view, name="current_session")], "account"))),
+    path("lesson/", lambda request: HttpResponse(read()), name="current_session"),
+    path("oidc/logout/", sign_out_view, name="oidc_logout"),
+    path("oidc/callback/", sign_out_view, name="oidc_authentication_callback"),
     path("admin/", admin.site.urls),
 ]
 
@@ -761,7 +770,7 @@ def test_requests_through_django_handlers_are_masked(settings):
     try:
         bodies = [wsgi.get(url).content for url in ("/sync/", "/async/")]
         bodies += [async_to_sync(asgi.get)(url).content for url in ("/sync/", "/async/")]
-        bodies.append(wsgi.post("/sync/").content)  # only signing in and out is not masked
+        bodies += [wsgi.post(url).content for url in ("/sync/", "/lesson/")]  # only signing in and out is not masked
     finally:
         with connection.cursor() as cursor:
             cursor.execute("DROP TABLE people")
@@ -807,12 +816,20 @@ def test_cursor_of_a_failed_page_is_not_closed_during_a_query(db, settings, grou
 
 
 @pytest.mark.parametrize(
-    "url, is_staff", [("/accounts/logout/", False), ("/admin/logout/", True), ("/allauth/logout/", False)]
+    "method, url",
+    [
+        ("POST", "/accounts/logout/"),
+        ("POST", "/admin/logout/"),
+        ("POST", "/allauth/logout/"),
+        ("DELETE", "/allauth/session/"),
+        ("POST", "/oidc/logout/"),
+        ("GET", "/oidc/callback/"),  # after a failed renewal of the login
+    ],
 )
-def test_masked_users_can_log_out(email_rule, settings, url, is_staff):
+def test_masked_users_can_log_out(email_rule, settings, method, url):
     """Logging out deletes the session row, which the masked role cannot do"""
     settings.ROOT_URLCONF = __name__
-    user = User.objects.create_user("logout_user", is_staff=is_staff)
+    user = User.objects.create_user("logout_user", is_staff=True)
     user.groups.add(Group.objects.create(name="qa_team"))
     client = Client()
     client.force_login(user)
@@ -820,15 +837,18 @@ def test_masked_users_can_log_out(email_rule, settings, url, is_staff):
     assert session_row.exists()
 
     assert is_fake_email(client.get("/sync/").content.decode())
-    assert client.post(url).status_code == 200
+    assert client.generic(method, url).status_code == 200
     assert not session_row.exists()
 
 
-def test_logging_out_is_not_masked_with_the_urlconf_of_a_host(masked_request):
+@pytest.mark.parametrize(
+    "url, masked", [("/accounts/logout/", False), ("/oidc/logout/", False), ("/allauth/session/", True)]
+)
+def test_a_get_to_a_logout_url_with_the_urlconf_of_a_host(masked_request, url, masked):
     """As django-hosts and django-subdomains set it for each request"""
-    masked_request.path_info, masked_request.urlconf = "/accounts/logout/", __name__
+    masked_request.path_info, masked_request.urlconf = url, __name__
 
-    assert not should_mask(masked_request)
+    assert should_mask(masked_request) == masked
 
 
 def test_masked_users_can_sign_in_as_another_user(email_rule, settings):

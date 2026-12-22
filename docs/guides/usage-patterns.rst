@@ -68,12 +68,28 @@ The order in ``MIDDLEWARE`` matters. List ``AnonRoleMiddleware``
 
 Masked roles can't write, so views that save data fail for users in ``MASKED_GROUPS``. Logging in and out
 still works. The middleware doesn't mask a URL named ``logout``, or a ``POST`` to one named ``login``. Django
-and its admin use these names, and the middleware also knows the ones of django-allauth, dj-rest-auth and
-django-rest-knox. If you write such a view yourself, give its URL one of the two names. A login page that comes
-back after a wrong password is not masked either, so keep customer data out of the template it extends.
+and its admin use these names, and the middleware also knows the ones of django-allauth, dj-rest-auth,
+django-rest-knox and mozilla-django-oidc. If you write such a view yourself, give its URL one of the two names. Pages at
+these URLs are not masked either, such as a login page after a wrong password or a failure page of your own, so keep
+customer data out of the templates they extend.
 
-With django-allauth and dj-rest-auth, masked users can log out only with a ``POST``. Leave ``ACCOUNT_LOGOUT_ON_GET``
-off, which both read. If a masked user logs out through a link there, the page fails and they stay logged in.
+For another package, list the URL that signs users in or out once more. Name it ``login`` when it takes a ``POST``, so
+that a ``GET`` stays masked, and ``logout`` otherwise. Put the line above your own login and logout URLs, at the top of
+the root URLconf, or first inside ``i18n_patterns()`` when the package is in there. With django-hijack, a superuser who
+looks at the site as a masked user can go back only with this line:
+
+.. code-block:: python
+
+   from hijack.views import ReleaseUserView
+
+   urlpatterns = [
+       path('hijack/release/', ReleaseUserView.as_view(), name='login'),
+       path('hijack/', include('hijack.urls')),
+       # ...
+   ]
+
+With django-allauth and dj-rest-auth, masked users cannot log out with a ``GET``. Leave ``ACCOUNT_LOGOUT_ON_GET`` off,
+which both read. If a masked user logs out through a link there, the page fails and they stay logged in.
 
 **Example:**
 

@@ -15,8 +15,8 @@ logger = logging.getLogger(__name__)
 # like the builds from before the fix, so the first release that cannot be one of those is required
 MIN_ANON_VERSION = (3, 3, 1)
 
-# A POST to these URLs signs a user in or out. That writes a session or a token, which the masked role can't
-# do. The names are those of Django, its admin, REST framework, django-allauth, dj-rest-auth and django-rest-knox
+# A POST to these URLs signs a user in or out. That writes a session or a token, which the masked role can't do.
+# The names are those of Django, its admin, REST framework, django-allauth, dj-rest-auth and django-rest-knox
 SIGN_IN_AND_OUT_URL_NAMES = {
     "login",
     "account_login",
@@ -80,8 +80,11 @@ def should_mask(request) -> bool:
         match = request.resolver_match or resolve(request.path_info, getattr(request, "urlconf", None))
     except Resolver404:
         return True
-    if match.url_name == "logout":
-        return False  # whatever the method, since a project's own logout view can be a link
+    # Whatever the method: a project's own logout view can be a link, and a login server sends the user back with a GET
+    if match.url_name in ("logout", "oidc_logout", "oidc_authentication_callback"):
+        return False
+    if match.view_name.endswith("account:current_session"):
+        return request.method != "DELETE"  # the API of django-allauth, where a GET returns data
     # Opening a login page writes nothing, and the page can show data to a user who is already logged in
     return request.method != "POST" or match.url_name not in SIGN_IN_AND_OUT_URL_NAMES
 
