@@ -11,6 +11,18 @@ from django_postgres_anon.models import MaskingPreset, MaskingRule
 from django_postgres_anon.utils import create_operation_log, validate_function_syntax
 
 
+class RulesLoader(yaml.SafeLoader):
+    """Refuses a rule with the same key twice. YAML keeps the last one, so a forgotten dash would drop a rule"""
+
+    def construct_mapping(self, node, deep=False):
+        keys = [key.value for key, _value in node.value]
+        if len(keys) > len(set(keys)):
+            raise yaml.constructor.ConstructorError(
+                None, None, "The same key twice in one rule. Is a dash missing before the next rule?", node.start_mark
+            )
+        return super().construct_mapping(node, deep)
+
+
 class Command(BaseCommand):
     help = "Load anonymization rules from YAML presets"
 
@@ -35,11 +47,10 @@ class Command(BaseCommand):
             metadata, rules_data = self._read_yaml(file_path)
             rules_data = self._validate_rules(rules_data)
             rules_to_disable = self._rules_to_disable(rules_data) if options["disable_existing"] else []
-            created, updated = self._rules_to_save(rules_data, options["overwrite"])
-            rules = created + updated
 
             if options["dry_run"]:
-                self._print_dry_run(rules, rules_to_disable)
+                created, updated = self._rules_to_save(rules_data, options["overwrite"])
+                self._print_dry_run(created + updated, rules_to_disable)
                 return
 
             # One transaction, so a failed load cannot leave rules disabled and their columns unmasked
@@ -51,6 +62,9 @@ class Command(BaseCommand):
                     self.stdout.write(f"🔄 Disabled {len(rules_to_disable)} existing rules")
 
                 preset = self._get_preset(options["preset_name"], metadata, file_path)
+                # After the preset: its unique name makes a second load of the same file wait for the first one
+                created, updated = self._rules_to_save(rules_data, options["overwrite"])
+                rules = created + updated
                 for rule in rules:
                     rule.save()
                     preset.rules.add(rule)
@@ -86,7 +100,7 @@ class Command(BaseCommand):
         """Return the preset's name and description, when the file has them, and its list of rules"""
         with open(file_path, encoding="utf-8") as f:
             try:
-                data = yaml.safe_load(f)
+                data = RulesLoader(f).get_single_data()
             except yaml.YAMLError as e:
                 raise CommandError(f"Invalid YAML syntax: {e}")
 
@@ -105,18 +119,19 @@ class Command(BaseCommand):
                 errors.append(f"Rule {number}: Not a rule: {data!r}")
                 continue
             rule = {
-                # YAML reads a name such as 2024 as a number
-                "table_name": str(data.get("table_name") or data.get("table") or ""),
-                "column_name": str(data.get("column_name") or data.get("column") or ""),
+                "table_name": data.get("table_name") or data.get("table"),
+                "column_name": data.get("column_name") or data.get("column"),
                 "function_expr": data.get("function_expr") or data.get("function"),
                 "enabled": MaskingRule._meta.get_field("enabled").to_python(data.get("enabled", True)),
                 "notes": data.get("notes") or "",
             }
             function_expr = rule["function_expr"]
-            if not (rule["table_name"] and rule["column_name"] and function_expr):
+            names = (rule["table_name"], rule["column_name"])
+            if not (all(name and isinstance(name, str) for name in names) and function_expr):
                 errors.append(
                     f"Rule {number}: Missing required fields "
-                    "(table/table_name, column/column_name, function/function_expr)"
+                    "(table/table_name, column/column_name, function/function_expr). "
+                    "A name that YAML does not read as text, such as 2024 or no, needs quotes"
                 )
             elif get_anon_setting("VALIDATE_FUNCTIONS") and not validate_function_syntax(str(function_expr)):
                 errors.append(f"Rule {number}: Invalid function syntax: {function_expr}")
@@ -177,4 +192,5 @@ class Command(BaseCommand):
             status = "✅" if rule.enabled else "⏸️"
             self.stdout.write(f"  {status} {rule} -> {rule.function_expr}")
         if rules_to_disable:
-            self.stdout.write(f"\nWould disable {len(rules_to_disable)} existing rules")
+            names = ", ".join(map(str, rules_to_disable))
+            self.stdout.write(f"\nWould disable {len(rules_to_disable)} existing rules: {names}")

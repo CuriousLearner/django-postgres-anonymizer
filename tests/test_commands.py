@@ -8,6 +8,7 @@ from django.contrib.auth.models import Group, User
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
+from django.db.models.signals import post_save
 from model_bakery import baker
 
 from django_postgres_anon.models import MaskedRole, MaskingLog, MaskingPreset, MaskingRule
@@ -329,6 +330,10 @@ def test_anon_load_yaml_preset_name(tmp_path, monkeypatch):
         ("- auth_user.email", "Rule 1: Not a rule: 'auth_user.email'"),
         ("- {table: auth_user, column: email}", "Rule 1: Missing required fields"),
         ("- {table: '', column: email, function: anon.fake_email()}", "Rule 1: Missing required fields"),
+        ("- {table: 2024, column: email, function: anon.fake_email()}", "such as 2024 or no, needs quotes"),
+        ("- {table: auth_user, column: 2024, function: anon.fake_email()}", "such as 2024 or no, needs quotes"),
+        ("- {table: auth_user, column: [email, password], function: anon.fake_email()}", "needs quotes"),
+        ("- table: auth_user\n  column: email\n\n  table: auth_user\n  column: password", "Is a dash missing"),
         ("- {table: auth_user, column: email, function: 5}", "Rule 1: Invalid function syntax: 5"),
         ("- {table: auth_user, column: email, function: anon.fake_email(), enabled: maybe}", "“maybe” value must be"),
     ],
@@ -713,15 +718,30 @@ def test_anon_dump_logs_pg_dump_failure(tmp_path):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("column", ["email", 2024])  # YAML reads the name 2024 as a number
-def test_anon_load_yaml_disable_existing_keeps_columns_being_loaded(tmp_path, column):
+def test_anon_load_yaml_disable_existing_keeps_columns_being_loaded(tmp_path):
     """--disable-existing must not disable a rule that the file is loading for the same column"""
-    baker.make(MaskingRule, table_name="auth_user", column_name=str(column), function_expr="anon.fake_email()")
-    yaml_file = write_yaml(tmp_path / "rules.yaml", [{**EMAIL, "column": column}])
+    email = MaskingRule.objects.create(table_name="auth_user", column_name="email", function_expr="anon.fake_email()")
 
-    call_command_with_output("anon_load_yaml", yaml_file, "--disable-existing")
+    call_command_with_output("anon_load_yaml", write_yaml(tmp_path / "rules.yaml", [EMAIL]), "--disable-existing")
 
-    assert MaskingRule.objects.get().enabled
+    email.refresh_from_db()
+    assert email.enabled
+
+
+@pytest.mark.django_db
+def test_anon_load_yaml_skips_what_another_load_of_the_file_has_just_saved(tmp_path):
+    """The second of two loads waits for the unique name of the preset until the first one has saved its rules"""
+
+    def first_load(**kwargs):
+        baker.make(MaskingRule, table_name="auth_user", column_name="email", function_expr="anon.fake_email()")
+
+    post_save.connect(first_load, sender=MaskingPreset)
+    try:
+        output = call_command_with_output("anon_load_yaml", write_yaml(tmp_path / "rules.yaml", [EMAIL]))
+    finally:
+        post_save.disconnect(first_load, sender=MaskingPreset)
+
+    assert "Skipped 1 existing rules" in output
 
 
 @pytest.mark.django_db
@@ -761,7 +781,7 @@ def test_anon_load_yaml_dry_run_counts_the_rules_disable_existing_disables(tmp_p
     dry_run = call_command_with_output("anon_load_yaml", yaml_file, "--disable-existing", "--dry-run")
     real_run = call_command_with_output("anon_load_yaml", yaml_file, "--disable-existing")
 
-    assert "Would disable 1 existing rules" in dry_run
+    assert "Would disable 1 existing rules: auth_user.first_name" in dry_run
     assert "Disabled 1 existing rules" in real_run
 
 

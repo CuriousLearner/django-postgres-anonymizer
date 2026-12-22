@@ -136,8 +136,9 @@ Unreleased
 
 **Fixed**
 
-* ``anon_load_yaml --disable-existing`` no longer disables the rule of a column in the file when the column's name is a
-  number, such as ``2024``. Masked users then saw the real values
+* ``anon_load_yaml`` refuses a name that YAML does not read as text, such as ``2024`` or ``no``, until it has quotes.
+  ``--disable-existing`` disabled the rule of such a column, and masked users then saw the real values. The command also
+  refuses the same key twice in one rule. After a forgotten dash, YAML silently drops the rule before it
 * ``anon_load_yaml --dry-run`` lists only the rules that the command would load. It also listed those that exist
   already, which the command skips without ``--overwrite``
 * ``anon_load_yaml`` loads a preset next to a folder with the same name, and a file with an empty ``notes:`` key. Both

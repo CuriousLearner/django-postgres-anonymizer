@@ -325,14 +325,16 @@ Options:
 * ``preset`` - Preset name or path to YAML file
 * ``--preset-name`` - Name for the created preset
 * ``--overwrite`` - Replace existing rules. Without it they stay as they are
-* ``--disable-existing`` - Disable existing rules for same tables
+* ``--disable-existing`` - Disable the other rules for the same tables. Masked users see the real values of those
+  columns at once
 * ``--dry-run`` - Preview what would be loaded
 
 Built-in presets: ``django_auth``, ``ecommerce``, ``healthcare``, ``finance``, ``social_media``, ``education``
 
-Only ``django_auth`` has the table names of a Django project. The others use names such as ``customers``. In Django, the
-table of a ``Customer`` model in the app ``shop`` is ``shop_customer``. Copy the rules that you need into a file of your
-own and change the names. The command prints the path of a preset's file, also with ``--dry-run``.
+Only ``django_auth`` has the table names of a Django project, one that uses Django's own user model. The others use names
+such as ``customers``. In Django, the table of a ``Customer`` model in the app ``shop`` is ``shop_customer``. Copy the
+rules that you need into a file of your own and change the names. The command prints the path of a preset's file, also
+with ``--dry-run``.
 
 .. code-block:: yaml
 
@@ -343,7 +345,7 @@ own and change the names. The command prints the path of a preset's file, also w
    - table: shop_customer
      column: card_number
      function: anon.partial({col}, 0, 'XXXX-XXXX-XXXX-', 4)
-     enabled: false  # optional, true by default
+     enabled: true  # optional, and true by default
      notes: Shows the last four digits  # optional
 
 Load the file by its path, as in ``anon_load_yaml rules.yaml``. ``anon_validate`` then names the tables and columns that
