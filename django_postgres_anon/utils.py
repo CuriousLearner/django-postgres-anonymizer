@@ -57,7 +57,8 @@ def anon_version_error(extversion: str | None) -> str | None:
     return (
         f"PostgreSQL Anonymizer {required} or newer is required, and this database has {extversion}. Earlier "
         "releases return real data to masked roles in some queries. Upgrade the extension on the database "
-        "server, then run `DROP EXTENSION anon` and `python manage.py anon_init` in this database as a superuser."
+        "server and restart PostgreSQL. Then run `DROP EXTENSION anon` and `python manage.py anon_init` in this "
+        "database as a superuser."
     )
 
 

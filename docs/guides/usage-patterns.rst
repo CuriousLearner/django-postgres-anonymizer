@@ -302,7 +302,8 @@ Queries outside the block
   ``@use_anonymized_data`` raises an ``AnonymizationError`` when a
   function returns a queryset, for example a decorated ``get_queryset()``. Mask the view that uses it instead, or
   return ``list(queryset.values())``. Template and streaming responses returned by views using the decorator, the
-  mixin or the middleware are rendered and streamed as the masked role.
+  mixin or the middleware are rendered and streamed as the masked role. With the decorator and the mixins that happens
+  in the view, so a middleware with ``process_template_response()`` can no longer change them.
 - **The masked role ends with the transaction.** Don't commit or roll back inside a masked block, with SQL or
   through the driver, and don't give Django's connection to a library that does, such as SQLAlchemy. What it
   reads after that is real. The block then raises ``AnonymizationError``, but not always after a failed query
@@ -333,7 +334,8 @@ Values that a rule does not protect
   another view needs its own rules too. ``anon_validate`` lists the views that need rules. Masked users cannot
   read a view with ``security_invoker`` over a masked table: the extension raises an error.
 - **Functions with SECURITY DEFINER return real values.** They run with the rights of their owner, like a view, and
-  no command finds them. A function with ``SECURITY INVOKER``, the default, returns masked values.
+  no command finds them. A function with ``SECURITY INVOKER``, the default, returns masked values. Masked users get
+  an error from every function whose body is written with ``BEGIN ATOMIC``.
 - **Copies need their own rules.** A value that is stored twice, for example in a search or history table, is
   masked only where a rule names the column. Django's admin copies the names of changed objects into
   ``django_admin_log``, and masked staff read them under "Recent actions" and on the history pages. Add rules for its
@@ -368,6 +370,8 @@ Writes
 
 - Masked roles cannot write, and ``transaction.atomic(durable=True)`` cannot be used inside a masked
   block.
+- **Keep Django's cache outside the database.** Reading an expired entry deletes it there, which fails for masked
+  users.
 - **Saving an object after the block writes its fake values.** An object that you read in a masked block keeps
   them, and ``customer.save()`` then replaces the real name and email in the database. Save only the fields that
   you changed: ``customer.save(update_fields=['exported_at'])``.
