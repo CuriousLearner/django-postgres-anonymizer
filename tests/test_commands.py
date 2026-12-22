@@ -158,7 +158,7 @@ def test_anon_apply_reports_invalid_rules_without_stopping():
     assert good.applied_at is not None
     log = MaskingLog.objects.get(operation="apply")
     assert not log.success
-    assert "auth_user.last_name: invalid function" in log.details["errors"][0]
+    assert log.details["errors"] == ["auth_user.last_name: invalid function expression"]
 
 
 @pytest.mark.django_db
