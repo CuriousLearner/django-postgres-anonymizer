@@ -93,6 +93,8 @@ class Command(BaseCommand):
             "--no-security-labels",  # Required for anonymized dumps
             # A masked partition key no longer fits the partition its row was read from
             "--load-via-partition-root",
+            # No large objects, because the extension cannot mask them. The long name depends on the pg_dump version
+            "-B",
             "--file",
             options["output_file"],
         ]

@@ -267,6 +267,10 @@ The dump keeps these tables of every schema but leaves out their rows:
 
 A table of your own with a foreign key to one of these makes the restore fail. Leave it out with ``--exclude-tables``.
 
+The dump has no large objects either, because the extension cannot mask them. These are files that PostgreSQL keeps outside your tables, under a number. A column that refers to one keeps the number, which leads to nothing in the restored database, and a row with the ``lo_manage`` trigger cannot be deleted there. A ``BinaryField`` is not a large object: its contents are in the dump until a rule masks them. ``anon.ternary(true, NULL, photo)`` empties either kind of column, here one named ``photo``.
+
+Rules mask values, not names. The names of schemas, tables, partitions and database users are in the dump, and so are the values that a partition is made for. A schema or a partition for each customer shows who your customers are.
+
 Other secrets are in the dump until you add rules for them, for example those that django-allauth stores in ``socialaccount_socialapp``, ``socialaccount_socialtoken`` and ``mfa_authenticator``, and django-otp in ``otp_totp_totpdevice``. ``anon.random_string(40)`` masks a text column, and ``anon.ternary(true, '{}'::jsonb, data)`` a JSON column named ``data``.
 
 Rows of a partitioned table are written to load through the parent table, because a masked partition key may no longer fit the partition the row came from. A dump of a single partition therefore needs the parent table when it is restored.
