@@ -137,6 +137,8 @@ Performs initial setup:
 
 Run this once after installation before using any other commands. Running it again does no harm.
 
+Connections that are already open do not get dynamic masking, and masked requests on them fail. After the first run, restart an application that keeps its connections open (``CONN_MAX_AGE`` or a connection pool), and a connection pooler such as PgBouncer.
+
 anon_apply
 ~~~~~~~~~~
 

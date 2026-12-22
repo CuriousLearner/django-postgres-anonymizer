@@ -62,6 +62,9 @@ user, run this once per database as a superuser instead:
 
 Without the last grant, switching to the masked role fails with ``permission denied to set role``.
 
+Then restart the application and any connection pooler such as PgBouncer. Masked requests fail on connections
+that were open before ``ALTER DATABASE``.
+
 Upgrading the Extension
 ~~~~~~~~~~~~~~~~~~~~~~~
 
