@@ -135,7 +135,7 @@ Pattern 2: Context Manager (Manual)
 
        return JsonResponse({'total': total_users})
 
-When ``auth_user.password`` is masked, as the ``django_auth`` preset does, read ``request.user`` before entering the block: Django checks the session against the password hash, so the check fails for a user first loaded inside it.
+When ``auth_user.password`` is masked, as the ``django_auth`` preset does, read ``request.user`` before entering the block: Django checks the session against the password hash, so the check fails for a user first loaded inside it. Django loads ``request.auser()`` separately: if async code in the block calls it, await it before the block too.
 
 **Advanced - Custom Role:**
 
@@ -278,8 +278,9 @@ consequences:
   caches, or vary the cache key.
 - **Only the current thread's connection is masked.** Threads, Celery tasks and other processes started
   inside a masked block use their own connections and read real data.
-- **Async views, generators and async streaming responses are refused**, because their code would run
-  after the masked block exits.
+- **The decorator and the mixins refuse async views and generators**, because their code would run after
+  the masked block exits. The middleware masks async views. Async streaming responses are refused
+  everywhere.
 - Masked roles cannot write, and ``transaction.atomic(durable=True)`` cannot be used inside a masked
   block.
 

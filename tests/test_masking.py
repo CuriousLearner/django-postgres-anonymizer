@@ -520,19 +520,26 @@ async def async_email_view(request):
     return HttpResponse(await sync_to_async(read)())
 
 
+async def async_username_view(request):
+    # As @login_required does. Django loads this user apart from request.user
+    user = await request.auser()
+    return HttpResponse(user.get_username())
+
+
 @use_anonymized_data
 def decorated_username_view(request):
-    return HttpResponse(request.user.get_username())
+    return async_to_sync(async_username_view)(request)
 
 
 class MixinUsernameView(AnonymizedDataMixin, View):
     def get(self, request):
-        return HttpResponse(request.user.get_username())
+        return async_to_sync(async_username_view)(request)
 
 
 urlpatterns = [
     path("sync/", lambda request: HttpResponse(read())),
     path("async/", async_email_view),
+    path("async-user/", async_username_view),
     path("decorated/", decorated_username_view),
     path("mixin/", MixinUsernameView.as_view()),
     path("accounts/", include("django.contrib.auth.urls")),
@@ -598,16 +605,23 @@ def test_masked_users_can_sign_in_as_another_user(email_rule, settings):
     assert client.session[SESSION_KEY] == str(second_user.pk)
 
 
-@pytest.mark.parametrize("url", ["/decorated/", "/mixin/"])
-def test_decorator_and_mixin_keep_sessions_when_passwords_are_masked(db, settings, url):
+@pytest.mark.parametrize(
+    ("url", "middleware_masks"),
+    [
+        ("/async-user/", True),
+        ("/decorated/", False),  # AnonRoleMiddleware does not read request.user, so the view loads it first
+        ("/mixin/", False),
+    ],
+)
+def test_masked_views_keep_sessions_when_passwords_are_masked(db, settings, url, middleware_masks):
     """Django checks the session against the password hash, which is masked inside the block"""
     settings.ROOT_URLCONF = __name__
-    # With ENABLED off, AnonRoleMiddleware never reads request.user, so the view loads it first
-    settings.POSTGRES_ANON = {**settings.POSTGRES_ANON, "ENABLED": False}
+    settings.POSTGRES_ANON = {**settings.POSTGRES_ANON, "ENABLED": middleware_masks}
     call_command("anon_load_yaml", "django_auth", stdout=StringIO())
     _applied, errors = apply_rules(MaskingRule.objects.filter(enabled=True))
     assert errors == []
     user = User.objects.create_user("session_user", password="correct horse battery staple")
+    user.groups.add(Group.objects.create(name="qa_team"))
     client = Client()
     client.force_login(user)
 
