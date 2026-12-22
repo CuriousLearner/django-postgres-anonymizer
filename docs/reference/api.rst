@@ -151,7 +151,7 @@ Apply masking rules to the database.
 
 Options:
 
-* ``--table`` - Apply only the rules for this table
+* ``--table`` - Apply only the rules with this table name. The command fails when no enabled rule has it
 * ``--dry-run`` - Preview changes without applying them
 
 Creates masking labels based on your ``MaskingRule`` configurations.
@@ -171,10 +171,12 @@ Show anonymizer status and configuration.
 
 Displays:
 
-* Extension installation status
+* Whether the extension is installed and dynamic masking is on
 * Active masking rules
 * Database role configurations
 * Current anonymization state
+
+It exits with an error when it cannot read the database.
 
 anon_validate
 ~~~~~~~~~~~~~
@@ -187,7 +189,7 @@ Validate anonymization rules and database setup.
 
 Options:
 
-* ``--table`` - Validate only the rules for this table
+* ``--table`` - Validate only the rules with this table name. The command fails when no rule has it
 * ``--fix`` - Disable rules whose table or column doesn't exist. This run still fails, and later runs only warn
   about them. In a pipeline add ``--strict``, or a second run passes
 * ``--strict`` - Also fail on warnings, such as having no rules to validate
@@ -250,7 +252,7 @@ Create anonymized database dump.
 
 Options:
 
-* ``output_file`` - Path to dump file (required)
+* ``output_file`` - Path to dump file (required). The command cannot write to standard output
 * ``--tables`` - Dump only these tables, with their partitions and child tables
 * ``--exclude-tables`` - Leave these tables out of the dump, with their partitions and child tables. ``migrate``
   does not create them in the restored database, because ``django_migrations`` lists their migrations as applied
@@ -301,7 +303,7 @@ Options:
 * ``--table``, ``--column`` - Remove anonymization only for this table, or this column of it. This includes the
   labels that the table's rules put on its partitions and child tables
 * ``--remove-data`` - Also delete the masking rules from Django, and without ``--table`` the presets and masked
-  roles too
+  roles too. With ``--table customers`` it keeps a rule that names the table ``public.customers``
 * ``--remove-extension`` - Also drop the ``anon`` extension. When views or other objects of yours depend on
   the extension, the command fails, names them and changes nothing; drop those first
 * ``--dry-run`` - Show what would be removed without removing it
@@ -309,7 +311,7 @@ Options:
 
 **Warning:** This removes all masking labels and anonymization configuration.
 
-The command fails when it cannot remove a mask, for example because another database user owns the table. It still removes everything else.
+The command fails when neither a table nor a rule has the name in ``--table``, and when a name is empty. It also fails when it cannot remove a mask, for example because another database user owns the table. Then it still removes everything else.
 
 anon_load_yaml
 ~~~~~~~~~~~~~~
@@ -364,7 +366,7 @@ Fix permissions for existing anonymized roles.
 Options:
 
 * ``--role`` - Role to set up
-* ``--all`` - Every role recorded in ``MaskedRole``
+* ``--all`` - Every role recorded in ``MaskedRole``. A role that you created in SQL is not, so use ``--role`` for it
 
 Repairs database role permissions if they become misconfigured. Run it as a database superuser; it exits
 with an error if any role can't be set up.

@@ -6,9 +6,9 @@ from django_postgres_anon.utils import (
     apply_rules,
     create_operation_log,
     generate_anonymization_sql,
+    installed_anon_version,
     label_targets,
     uninitialized_mask_messages,
-    validate_anon_extension,
 )
 
 
@@ -22,15 +22,17 @@ class Command(BaseCommand):
         )
 
     def handle(self, *_args, **options):
-        if not validate_anon_extension():
+        if installed_anon_version() is None:
             raise CommandError("PostgreSQL Anonymizer extension is not installed. Run 'python manage.py anon_init'.")
 
         rules = MaskingRule.objects.filter(enabled=True)
 
-        if options["table"]:
+        if options["table"] is not None:
             rules = rules.filter(table_name=options["table"])
 
         if not rules.exists():
+            if options["table"] is not None:
+                raise CommandError(f"No enabled rule has the table name {options['table']!r}")
             self.stdout.write(self.style.WARNING("No enabled rules found"))
             return
 
@@ -47,7 +49,15 @@ class Command(BaseCommand):
         applied, errors = apply_rules(rules)
         for rule in applied:
             self.stdout.write(f"✅ Applied: {rule}")
+        self.stdout.write(self.style.SUCCESS(f"Applied {len(applied)} masking rules"))
+        for message in uninitialized_mask_messages(applied):
+            self.stdout.write(self.style.WARNING(message))
+        if errors:
+            self.stdout.write(self.style.ERROR(f"{len(errors)} errors occurred"))
+            for error in errors:
+                self.stdout.write(f"  - {error}")
 
+        # After the errors, because the owner of a table is not always allowed to write a log entry
         create_operation_log(
             operation="apply",
             details={
@@ -57,13 +67,6 @@ class Command(BaseCommand):
             },
             success=not errors,
         )
-
-        self.stdout.write(self.style.SUCCESS(f"Applied {len(applied)} masking rules"))
-        for message in uninitialized_mask_messages(applied):
-            self.stdout.write(self.style.WARNING(message))
         if errors:
-            self.stdout.write(self.style.ERROR(f"{len(errors)} errors occurred"))
-            for error in errors:
-                self.stdout.write(f"  - {error}")
             # Exit non-zero so deploy scripts notice columns that are still unmasked
             raise CommandError(f"{len(errors)} masking rules failed to apply")

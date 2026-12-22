@@ -43,7 +43,17 @@ Unreleased
 * ``anon_validate --strict`` fails when a view can show a masked column unmasked, when an enabled rule is not
   applied, and when a name in ``MASKED_GROUPS`` belongs to no group. The warnings say what to do. In a deployment,
   run it after ``anon_apply``
-* ``anon_drop`` exits with an error when it cannot remove a mask, so a script that went on after such a run stops
+* These commands exit with an error where they only printed a message, so a script that went on after such a run stops:
+
+  * ``anon_drop`` when it cannot remove a mask, and with ``--table`` when neither a table nor a rule has the name
+  * ``anon_apply --table`` when no enabled rule has the table name. In a migration, leave out ``--table``, because a new
+    database has no rules yet
+  * ``anon_validate --table`` when no rule has the table name
+  * ``anon_fix_permissions --all`` when Django has no record of a masked role, for example in a new database, or
+    because you created the role in SQL. Use ``--role`` for such a role
+  * ``anon_dump -``, which never wrote the dump to standard output. Name a file
+  * ``anon_status`` when it cannot read the database
+
 * ``anon_validate`` switches to the ``DEFAULT_MASKED_ROLE`` to read each table that has an enabled rule, and
   fails when it cannot. Run it as the database user your application connects with, so that it finds what your
   masked users would run into
@@ -146,6 +156,15 @@ Unreleased
   already, which the command skips without ``--overwrite``
 * ``anon_load_yaml`` loads a preset next to a folder with the same name, and a file with an empty ``notes:`` key. Both
   failed. The reference describes the format of rule files
+* ``anon_apply``, ``anon_drop`` and ``anon_validate`` fail when the name in ``--table`` is misspelt, and
+  ``anon_fix_permissions --all`` when it knows no role. They did nothing and exited with 0
+* ``anon_drop`` refuses an empty ``--table`` or ``--column``, as from a variable that a script did not set. It removed the
+  masks of every table or column
+* ``anon_dump -`` fails. It reported a success, but the dump was lost
+* ``anon_apply`` and ``anon_dump`` show the real error when they cannot connect to the database, for example because
+  of a wrong password. They said that the extension is not installed
+* ``anon_status`` shows whether dynamic masking is on. When the server does not load the ``anon`` library, it stopped
+  with ``unrecognized configuration parameter``
 * ``AnonymizedDataMixin`` masks everything that a view reads. What ``setup()``, the view's own ``dispatch()`` or a
   mixin listed before it read was real data
 * A masked request or ``anonymized_data()`` block fails when it loses the masked role on the way. A raw ``COMMIT``
@@ -176,8 +195,9 @@ Unreleased
   ``permission denied for large object``, or held their real contents if the masked role can read them, as it
   always can from PostgreSQL 19 on
 * ``MaskingLog`` records when a masked role gets its read access to every table, every run of ``anon_init``,
-  which switches dynamic masking on, and a dump that stops because a rule cannot be applied. It no longer
-  records ``anon_drop --dry-run``, which looked like a real removal, or a failed ``anon_load_yaml --dry-run``
+  which switches dynamic masking on, and a dump that stops because of the masked role or the rules. The entry of a
+  failed ``anon_dump`` or ``anon_drop`` has the options of that run. ``MaskingLog`` no longer records
+  ``anon_drop --dry-run``, which looked like a real removal, or a failed ``anon_load_yaml --dry-run``
 * ``anon_validate`` reads one row of each table that has an enabled rule as the masked role, and fails when it
   cannot. It used to pass while dynamic masking was off, and for a rule whose function does not exist or does
   not fit its column. The extension accepts such a rule, and then every masked read of the table fails

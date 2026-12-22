@@ -335,8 +335,11 @@ the old setting.
 
 .. code-block:: bash
 
-   # Fix permissions
-   python manage.py anon_fix_permissions --all
+   # As a database superuser
+   python manage.py anon_fix_permissions --role masked_reader
+
+This lets the masked role read every table. The application's database user also has to be allowed to switch to the
+role, see :doc:`../deployment/production`.
 
 **Issue: Role not found**
 

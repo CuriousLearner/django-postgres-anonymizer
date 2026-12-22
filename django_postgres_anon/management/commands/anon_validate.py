@@ -13,9 +13,9 @@ from django_postgres_anon.utils import (
     column_labels,
     create_operation_log,
     get_table_columns,
+    installed_anon_version,
     uninitialized_mask_messages,
     unmasked_views,
-    validate_anon_extension,
     validate_function_syntax,
 )
 
@@ -38,7 +38,7 @@ class Command(BaseCommand):
         try:
             # 1. Check if anon extension is available
             self.stdout.write("Checking PostgreSQL Anonymizer extension...")
-            extension_installed = validate_anon_extension()
+            extension_installed = installed_anon_version() is not None
             if not extension_installed:
                 validation_errors.append("PostgreSQL Anonymizer extension is not installed or initialized")
                 self.stdout.write(self.style.ERROR("❌ Extension not found"))
@@ -52,7 +52,8 @@ class Command(BaseCommand):
 
             if not rules.exists():
                 message = f"No rules found{' for table ' + options['table'] if options['table'] else ''}"
-                validation_warnings.append(message)
+                # With --table, the name is misspelt, and nothing was checked
+                (validation_errors if options["table"] else validation_warnings).append(message)
                 self.stdout.write(self.style.WARNING(f"⚠️ {message}"))
 
             self.stdout.write(f"Validating {rules.count()} rules...")

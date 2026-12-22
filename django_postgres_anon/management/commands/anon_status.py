@@ -1,4 +1,4 @@
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 from django.db.models import Count
 
@@ -16,22 +16,21 @@ class Command(BaseCommand):
         try:
             with connection.cursor() as cursor:
                 extversion = installed_anon_version()
-
-                if extversion is not None:
-                    cursor.execute("SELECT anon.version();")
-                    version = cursor.fetchone()[0]
-                    self.stdout.write(f"Extension: ✅ Installed (v{version})")
-                    version_error = anon_version_error(extversion)
-                    if version_error:
-                        self.stdout.write(self.style.ERROR(f"  ❌ {version_error}"))
-                else:
+                if extversion is None:
                     self.stdout.write("Extension: ❌ Not installed")
                     return
 
-                # Check privacy settings
-                cursor.execute("SHOW anon.privacy_by_default;")
-                privacy_default = cursor.fetchone()[0]
-                self.stdout.write(f"Privacy by default: {privacy_default}")
+                self.stdout.write(f"Extension: ✅ Installed (v{extversion})")
+                version_error = anon_version_error(extversion)
+                if version_error:
+                    self.stdout.write(self.style.ERROR(f"  ❌ {version_error}"))
+
+                # Empty while the anon library is not loaded, and then nothing is masked
+                cursor.execute("SELECT name, setting FROM pg_settings WHERE name LIKE 'anon.%'")
+                settings = dict(cursor.fetchall())
+                masking = settings.get("anon.transparent_dynamic_masking") == "on"
+                self.stdout.write(f"Dynamic masking: {'✅ On' if masking else '❌ Off. Run anon_init'}")
+                self.stdout.write(f"Privacy by default: {settings.get('anon.privacy_by_default', 'unknown')}")
 
                 # Count masked columns; the extension also labels schemas, functions and columns of pg_catalog
                 cursor.execute(
@@ -58,8 +57,7 @@ class Command(BaseCommand):
                 masked_roles = [row[0] for row in cursor.fetchall()]
 
         except Exception as e:
-            self.stdout.write(f"Database error: {e}")
-            return
+            raise CommandError(f"Database error: {e}")
 
         # Show model statistics
         self.stdout.write("\n=== Rules & Configuration ===")

@@ -16,8 +16,7 @@ class Command(BaseCommand):
             raise CommandError("Please specify --role <name> or --all")
         roles = [options["role"]] if options["role"] else MaskedRole.objects.values_list("role_name", flat=True)
         if not roles:
-            self.stdout.write(self.style.WARNING("No roles found in database"))
-            return
+            raise CommandError("No masked role is recorded in Django. Name the role with --role <name>")
 
         failed = []
         for role in roles:

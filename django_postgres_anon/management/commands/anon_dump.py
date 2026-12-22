@@ -3,7 +3,7 @@ import re
 import subprocess  # nosec B404
 
 from django.core.management.base import BaseCommand, CommandError
-from django.db import connection
+from django.db import DatabaseError, connection
 
 from django_postgres_anon.config import get_anon_setting
 from django_postgres_anon.context_managers import anonymized_data
@@ -12,8 +12,8 @@ from django_postgres_anon.models import MaskingRule
 from django_postgres_anon.utils import (
     apply_rules,
     create_operation_log,
+    installed_anon_version,
     uninitialized_mask_messages,
-    validate_anon_extension,
 )
 
 # What a connection reads: as which role, whether dynamic masking is on, and a number that changes with the masks.
@@ -89,7 +89,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         # Validate that PostgreSQL Anonymizer extension is available
-        if not validate_anon_extension():
+        if installed_anon_version() is None:
             raise CommandError(
                 "PostgreSQL Anonymizer extension is not available. "
                 "Install the extension and run 'python manage.py anon_init' first."
@@ -102,17 +102,11 @@ class Command(BaseCommand):
                 "Use --format=plain or omit the --format option."
             )
 
+        # The output of pg_dump is not shown, so the dump would be lost
+        if options["output_file"] in ("-", "/dev/stdout"):
+            raise CommandError("anon_dump cannot write to standard output. Name a file.")
+
         masked_role = options.get("masked_role") or get_anon_setting("DEFAULT_MASKED_ROLE")
-
-        # Refuse to dump unless dynamic masking is active and the role is set up for it (created if needed)
-        try:
-            with anonymized_data(masked_role):
-                pass
-        except AnonymizationError as e:
-            raise CommandError(str(e))
-
-        # Apply masking rules to ensure anonymization works during dump
-        self._apply_masking_rules()
 
         cmd = [
             "pg_dump",
@@ -150,6 +144,12 @@ class Command(BaseCommand):
         self.stdout.write(f"Output file: {options['output_file']}")
 
         try:
+            # Refuse to dump unless dynamic masking is active and the role is set up for it (created if needed)
+            with anonymized_data(masked_role):
+                pass
+            # Apply masking rules to ensure anonymization works during dump
+            self._apply_masking_rules()
+
             # Not before the masks are applied: that can take long, and a partition can be created in the meantime
             for option, names in (("--table", options["tables"]), ("--exclude-table", options["exclude_tables"])):
                 for name in names or []:
@@ -170,13 +170,11 @@ class Command(BaseCommand):
             connection_args, env = self._masked_connection(masked_role)
             cmd += connection_args
             result = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)  # nosec B603
-            error = f"pg_dump failed: {result.stderr}" if result.returncode else None
-        except (AnonymizationError, OSError) as e:  # OSError: e.g. pg_dump is not installed
-            error = str(e)
-
-        if error is not None:
-            create_operation_log(operation="dump", success=False, error_message=error, details=details)
-            raise CommandError(f"Failed to create anonymized dump: {error}")
+            if result.returncode:
+                raise AnonymizationError(f"pg_dump failed: {result.stderr}")
+        except (AnonymizationError, DatabaseError, OSError) as e:  # OSError: e.g. pg_dump is not installed
+            create_operation_log(operation="dump", success=False, error_message=str(e), details=details)
+            raise CommandError(f"Failed to create anonymized dump: {e}")
 
         create_operation_log(operation="dump", details=details)
         self.stdout.write(self.style.SUCCESS(f"✅ Anonymized dump created: {options['output_file']}"))
@@ -232,19 +230,16 @@ class Command(BaseCommand):
         enabled_rules = MaskingRule.objects.filter(enabled=True)
 
         if not enabled_rules.exists():
-            raise CommandError("No enabled masking rules: the dump would contain real data")
+            raise AnonymizationError("No enabled masking rules: the dump would contain real data")
 
         null_masks = uninitialized_mask_messages(enabled_rules)
         if null_masks:
             # The dump would fail, or hold NULLs that a NOT NULL column rejects when it is restored
-            raise CommandError("\n".join(null_masks))
+            raise AnonymizationError("\n".join(null_masks))
 
         self.stdout.write(f"Applying {enabled_rules.count()} masking rules for anonymized dump...")
         _applied, errors = apply_rules(enabled_rules)
         if errors:
-            for error in errors:
-                self.stdout.write(self.style.ERROR(f"  ❌ {error}"))
-            create_operation_log(operation="dump", success=False, error_message="\n".join(errors))
-            raise CommandError("Failed to apply masking rules required for anonymized dump")
+            raise AnonymizationError("\n".join(["Failed to apply masking rules:", *errors]))
 
         self.stdout.write(self.style.SUCCESS("✅ All masking rules applied successfully"))
