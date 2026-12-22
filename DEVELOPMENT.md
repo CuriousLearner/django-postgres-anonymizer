@@ -95,12 +95,11 @@ See `.pre-commit-config.yaml` for the complete list of hooks and their configura
 ### Local Testing
 
 ```bash
-# Run all tests
+# Run all tests (requires PostgreSQL with the anon extension, and the programs pg_dump and psql)
 make test
 
-# Run specific test types
+# Run the tests of the management commands
 make test-commands
-make test-integration  # Requires PostgreSQL with anon extension
 
 # Run with coverage
 pytest --cov=django_postgres_anon

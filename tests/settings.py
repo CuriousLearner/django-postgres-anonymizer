@@ -108,7 +108,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # Django PostgreSQL Anonymizer Settings
 POSTGRES_ANON = {
     "DEFAULT_MASKED_ROLE": "test_masked_reader",
-    "MASKED_GROUPS": ["view_masked_data"],
+    "MASKED_GROUPS": ["analysts", "qa_team"],
     "ENABLED": True,
     "VALIDATE_FUNCTIONS": True,
     "ALLOW_CUSTOM_FUNCTIONS": False,

@@ -83,10 +83,9 @@ Setup Git Message Template
 🧪 Testing
 ----------
 
-- **Run all tests**: ``make test-all``
+- **Run all tests**: ``make test-all`` (requires PostgreSQL with the anon
+  extension)
 - **Run specific tests**: ``make test-commands``
-- **Run integration tests**: ``make test-integration`` (requires
-  PostgreSQL with anon extension)
 - **Check coverage**: Coverage reports are generated in ``htmlcov/``
 
 🔍 Code Quality

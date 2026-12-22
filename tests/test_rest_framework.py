@@ -160,7 +160,7 @@ def api(settings):
     create_people_table()
     settings.ROOT_URLCONF = __name__
     analyst = User.objects.create_user("analyst")
-    analyst.groups.add(Group.objects.get_or_create(name="view_masked_data")[0])
+    analyst.groups.add(Group.objects.get_or_create(name="qa_team")[0])
     User.objects.create_user("developer")
 
     def call(url, username="analyst", method="get"):

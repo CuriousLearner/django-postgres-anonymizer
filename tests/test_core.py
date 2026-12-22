@@ -1,355 +1,241 @@
-"""Comprehensive tests for core functionality: models, config, and exceptions"""
+"""Tests for the models, the settings and the helpers that the rest of the package shares"""
+
+from unittest.mock import patch
 
 import pytest
 from django.core.exceptions import ImproperlyConfigured, ValidationError
-from model_bakery import baker
+from django.db import DatabaseError, InterfaceError, connection
 
 from django_postgres_anon.config import get_anon_setting
 from django_postgres_anon.models import MaskedRole, MaskingLog, MaskingPreset, MaskingRule
+from django_postgres_anon.utils import (
+    check_table_exists,
+    create_operation_log,
+    generate_anonymization_sql,
+    generate_remove_anonymization_sql,
+    get_table_columns,
+    quote_ident,
+    validate_anon_extension,
+    validate_function_syntax,
+)
 
-# =============================================================================
-# MODELS TESTS
-# =============================================================================
+# Models
 
 
-class TestMaskingRuleBehavior:
-    """Test masking rule model behavior"""
+def test_records_show_what_they_are():
+    assert str(MaskingRule(table_name="users", column_name="email")) == "users.email"
+    assert str(MaskingPreset(name="Q3 audit")) == "Q3 audit"
+    assert str(MaskedRole(role_name="analytics_reader")) == "analytics_reader"
+    assert str(MaskingLog(operation="apply")).startswith("✅ Rules Applied")
+    assert str(MaskingLog(operation="apply", success=False)).startswith("❌ Rules Applied")
 
-    @pytest.mark.django_db
-    def test_masking_rule_creation_with_defaults(self):
-        """Users can create masking rules with essential fields"""
-        rule = baker.make(MaskingRule)
-        assert rule.table_name
-        assert rule.column_name
-        assert rule.function_expr
-        assert rule.created_at
-        assert rule.updated_at
 
-    @pytest.mark.django_db
-    def test_masking_rule_string_representation(self):
-        """Rules display clearly in admin and logs"""
-        rule = baker.make(MaskingRule, table_name="users", column_name="email")
-        str_repr = str(rule)
-        assert "users.email" in str_repr
+@pytest.mark.django_db
+def test_a_new_rule_can_come_with_its_own_pk():
+    """A fixture saves rules that way"""
+    with connection.cursor() as cursor:
+        cursor.execute("SECURITY LABEL FOR anon ON COLUMN auth_user.email IS 'MASKED WITH VALUE NULL'")
 
-    @pytest.mark.django_db
-    def test_masking_rule_mark_applied_behavior(self):
-        """Users can mark rules as applied to track database state"""
-        rule = baker.make(MaskingRule, applied_at=None)
-        assert rule.applied_at is None
+    MaskingRule.objects.create(pk=99999, table_name="auth_user", column_name="email", enabled=False)
 
-        rule.mark_applied()
-        assert rule.applied_at is not None
+    assert not MaskingLog.objects.exists()  # it was never enabled, so the mask on the column is not its own
 
-    @pytest.mark.django_db
-    def test_masking_rule_applied_at_cleared_on_disable(self):
-        """applied_at field is cleared when rule is disabled"""
-        # Create an enabled rule
-        rule = baker.make(MaskingRule, enabled=True, applied_at=None)
 
-        # Mark it as applied
-        rule.mark_applied()
-        rule.refresh_from_db()
-        assert rule.applied_at is not None
-        assert rule.enabled is True
+@pytest.mark.django_db
+def test_long_names_functions_and_errors_are_stored():
+    """A schema and a table can have names of 63 characters each"""
+    function_expr = f"anon.random_in(ARRAY['{'x' * 100}'])"
+    MaskingRule.objects.create(table_name=f"{'s' * 63}.{'t' * 63}", column_name="email", function_expr=function_expr)
+    create_operation_log("apply", success=False, error_message="x" * 1000)
 
-        # Disable the rule - should clear applied_at
-        rule.enabled = False
-        rule.save()
-        rule.refresh_from_db()
 
-        assert rule.enabled is False
-        assert rule.applied_at is None  # Should be cleared when disabled
+@pytest.mark.parametrize("column_name", ["", "  "])
+def test_rule_validation_requires_a_column_name(column_name):
+    rule = MaskingRule(table_name="users", column_name=column_name, function_expr="anon.fake_email()")
 
-    @pytest.mark.django_db
-    def test_masking_rule_enable_disable_workflow(self):
-        """Test full enable -> apply -> disable -> re-enable workflow"""
-        rule = baker.make(MaskingRule, enabled=False, applied_at=None)
-
-        # Step 1: Enable (staging)
-        rule.enabled = True
-        rule.save()
-        rule.refresh_from_db()
-        assert rule.enabled is True
-        assert rule.applied_at is None  # Staging, not applied
-
-        # Step 2: Apply
-        rule.mark_applied()
-        rule.refresh_from_db()
-        assert rule.enabled is True
-        assert rule.applied_at is not None  # Now applied
-
-        # Step 3: Disable (should clear applied_at)
-        rule.enabled = False
-        rule.save()
-        rule.refresh_from_db()
-        assert rule.enabled is False
-        assert rule.applied_at is None  # Cleared when disabled
-
-        # Step 4: Re-enable (staging again)
-        rule.enabled = True
-        rule.save()
-        rule.refresh_from_db()
-        assert rule.enabled is True
-        assert rule.applied_at is None  # Back to staging
-
-    @pytest.mark.django_db
-    def test_masking_rule_get_rendered_function(self):
-        """Rules render function expressions with column substitution"""
-        rule = baker.make(MaskingRule, column_name="user_id", function_expr="anon.hash({col})")
-
-        rendered = rule.get_rendered_function()
-        assert "user_id" in rendered
-        assert "{col}" not in rendered
-
-    @pytest.mark.django_db
-    def test_masking_rule_validation(self):
-        """Rules validate required fields and function syntax"""
-        rule = MaskingRule(table_name="users", column_name="email", function_expr="anon.fake_email()")
-
-        rule.clean()
-
-        empty_rule = MaskingRule(table_name="", column_name="", function_expr="")
-        with pytest.raises(ValidationError, match="Column name cannot be empty"):
-            empty_rule.clean()
-
-    @pytest.mark.parametrize(
-        "function_expr",
-        [
-            "anon.fake_email()",
-            "anon.fake_first_name()",
-            "anon.dummy_phone_number()",
-            "anon.partial({col}, 2, '***', 2)",
-            "anon.hash({col})",
-            "anon.noise({col}, 0.1)",
-            "anon.random_string(10)",
-            "anon.lorem_ipsum()",
-        ],
-    )
-    def test_common_functions_pass_rule_validation(self, function_expr):
-        MaskingRule(table_name="users", column_name="email", function_expr=function_expr).clean()
-
-    def test_rule_validation_rejects_invalid_functions_unless_disabled(self, settings):
-        rule = MaskingRule(table_name="users", column_name="email", function_expr="DROP TABLE users")
-
-        with pytest.raises(ValidationError) as excinfo:
-            rule.clean()
-        assert "function_expr" in excinfo.value.message_dict
-
-        settings.POSTGRES_ANON = {**settings.POSTGRES_ANON, "VALIDATE_FUNCTIONS": False}
+    with pytest.raises(ValidationError, match="Column name cannot be empty"):
         rule.clean()
 
 
-class TestMaskingPresetBehavior:
-    """Test masking preset model behavior"""
+def test_rule_validation_rejects_invalid_functions_unless_disabled(settings):
+    MaskingRule(table_name="users", column_name="email", function_expr="anon.fake_email()").clean()
+    rule = MaskingRule(table_name="users", column_name="email", function_expr="DROP TABLE users")
 
-    @pytest.mark.django_db
-    def test_preset_creation_and_relationships(self):
-        """Users can create presets and associate rules"""
-        preset = baker.make(MaskingPreset, name="Test Preset")
-        rule = baker.make(MaskingRule)
-        preset.rules.add(rule)
+    with pytest.raises(ValidationError) as excinfo:
+        rule.clean()
+    assert "function_expr" in excinfo.value.message_dict
 
-        assert preset.name == "Test Preset"
-        assert preset.rules.count() == 1
-        assert rule in preset.rules.all()
-
-    @pytest.mark.django_db
-    def test_preset_string_representation(self):
-        """Preset displays name in string representation"""
-        preset = baker.make(MaskingPreset, name="Test Preset")
-        assert str(preset) == "Test Preset"
+    settings.POSTGRES_ANON = {**settings.POSTGRES_ANON, "VALIDATE_FUNCTIONS": False}
+    rule.clean()
 
 
-class TestMaskingLogBehavior:
-    """Test masking log model behavior"""
-
-    @pytest.mark.django_db
-    def test_log_creation_and_details(self):
-        """System logs operations with details"""
-        log = baker.make(
-            MaskingLog, operation="apply", user="test@example.com", success=True, details={"rules_applied": 5}
-        )
-
-        assert log.operation == "apply"
-        assert log.user == "test@example.com"
-        assert log.success is True
-        assert log.details["rules_applied"] == 5
-
-    @pytest.mark.django_db
-    def test_log_string_representation(self):
-        """Logs display useful information"""
-        log = baker.make(MaskingLog, operation="apply", success=True)
-        str_repr = str(log)
-        assert "applied" in str_repr.lower()  # The actual string shows "applied"
-        assert "✅" in str_repr  # Success emoji should be present
+# Settings
 
 
-class TestMaskedRoleBehavior:
-    """Test masked role model behavior"""
+def test_settings_have_safe_defaults(settings):
+    settings.POSTGRES_ANON = {"DEFAULT_MASKED_ROLE": None}  # None is read as "not set"
 
-    @pytest.mark.django_db
-    def test_masked_role_creation(self):
-        """Users can create and track database roles"""
-        role = baker.make(MaskedRole, role_name="test_masked", is_applied=True)
-
-        assert role.role_name == "test_masked"
-        assert role.is_applied is True
-
-    @pytest.mark.django_db
-    def test_masked_role_string_representation(self):
-        """Masked roles display clearly in admin and logs"""
-        role = baker.make(MaskedRole, role_name="analytics_reader")
-        assert str(role) == "analytics_reader"
+    assert get_anon_setting("DEFAULT_MASKED_ROLE") == "masked_reader"
+    assert get_anon_setting("MASKED_GROUPS") == ["view_masked_data"]
+    assert get_anon_setting("ENABLED") is False
+    assert get_anon_setting("VALIDATE_FUNCTIONS") is True
+    assert get_anon_setting("ALLOW_CUSTOM_FUNCTIONS") is False
+    assert get_anon_setting("ENABLE_LOGGING") is True
 
 
-# =============================================================================
-# CONFIGURATION TESTS
-# =============================================================================
+def test_environment_variables_override_django_settings(monkeypatch):
+    """POSTGRES_ANON_* environment variables win over settings.POSTGRES_ANON"""
+    monkeypatch.setenv("POSTGRES_ANON_ENABLED", "off")
+    monkeypatch.setenv("POSTGRES_ANON_ALLOW_CUSTOM_FUNCTIONS", "Yes")
+    monkeypatch.setenv("POSTGRES_ANON_MASKED_GROUPS", " analysts, qa_team ,")
+    monkeypatch.setenv("POSTGRES_ANON_DEFAULT_MASKED_ROLE", "env_role")
+
+    assert get_anon_setting("ENABLED") is False
+    assert get_anon_setting("ALLOW_CUSTOM_FUNCTIONS") is True
+    assert get_anon_setting("MASKED_GROUPS") == ["analysts", "qa_team"]
+    assert get_anon_setting("DEFAULT_MASKED_ROLE") == "env_role"
 
 
-class TestAnonConfiguration:
-    """Test anonymization configuration behavior"""
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("true", True),
+        ("1", True),
+        ("yes", True),
+        ("ON", True),
+        ("false", False),
+        ("0", False),
+        ("no", False),
+        ("Off", False),
+    ],
+)
+def test_boolean_environment_variables_accept_known_values(monkeypatch, settings, value, expected):
+    """Boolean environment variables accept true/1/yes/on and false/0/no/off in any case"""
+    settings.POSTGRES_ANON = {**settings.POSTGRES_ANON, "ENABLED": not expected}
+    monkeypatch.setenv("POSTGRES_ANON_ENABLED", value)
 
-    @pytest.mark.parametrize(
-        "prop",
-        [
-            "default_masked_role",
-            "masked_groups",
-            "enabled",
-            "validate_functions",
-            "allow_custom_functions",
-            "enable_logging",
-        ],
+    assert get_anon_setting("ENABLED") is expected
+
+
+@pytest.mark.parametrize("key", ["ENABLED", "VALIDATE_FUNCTIONS", "ALLOW_CUSTOM_FUNCTIONS", "ENABLE_LOGGING"])
+@pytest.mark.parametrize("value", ["ture", "", "enabled"])
+def test_boolean_environment_variables_reject_unknown_values(monkeypatch, key, value):
+    """An unrecognized boolean value fails loudly instead of silently reading as False"""
+    monkeypatch.setenv(f"POSTGRES_ANON_{key}", value)
+
+    with pytest.raises(ImproperlyConfigured, match=f"POSTGRES_ANON_{key}") as excinfo:
+        get_anon_setting(key)
+    assert repr(value) in str(excinfo.value)
+
+
+@pytest.mark.parametrize("value", ["", ", ,"])
+def test_masked_groups_environment_variable_rejects_empty_list(monkeypatch, value):
+    """A MASKED_GROUPS value with no group names fails loudly instead of masking nobody"""
+    monkeypatch.setenv("POSTGRES_ANON_MASKED_GROUPS", value)
+
+    with pytest.raises(ImproperlyConfigured, match="POSTGRES_ANON_MASKED_GROUPS") as excinfo:
+        get_anon_setting("MASKED_GROUPS")
+    assert repr(value) in str(excinfo.value)
+
+
+# Function expressions
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "anon.fake_email()",
+        "anon.partial({col}, 2, '***', 2)",
+        "anon.noise({col}, 0.1)",
+        " anon.random_string(10) ",
+    ],
+)
+def test_accepts_calls_of_extension_functions(expression):
+    assert validate_function_syntax(expression) is True
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        None,
+        "",
+        " \n\t",
+        "anon.",
+        "anon()",
+        "anon.fake_email",
+        "anon.fake_email)",
+        "anon.fake_email(args) extra",
+        "not_anon.fake_email()",
+        "DROP TABLE users",
+        # The extension accepts a -- comment, which would break masked reads of the table
+        "anon.fake_email() -- )",
+        "anon.partial(email, 2, '--', 2) -- )",  # the comment follows a string that holds dashes
+        "anon.partial(email, 2, 'it''s', 2) -- ')",
+        # A quote in a dollar-quoted or escape string, a quoted name or a block comment pairs up with a
+        # quote in the trailing comment, so the comment would look like part of a string
+        "anon.random_in(ARRAY[$$O'Brien$$, $$Smith$$]) -- it's a demo list (see docs)",
+        "anon.partial(email, 2, E'\\'', 2) -- ')",
+        "anon.partial(\"we'ird\", 2, 'x', 2) -- ')",
+        "anon.fake_email() /* don't */ -- it's )",
+    ],
+)
+def test_rejects_anything_else(expression):
+    assert validate_function_syntax(expression) is False
+
+
+def test_functions_of_other_schemas_need_a_setting(settings):
+    assert not validate_function_syntax("my_custom_hash({col})")
+
+    settings.POSTGRES_ANON = {**settings.POSTGRES_ANON, "ALLOW_CUSTOM_FUNCTIONS": True}
+
+    assert validate_function_syntax("my_custom_hash({col})")
+    assert validate_function_syntax("anon.fake_email()")
+    assert not validate_function_syntax("DROP TABLE users;")
+    assert not validate_function_syntax("my_custom_hash({col}) -- )")
+
+
+# Database helpers
+
+
+def test_label_statements_quote_names_and_escape_the_function():
+    rule = MaskingRule(table_name="users", column_name="email", function_expr="anon.partial({col}, 2, '***', 2)")
+
+    assert generate_anonymization_sql(rule) == (
+        'SECURITY LABEL FOR anon ON COLUMN "users"."email" '
+        "IS 'MASKED WITH FUNCTION anon.partial(\"email\", 2, ''***'', 2)'"
     )
-    def test_config_has_essential_properties(self, prop):
-        """Configuration provides all essential settings"""
-        # Test that setting exists with default
-        value = get_anon_setting(prop.upper())
-        assert value is not None
-
-    @pytest.mark.parametrize(
-        "prop",
-        [
-            "default_masked_role",
-            "masked_groups",
-            "enabled",
-            "validate_functions",
-            "allow_custom_functions",
-            "enable_logging",
-        ],
+    assert generate_remove_anonymization_sql("app.users", "email") == (
+        'SECURITY LABEL FOR anon ON COLUMN "app"."users"."email" IS NULL'
     )
-    def test_config_provides_sensible_defaults(self, prop):
-        """Configuration has reasonable default values"""
-        value = get_anon_setting(prop.upper())
-        assert value is not None, f"Config {prop} should have a default value"
-
-    def test_config_types_are_correct(self):
-        """Configuration values have expected types"""
-        assert isinstance(get_anon_setting("DEFAULT_MASKED_ROLE"), str)
-        assert isinstance(get_anon_setting("ENABLED"), bool)
-        assert isinstance(get_anon_setting("VALIDATE_FUNCTIONS"), bool)
-
-    def test_config_accessibility(self):
-        """Configuration settings are accessible"""
-        from django_postgres_anon.config import get_anon_setting
-
-        # Test that we can access settings
-        default_role = get_anon_setting("DEFAULT_MASKED_ROLE")
-
-        assert default_role is not None
-        assert isinstance(default_role, str)
-
-    def test_environment_variables_override_django_settings(self, monkeypatch):
-        """POSTGRES_ANON_* environment variables win over settings.POSTGRES_ANON"""
-        monkeypatch.setenv("POSTGRES_ANON_ENABLED", "off")
-        monkeypatch.setenv("POSTGRES_ANON_ALLOW_CUSTOM_FUNCTIONS", "Yes")
-        monkeypatch.setenv("POSTGRES_ANON_MASKED_GROUPS", " analysts, qa_team ,")
-        monkeypatch.setenv("POSTGRES_ANON_DEFAULT_MASKED_ROLE", "env_role")
-
-        assert get_anon_setting("ENABLED") is False
-        assert get_anon_setting("ALLOW_CUSTOM_FUNCTIONS") is True
-        assert get_anon_setting("MASKED_GROUPS") == ["analysts", "qa_team"]
-        assert get_anon_setting("DEFAULT_MASKED_ROLE") == "env_role"
-
-    @pytest.mark.parametrize(
-        ("value", "expected"),
-        [
-            ("true", True),
-            ("1", True),
-            ("yes", True),
-            ("ON", True),
-            ("false", False),
-            ("0", False),
-            ("no", False),
-            ("Off", False),
-        ],
-    )
-    def test_boolean_environment_variables_accept_known_values(self, monkeypatch, settings, value, expected):
-        """Boolean environment variables accept true/1/yes/on and false/0/no/off in any case"""
-        settings.POSTGRES_ANON = {**settings.POSTGRES_ANON, "ENABLED": not expected}
-        monkeypatch.setenv("POSTGRES_ANON_ENABLED", value)
-
-        assert get_anon_setting("ENABLED") is expected
-
-    @pytest.mark.parametrize("key", ["ENABLED", "VALIDATE_FUNCTIONS", "ALLOW_CUSTOM_FUNCTIONS", "ENABLE_LOGGING"])
-    @pytest.mark.parametrize("value", ["ture", "", "enabled"])
-    def test_boolean_environment_variables_reject_unknown_values(self, monkeypatch, key, value):
-        """An unrecognized boolean value fails loudly instead of silently reading as False"""
-        monkeypatch.setenv(f"POSTGRES_ANON_{key}", value)
-
-        with pytest.raises(ImproperlyConfigured, match=f"POSTGRES_ANON_{key}") as excinfo:
-            get_anon_setting(key)
-        assert repr(value) in str(excinfo.value)
-
-    @pytest.mark.parametrize("value", ["", ", ,"])
-    def test_masked_groups_environment_variable_rejects_empty_list(self, monkeypatch, value):
-        """A MASKED_GROUPS value with no group names fails loudly instead of masking nobody"""
-        monkeypatch.setenv("POSTGRES_ANON_MASKED_GROUPS", value)
-
-        with pytest.raises(ImproperlyConfigured, match="POSTGRES_ANON_MASKED_GROUPS") as excinfo:
-            get_anon_setting("MASKED_GROUPS")
-        assert repr(value) in str(excinfo.value)
+    assert quote_ident('we"ird') == '"we""ird"'
 
 
-# =============================================================================
-# INTEGRATION TESTS
-# =============================================================================
+@pytest.mark.django_db
+def test_table_lookups():
+    assert check_table_exists("auth_user") is True
+    assert check_table_exists("no_such_table") is False
+    assert {"column_name": "email", "data_type": "character varying"} in get_table_columns("auth_user")
+    assert get_table_columns("no_such_table") == []
 
 
-class TestCoreIntegration:
-    """Test integration between core components"""
+@pytest.mark.parametrize("lookup", [check_table_exists, get_table_columns])
+def test_a_database_error_does_not_look_like_a_missing_table(lookup):
+    with patch("django_postgres_anon.utils.connection.cursor", side_effect=DatabaseError("connection lost")):
+        with pytest.raises(DatabaseError, match="connection lost"):
+            lookup("auth_user")
+    with patch("django_postgres_anon.utils.connection.cursor", side_effect=InterfaceError("connection already closed")):
+        assert validate_anon_extension() is False  # the check that is documented to never raise
 
-    @pytest.mark.django_db
-    def test_rule_preset_integration(self):
-        """Rules and presets work together correctly"""
-        # Create rules
-        email_rule = baker.make(MaskingRule, table_name="users", column_name="email", function_expr="anon.fake_email()")
 
-        name_rule = baker.make(
-            MaskingRule, table_name="users", column_name="first_name", function_expr="anon.fake_first_name()"
-        )
+@pytest.mark.django_db
+def test_operations_are_logged_unless_logging_is_off(settings):
+    create_operation_log("apply", user=None, details={"rules": 5}, success=False, error_message="no such column")
 
-        # Create preset and associate rules
-        preset = baker.make(MaskingPreset, name="User Anonymization")
-        preset.rules.add(email_rule, name_rule)
+    log = MaskingLog.objects.get()
+    assert (log.operation, log.user, log.details) == ("apply", "", {"rules": 5})
+    assert (log.success, log.error_message) == (False, "no such column")
 
-        # Test relationships
-        assert preset.rules.count() == 2
-        assert email_rule in preset.rules.all()
-        assert name_rule in preset.rules.all()
+    settings.POSTGRES_ANON = {**settings.POSTGRES_ANON, "ENABLE_LOGGING": False}
 
-    @pytest.mark.django_db
-    def test_config_model_integration(self):
-        """Configuration integrates with model behavior"""
-        # Create rule with default role from config
-        baker.make(MaskingRule)
-
-        # Config should provide the default role name
-        default_role = get_anon_setting("DEFAULT_MASKED_ROLE")
-        assert isinstance(default_role, str)
-        assert len(default_role) > 0
-
-        # Create a masked role with the default name
-        role = baker.make(MaskedRole, role_name=default_role)
-        assert role.role_name == default_role
+    assert create_operation_log("apply") is None
+    assert MaskingLog.objects.count() == 1
