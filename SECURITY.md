@@ -132,8 +132,9 @@ switch to the masked role. Both show up in your error reporting like any
 other exception.
 
 The log is an ordinary table. The admin shows it read-only, but anyone
-who can write to the database can change it, and error messages are
-stored as the database returned them.
+who can write to the database can change it. When a mask fails on a row,
+the database's message quotes the real value, so `anon_dump` and
+`anon_validate` neither log nor print that message.
 
 ## Security Best Practices
 

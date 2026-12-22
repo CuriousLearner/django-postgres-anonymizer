@@ -172,8 +172,18 @@ class Command(BaseCommand):
 
             connection_args, env = self._masked_connection(masked_role)
             cmd += connection_args
-            result = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)  # nosec B603
+            env["LC_ALL"] = "C"  # in other languages, pg_dump does not print the words that are looked for below
+            # errors: the messages of the server have the encoding of the database
+            result = subprocess.run(cmd, env=env, capture_output=True, errors="replace", check=False)  # nosec B603
             if result.returncode:
+                # With these words, pg_dump has lost the connection. They count only before the server's message, which
+                # quotes the real value when a mask fails on a row
+                if "PQgetCopyData() failed" not in result.stderr.split("Error message from server")[0]:
+                    result.stderr = re.sub(
+                        r"(?s)(Error message from server: ).*?(\n[^\n]*ommand was: [^\n]*)?$",
+                        r"\1not shown, because it can quote a real value. The log of the database server has it\2",
+                        result.stderr,
+                    )
                 raise AnonymizationError(f"pg_dump failed: {result.stderr}")
         except (AnonymizationError, DatabaseError, OSError) as e:  # OSError: e.g. pg_dump is not installed
             create_operation_log(operation="dump", success=False, error_message=str(e), details=details)
@@ -197,7 +207,8 @@ class Command(BaseCommand):
         # The server and the options of Django's own connection. The options can come from OPTIONS, a service file or
         # PGOPTIONS, and go into a connection string because those in a service file would replace PGOPTIONS
         info = connection.connection.info
-        role_option = " -c role=" + re.sub(r"([\\\s])", r"\\\1", masked_role)
+        # pg_dump 14 prints warnings, and one from a masking function can quote a real value
+        role_option = " -c client_min_messages=error -c role=" + re.sub(r"([\\\s])", r"\\\1", masked_role)
         params = {
             "host": info.host,
             "port": info.port,
@@ -214,7 +225,7 @@ class Command(BaseCommand):
         check = ["--no-psqlrc", "--quiet", "--no-align", "--tuples-only", "--command", "RESET ROLE;" + MASKING_SQL]
         psql, env = connection.client.settings_to_cmd_args_env(settings, ["--no-password", *check])
         env = {**os.environ, **(env or {})}
-        result = subprocess.run(psql, env=env, capture_output=True, text=True, check=False)  # nosec B603
+        result = subprocess.run(psql, env=env, capture_output=True, errors="replace", check=False)  # nosec B603
         if result.returncode:
             raise AnonymizationError(f"cannot connect as {masked_role}: {result.stderr.strip()}\n{POOLER_HINT}")
         user, masking, masks_seen = result.stdout.rstrip("\n").rsplit("|", 2)
