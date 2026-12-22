@@ -173,7 +173,8 @@ def create_masked_role(role_name: str) -> bool:
                            SELECT 1 FROM pg_shseclabel l
                            WHERE l.objoid = pg_roles.oid AND l.classoid = 'pg_authid'::regclass
                              AND l.provider = 'anon' AND l.label = 'MASKED'
-                       )
+                       ),
+                       pg_has_role(oid, 'pg_read_all_data', 'USAGE')
                 FROM pg_roles WHERE rolname = %s
                 """,
                 [role_name],
@@ -197,6 +198,8 @@ def create_masked_role(role_name: str) -> bool:
             cursor.execute(f"SECURITY LABEL FOR anon ON ROLE {role} IS 'MASKED'")
             cursor.execute(f"GRANT pg_read_all_data TO {role}")
             MaskedRole.objects.update_or_create(role_name=role_name, defaults={"is_applied": True})
+            if row is None or not row[2]:  # otherwise the role could read every table already
+                create_operation_log("role", details={"role": role_name, "created": row is None})
     except DatabaseError as e:
         logger.warning("Failed to set up masked role %s: %s", role_name, e)
         return False

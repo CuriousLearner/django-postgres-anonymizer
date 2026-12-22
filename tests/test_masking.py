@@ -324,6 +324,48 @@ def test_create_masked_role_sets_up_existing_masked_roles_again(db):
         assert cursor.fetchone()[0]
 
 
+def test_giving_a_masked_role_its_read_access_is_logged(db):
+    """The role can read every table from then on, so it belongs in the audit log"""
+    role = "test_logged_role"
+    assert create_masked_role(role)
+    assert create_masked_role(role)  # changes nothing
+    assert not create_masked_role(connection.settings_dict["USER"])  # refused
+    with connection.cursor() as cursor:
+        cursor.execute(f"REVOKE pg_read_all_data FROM {role}")
+    assert create_masked_role(role)  # gives the access back
+
+    logs = MaskingLog.objects.filter(operation="role").order_by("pk")
+    assert [log.details for log in logs] == [{"role": role, "created": True}, {"role": role, "created": False}]
+
+
+def test_a_role_is_not_set_up_without_its_log_entry(db, monkeypatch):
+    def refuse(**kwargs):
+        raise DatabaseError("the log table refuses the entry")
+
+    monkeypatch.setattr(MaskingLog.objects, "create", refuse)
+
+    assert not create_masked_role("test_unlogged_role")
+
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = 'test_unlogged_role'")
+        assert cursor.fetchone() is None
+
+
+@pytest.mark.django_db(databases=["default", "other"])
+def test_first_use_sets_the_role_up_when_the_log_is_in_another_database(settings):
+    class LogRouter:
+        def db_for_write(self, model, **hints):
+            return "other" if model is MaskingLog else None
+
+    settings.DATABASE_ROUTERS = [LogRouter()]
+    role = "test_routed_log_role"
+
+    with anonymized_data(role):
+        assert current_role() == role
+
+    assert MaskingLog.objects.using("other").get(operation="role").details["role"] == role
+
+
 def test_refuses_async_views_and_generators(email_rule):
     @use_anonymized_data
     def rows():
@@ -1198,9 +1240,12 @@ def test_preset_functions_exist_in_the_extension(db, preset):
 
 
 def test_anon_init_enables_dynamic_masking_for_new_connections(db):
-    call_command("anon_init", verbosity=0)
-
     with connection.cursor() as cursor:
+        database = connection.settings_dict["NAME"]
+        cursor.execute(f'ALTER DATABASE "{database}" RESET anon.transparent_dynamic_masking')  # undone with the test
+
+        call_command("anon_init", verbosity=0)
+
         cursor.execute(
             """
             SELECT setconfig FROM pg_db_role_setting

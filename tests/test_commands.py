@@ -45,16 +45,14 @@ def masked_columns():
 # anon_init command tests
 @pytest.mark.django_db
 def test_anon_init_behavior():
-    """anon_init reports an existing install, and logs the version when it initializes the extension"""
+    """anon_init says whether it initialized the extension, and logs every run: each one switches masking on"""
     assert "already initialized" in call_command_with_output("anon_init")
-    assert not MaskingLog.objects.exists()
-
     with connection.cursor() as cursor:
         cursor.execute("SELECT anon.reset()")
     assert "initialized successfully" in call_command_with_output("anon_init")
-    log = MaskingLog.objects.get(operation="init")
-    assert log.success
-    assert "version" in log.details
+
+    logs = MaskingLog.objects.filter(operation="init")
+    assert [(log.success, "version" in log.details) for log in logs] == [(True, True)] * 2
 
 
 # anon_apply command tests
@@ -576,6 +574,7 @@ def test_anon_drop_dry_run():
     assert "Would remove: public.auth_user.email" in output
     assert "Nothing to remove" not in output
     assert ("public.auth_user", "email") in masked_columns()
+    assert not MaskingLog.objects.filter(operation="drop").exists()  # nothing was dropped
 
 
 @pytest.mark.django_db
@@ -749,6 +748,35 @@ def test_anon_apply_dry_run_prints_sql_without_applying():
     assert 'Would apply: SECURITY LABEL FOR anon ON COLUMN "auth_user"."email"' in output
     rule.refresh_from_db()
     assert rule.applied_at is None
+
+
+@pytest.mark.django_db
+def test_failed_dry_runs_are_not_logged(tmp_path):
+    # Without a mask in the database, anon_drop has no reason to look the bad table name up
+    apply_rules(
+        [MaskingRule.objects.create(table_name="auth_user", column_name="email", function_expr="anon.fake_email()")]
+    )
+    (tmp_path / "rules.yaml").write_text("- table: auth_user\n")  # no column or function
+
+    for command in (["anon_load_yaml", str(tmp_path / "rules.yaml")], ["anon_drop", "--table", "a.b.c.d"]):
+        with pytest.raises(CommandError):
+            call_command(*command, "--dry-run", stdout=StringIO())
+
+    assert not MaskingLog.objects.exists()
+
+
+@pytest.mark.django_db
+def test_anon_dump_stops_and_logs_a_failure_when_a_rule_cannot_be_applied(tmp_path):
+    """The column would hold real data in the dump"""
+    baker.make(MaskingRule, table_name="missing_table", column_name="email", function_expr="anon.fake_email()")
+
+    with pytest.raises(CommandError, match="Failed to apply masking rules"):
+        call_command("anon_dump", str(tmp_path / "dump.sql"), stdout=StringIO())
+
+    assert not (tmp_path / "dump.sql").exists()
+    log = MaskingLog.objects.get(operation="dump")
+    assert not log.success
+    assert "missing_table" in log.error_message
 
 
 @pytest.mark.django_db

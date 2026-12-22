@@ -91,26 +91,26 @@ class Command(BaseCommand):
                 # 5. Summary
                 self._print_summary(removed_labels, removed_rules, removed_presets, removed_roles, errors, options)
 
-                # Log the operation
-                create_operation_log(
-                    operation="drop",
-                    details={
-                        "table_filter": options.get("table"),
-                        "column_filter": options.get("column"),
-                        "labels_removed": len(removed_labels),
-                        "rules_removed": len(removed_rules),
-                        "presets_removed": len(removed_presets),
-                        "roles_removed": len(removed_roles),
-                        "errors": len(errors),
-                        "remove_extension": options["remove_extension"],
-                        "remove_data": options["remove_data"],
-                        "dry_run": options["dry_run"],
-                    },
-                    success=len(errors) == 0,
-                )
+                if not options["dry_run"]:
+                    create_operation_log(
+                        operation="drop",
+                        details={
+                            "table_filter": options.get("table"),
+                            "column_filter": options.get("column"),
+                            "labels_removed": len(removed_labels),
+                            "rules_removed": len(removed_rules),
+                            "presets_removed": len(removed_presets),
+                            "roles_removed": len(removed_roles),
+                            "errors": len(errors),
+                            "remove_extension": options["remove_extension"],
+                            "remove_data": options["remove_data"],
+                        },
+                        success=len(errors) == 0,
+                    )
 
         except Exception as e:
-            create_operation_log(operation="drop", success=False, error_message=str(e))
+            if not options["dry_run"]:
+                create_operation_log(operation="drop", success=False, error_message=str(e))
             raise CommandError(f"Failed to remove anonymization, nothing was changed: {e}")
 
     def _remove_security_labels(self, options, errors):

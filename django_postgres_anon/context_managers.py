@@ -45,10 +45,12 @@ def anonymized_data(role_name: str | None = None, auto_create: bool = True) -> G
         AnonymizationError: If dynamic masking is not active, or the role is not set up for
             masking and cannot be created. The block never runs with real data in that case.
     """
-    with transaction.atomic(), _refuse_other_databases():
+    with transaction.atomic():
+        # Before the other databases are refused: a router can keep the log entry about a new role in one of them
         previous_role = switch_to_role(role_name or get_anon_setting("DEFAULT_MASKED_ROLE"), auto_create=auto_create)
         try:
-            yield
+            with _refuse_other_databases():
+                yield
         finally:
             restore_role(previous_role)
 

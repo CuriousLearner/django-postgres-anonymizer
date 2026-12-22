@@ -54,7 +54,6 @@ class Command(BaseCommand):
                 "applied_count": len(applied),
                 "errors": errors,
                 "table_filter": options.get("table"),
-                "dry_run": False,
             },
             success=not errors,
         )

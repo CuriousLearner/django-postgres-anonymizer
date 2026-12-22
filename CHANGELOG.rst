@@ -18,12 +18,15 @@ Unreleased
   extension
 * Run ``python manage.py migrate``. Migration ``0004`` shortens preset descriptions that hold the path of the
   file they were loaded from to the file's name, because ``anon_dump`` copies them. Migration ``0005`` drops
-  ``MaskingPreset.preset_type``
+  ``MaskingPreset.preset_type``, and ``0006`` adds an operation type to ``MaskingLog``
 * Remove ``--force`` from ``anon_init`` and ``--preset-type`` from ``anon_load_yaml`` in your scripts
 * Make ``MaskedGroupsMixin`` the first base class of the Django REST framework views that users in
   ``MASKED_GROUPS`` call with a token, a JWT or basic authentication. ``AnonRoleMiddleware`` now raises an
   error instead of sending them the view's response, which held real data. A view that hands out or deletes
   their tokens needs a URL named ``login`` or ``logout`` instead
+* ``MaskingLog`` entries no longer have a ``dry_run`` key in their details, so a query that filters or excludes
+  by ``details__dry_run`` misses every new entry. To leave out the dry runs that earlier releases recorded,
+  use ``exclude(details__contains={"dry_run": True})``
 * ``anon_validate --strict`` fails when a view can show a masked column unmasked. The warning says what to do
 * Rules loaded from a preset by an earlier release keep their slower functions. To replace
   ``anon.lorem_ipsum()``, by far the slowest, run
@@ -82,6 +85,9 @@ Unreleased
 
 **Fixed**
 
+* ``MaskingLog`` records when a masked role gets its read access to every table, every run of ``anon_init``,
+  which switches dynamic masking on, and a dump that stops because a rule cannot be applied. It no longer
+  records ``anon_drop --dry-run``, which looked like a real removal, or a failed ``anon_load_yaml --dry-run``
 * ``anon_load_yaml`` keeps the ``description`` of a YAML file that has no ``name``
 * ``@use_anonymized_data`` below ``@api_view``, or on a REST framework handler, says where to put it instead of
   failing with ``.accepted_renderer not set on Response``

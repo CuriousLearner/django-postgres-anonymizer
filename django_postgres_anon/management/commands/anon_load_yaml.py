@@ -73,9 +73,10 @@ class Command(BaseCommand):
             )
 
         except Exception as e:
-            create_operation_log(
-                operation="load_yaml", success=False, error_message=str(e), details={"file_path": file_path}
-            )
+            if not options["dry_run"]:
+                create_operation_log(
+                    operation="load_yaml", success=False, error_message=str(e), details={"file_path": file_path}
+                )
             raise CommandError(f"Failed to load YAML: {e}")
 
     def _load_yaml_file(self, file_path):

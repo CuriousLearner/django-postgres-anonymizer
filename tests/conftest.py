@@ -14,7 +14,7 @@ def django_db_setup(django_db_setup, django_db_blocker):
 
     with django_db_blocker.unblock():
         call_command("anon_init", verbosity=0)
-        # anon_init logs when it initializes a fresh database, and tests look up the log entries they create
+        # anon_init logs its run, and tests look up the log entries they create
         MaskingLog.objects.all().delete()
 
 

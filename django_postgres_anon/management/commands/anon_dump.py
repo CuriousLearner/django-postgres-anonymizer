@@ -144,6 +144,7 @@ class Command(BaseCommand):
         if errors:
             for error in errors:
                 self.stdout.write(self.style.ERROR(f"  ❌ {error}"))
+            create_operation_log(operation="dump", success=False, error_message="\n".join(errors))
             raise CommandError("Failed to apply masking rules required for anonymized dump")
 
         self.stdout.write(self.style.SUCCESS("✅ All masking rules applied successfully"))
