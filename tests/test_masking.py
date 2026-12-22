@@ -28,6 +28,7 @@ from django.test import AsyncClient, Client, RequestFactory
 from django.test.utils import CaptureQueriesContext
 from django.urls import include, path
 from django.views import View
+from django.views.generic import ListView
 
 from django_postgres_anon import get_available_presets, get_preset_path
 from django_postgres_anon.admin import MaskingRuleAdmin
@@ -272,8 +273,12 @@ def test_decorator_and_mixin_use_the_role_they_name(db):
     class ReportView(AnonymizedDataMixin, View):
         anonymized_role = "test_masked_view"
 
+        def setup(self, request):
+            super().setup(request)
+            self.first_role = current_role()
+
         def get(self, request):
-            return HttpResponse(current_role())
+            return HttpResponse(f"{self.first_role} {current_role()}")
 
     with pytest.raises(AnonymizationError, match="not set up for masking"):
         use_anonymized_data("test_masked_report", auto_create=False)(report)()
@@ -281,7 +286,55 @@ def test_decorator_and_mixin_use_the_role_they_name(db):
     assert report.__name__ == "report"
     with pytest.raises(AnonymizationError, match="not set up for masking"):
         ReportView.as_view(auto_create_role=False)(RequestFactory().get("/"))
-    assert ReportView.as_view()(RequestFactory().get("/")).content.decode() == "test_masked_view"
+    assert ReportView.as_view()(RequestFactory().get("/")).content.decode() == "test_masked_view test_masked_view"
+    view = ReportView.as_view(anonymized_role="test_masked_report")
+    assert view(RequestFactory().get("/")).content.decode() == "test_masked_report test_masked_report"
+
+
+def test_mixin_masks_what_a_view_reads_before_its_handler(email_rule):
+    class EarlyReads:
+        def setup(self, request):
+            super().setup(request)
+            self.from_setup = read()
+
+        def dispatch(self, request):
+            self.from_dispatch = read()
+            return super().dispatch(request)
+
+    class ReportView(EarlyReads, AnonymizedDataMixin, View):
+        @classmethod
+        def as_view(cls):
+            return super().as_view()
+
+        def get(self, request):
+            return HttpResponse(f"{self.from_setup} {self.from_dispatch}")
+
+    emails = ReportView.as_view()(RequestFactory().get("/")).content.decode().split()
+    assert len(emails) == 2
+    assert all(is_fake_email(email) for email in emails)
+
+
+def test_mixin_refuses_to_come_after_the_view_class():
+    """Python would then take as_view() from View, and nothing would be masked"""
+    with pytest.raises(TypeError, match="List AnonymizedDataMixin, or your base class that has it, before"):
+        type("ReportView", (ListView, AnonymizedDataMixin), {})
+
+
+def test_mixin_follows_a_role_per_request_and_masks_a_direct_call_of_dispatch(db):
+    class ReportView(AnonymizedDataMixin, View):
+        @property
+        def anonymized_role(self):
+            return self.request.GET["role"]
+
+        def get(self, request):
+            return HttpResponse(current_role())
+
+    assert create_masked_role("test_masked_view")  # the default masked role, which runs setup(), cannot create it
+    request = RequestFactory().get("/", {"role": "test_masked_view"})
+    assert ReportView.as_view()(request).content.decode() == "test_masked_view"
+    view = ReportView()
+    view.setup(request)
+    assert view.dispatch(request).content.decode() == "test_masked_view"
 
 
 @pytest.mark.django_db(databases=["default", "other"])

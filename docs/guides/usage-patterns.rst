@@ -187,6 +187,10 @@ view then authenticates inside the masked block, with the limits listed in `Djan
        model = SensitiveModel  # All queries automatically anonymized
        template_name = 'report.html'
 
+List the mixin before the view class or viewset. The whole view runs as the masked role, including ``setup()``,
+``dispatch()`` and the other mixins. None of them can write to the database, and a lookup on a masked column does not
+find the real value.
+
 Combining Patterns
 ------------------
 

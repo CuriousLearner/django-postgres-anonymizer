@@ -27,6 +27,16 @@ Unreleased
   ``MASKED_GROUPS`` call with a token, a JWT or basic authentication. ``AnonRoleMiddleware`` now raises an
   error instead of sending them the view's response, which held real data. A view that hands out or deletes
   their tokens needs a URL named ``login`` or ``logout`` instead
+* ``AnonymizedDataMixin`` masks the whole view now, including ``setup()``, ``dispatch()`` with its decorators, and the
+  mixins listed before it. Check what these do in your views:
+
+  * They can no longer write to the database. Move a write, for example to an access log, into a middleware that
+    comes before ``AnonRoleMiddleware``. With a database cache, put ``cache_page`` around ``as_view()`` in the URLconf
+  * They can no longer read another database
+  * Their lookups see masked values. A check for a blocked email address no longer finds it when the column is masked
+
+* List ``AnonymizedDataMixin`` before the view class or viewset. ``class ReportView(ListView, AnonymizedDataMixin)``
+  never masked anything, and raises ``TypeError`` now
 * ``MaskingLog`` entries no longer have a ``dry_run`` key in their details, so a query that filters or excludes
   by ``details__dry_run`` misses every new entry. To leave out the dry runs that earlier releases recorded,
   use ``exclude(details__contains={"dry_run": True})``
@@ -126,6 +136,8 @@ Unreleased
 
 **Fixed**
 
+* ``AnonymizedDataMixin`` masks everything that a view reads. What ``setup()``, the view's own ``dispatch()`` or a
+  mixin listed before it read was real data
 * ``anon_dump`` no longer writes real data when Django connects through a pooler in transaction mode, such as
   PgBouncer. ``pg_dump`` could switch to the masked role on one server connection and read the tables on
   another, and the role stayed on a connection that other clients then used. The role is now also one of the
