@@ -589,8 +589,65 @@ def test_anon_apply_dry_run_lists_the_labels_of_child_tables(child_table_rule):
 
     call_command("anon_apply", "--dry-run", stdout=out)
 
-    schema, table = child_table_rule.leaf.split(".")
-    assert f'Would apply: SECURITY LABEL FOR anon ON COLUMN "{schema}"."{table}"."ssn"' in out.getvalue()
+    assert f'Would apply: SECURITY LABEL FOR anon ON COLUMN {child_table_rule.leaf}."ssn"' in out.getvalue()
+
+
+def test_anon_drop_column_leaves_the_other_columns_of_child_tables(child_table_rule):
+    region_rule = MaskingRule.objects.create(
+        table_name="visits", column_name="region", function_expr="anon.random_string(2)"
+    )
+    assert apply_rules([region_rule]) == ([region_rule], [])
+
+    call_command("anon_drop", "--table", "visits", "--column", "ssn", stdout=StringIO())
+
+    assert column_label(child_table_rule.leaf, "ssn") is None
+    assert column_label(child_table_rule.leaf, "region") is not None
+
+
+def test_rule_on_a_parent_table_masks_a_child_table_with_a_dot_in_its_name(db):
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE TABLE visits (id int, region text, ssn text) PARTITION BY LIST (region)")
+        cursor.execute("""CREATE TABLE "visits_2025.01" PARTITION OF visits FOR VALUES IN ('eu')""")
+    rule = MaskingRule.objects.create(table_name="visits", column_name="ssn", function_expr="anon.random_string(8)")
+
+    assert apply_rules([rule]) == ([rule], [])
+    assert column_label('"visits_2025.01"', "ssn") is not None
+
+    call_command("anon_drop", "--table", "visits", stdout=StringIO())
+    assert column_label('"visits_2025.01"', "ssn") is None
+
+
+def test_rule_with_an_unusable_table_name_does_not_block_other_rules(email_rule):
+    """Applying a rule looks up the table of every rule for the column, which must not fail on one bad name"""
+    bad_rule = MaskingRule.objects.create(
+        table_name="other_database.public.users", column_name="email", function_expr="anon.fake_email()"
+    )
+    with connection.cursor() as cursor:
+        cursor.execute("SECURITY LABEL FOR anon ON COLUMN people.email IS NULL")
+        # With any child table in the database, PostgreSQL looks the names up even for a table without children
+        cursor.execute("CREATE TABLE logs (id int) PARTITION BY RANGE (id)")
+        cursor.execute("CREATE TABLE logs_1 PARTITION OF logs FOR VALUES FROM (0) TO (10)")
+
+    applied, errors = apply_rules([bad_rule, email_rule])
+
+    assert applied == [email_rule]
+    assert column_label("people", "email") is not None
+    assert len(errors) == 1
+    assert errors[0].startswith("other_database.public.users.email: ")
+
+
+@pytest.mark.parametrize(("column", "enabled"), [("ssn", False), ("region", True)])
+def test_only_an_enabled_rule_for_the_same_column_keeps_the_parent_rule_out(child_table_rule, column, enabled):
+    leaf = child_table_rule.leaf
+    MaskingRule.objects.create(
+        table_name=leaf, column_name=column, function_expr="anon.random_string(5)", enabled=enabled
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(f"SECURITY LABEL FOR anon ON COLUMN {leaf}.ssn IS NULL")
+
+    assert apply_rules([child_table_rule]) == ([child_table_rule], [])
+
+    assert column_label(leaf, "ssn") == "MASKED WITH FUNCTION anon.random_string(8)"
 
 
 @pytest.mark.parametrize("unmask_parent", ["disable", "anon_drop", "apply"])

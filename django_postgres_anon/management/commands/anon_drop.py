@@ -11,10 +11,10 @@ from django_postgres_anon.utils import (
     validate_anon_extension,
 )
 
-# Masked columns as (table, column). The extension also labels its own schemas and functions, so only
-# table columns count. The column and the list of tables are optional filters
+# Masked columns as (quoted table reference, table name, column). The extension also labels its own
+# schemas and functions, so only table columns count. The column and the list of tables are optional filters
 LABELED_COLUMNS_SQL = """
-    SELECT n.nspname || '.' || c.relname, a.attname
+    SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relname), n.nspname || '.' || c.relname, a.attname
     FROM pg_seclabel l
     JOIN pg_class c ON c.oid = l.objoid
     JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -120,20 +120,22 @@ class Command(BaseCommand):
                 if options["table"]:
                     table = options["table"]
                     # A column named on the command line is tried even without a label, so a typo fails
-                    own = [(table, options["column"])] if options["column"] else labeled([_table_ref(table)])
-                    table_column_pairs = []
-                    for name, column in own:
+                    if options["column"]:
+                        own = [(_table_ref(table), table, options["column"])]
+                    else:
+                        own = labeled([_table_ref(table)])
+                    labels = []
+                    for table_ref, table_name, column_name in own:
                         # Plus the tables below it that applying or disabling a rule on this table labels
-                        _table, *children = label_targets(cursor, table, column)
-                        child_labels = labeled([_table_ref(child) for child in children], column)
-                        table_column_pairs += [(name, column), *child_labels]
+                        _table, *children = label_targets(cursor, table, column_name)
+                        labels += [(table_ref, table_name, column_name), *labeled(children, column_name)]
                 else:
-                    table_column_pairs = labeled()
+                    labels = labeled()
 
                 # Remove labels
-                for table_name, column_name in table_column_pairs:
+                for table_ref, table_name, column_name in labels:
                     try:
-                        sql = generate_remove_anonymization_sql(table_name, column_name)
+                        sql = generate_remove_anonymization_sql(table_name, column_name, table_ref)
 
                         if options["dry_run"]:
                             self.stdout.write(f"Would remove: {table_name}.{column_name}")

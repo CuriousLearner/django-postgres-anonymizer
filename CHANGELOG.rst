@@ -13,6 +13,8 @@ Unreleased
 
 * Run ``python manage.py anon_apply`` after upgrading. Rules applied by an earlier release labeled only their
   own table, so partitions and child tables stay unmasked until the rules are applied again
+* ``anon_dump`` writes the rows of a partition to load through its parent table. A dump of a single partition
+  therefore restores only into a database that has the parent table
 
 **Fixed**
 

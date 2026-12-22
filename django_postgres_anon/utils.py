@@ -196,34 +196,49 @@ def _table_ref(table_name: str) -> str:
     return ".".join(quote_ident(part) for part in table_name.split("."))
 
 
-def _column_ref(table_name: str, column_name: str) -> str:
-    return f"{_table_ref(table_name)}.{quote_ident(column_name)}"
+def _is_local_name(table_name: str) -> bool:
+    """Whether to_regclass() looks the name up instead of raising: a table, with its schema or without"""
+    parts = table_name.split(".")
+    if len(parts) == 3 and parts[0] == connection.settings_dict["NAME"]:
+        parts = parts[1:]
+    return len(parts) <= 2 and all(parts)
 
 
-def generate_anonymization_sql(rule, table_name=None):
-    """Generate the SECURITY LABEL statement that masks a rule's column, in the rule's table or in ``table_name``"""
+def generate_anonymization_sql(rule, table_ref=None):
+    """Generate the SECURITY LABEL statement that masks a rule's column.
+
+    ``table_ref`` is a quoted reference to the table that takes the label when that is not the rule's
+    own table, as label_targets() returns.
+    """
     # The expression is embedded in a string literal, so double any single quotes it contains
     expression = rule.get_rendered_function().replace("'", "''")
+    table = table_ref or _table_ref(rule.table_name)
     return (
-        f"SECURITY LABEL FOR anon ON COLUMN {_column_ref(table_name or rule.table_name, rule.column_name)} "
+        f"SECURITY LABEL FOR anon ON COLUMN {table}.{quote_ident(rule.column_name)} "
         f"IS 'MASKED WITH FUNCTION {expression}'"
     )
 
 
-def generate_remove_anonymization_sql(table_name, column_name):
-    """Generate the SECURITY LABEL statement that removes masking from a column"""
-    return f"SECURITY LABEL FOR anon ON COLUMN {_column_ref(table_name, column_name)} IS NULL"
+def generate_remove_anonymization_sql(table_name, column_name, table_ref=None):
+    """Generate the SECURITY LABEL statement that removes masking from a column. ``table_ref`` as above"""
+    table = table_ref or _table_ref(table_name)
+    return f"SECURITY LABEL FOR anon ON COLUMN {table}.{quote_ident(column_name)} IS NULL"
 
 
 def label_targets(cursor, table_name: str, column_name: str) -> list[str]:
-    """The tables that carry the label of a rule on ``table_name``: that table, then the tables below it.
+    """The tables that carry the label of a rule on ``table_name``, as quoted references.
 
-    A partition or an inheritance child does not take its parent's label, and both pg_dump and queries
-    on the child read the child's own label, so each one is labeled too. A child with its own enabled
-    rule for the column keeps that rule's label: it is left out, together with the tables below it.
+    That is the table itself, then the tables below it. A partition or an inheritance child does not
+    take its parent's label, and both pg_dump and queries on the child read the child's own label, so
+    each one is labeled too. A child with its own enabled rule for the column keeps that rule's label:
+    it is left out, together with the tables below it.
     """
     from django_postgres_anon.models import MaskingRule
 
+    table = _table_ref(table_name)
+    if not _is_local_name(table_name):
+        # The lookup below would raise. The label statement fails instead, for this rule alone
+        return [table]
     own_rules = MaskingRule.objects.filter(enabled=True, column_name=column_name).values_list("table_name", flat=True)
     cursor.execute(
         """
@@ -233,17 +248,18 @@ def label_targets(cursor, table_name: str, column_name: str) -> list[str]:
         children AS (
             SELECT inhrelid FROM pg_inherits
             WHERE inhparent = to_regclass(%s) AND inhrelid NOT IN (SELECT oid FROM own WHERE oid IS NOT NULL)
-            UNION ALL
+            UNION
             SELECT i.inhrelid FROM pg_inherits i JOIN children c ON i.inhparent = c.inhrelid
             WHERE i.inhrelid NOT IN (SELECT oid FROM own WHERE oid IS NOT NULL)
         )
-        SELECT n.nspname || '.' || c.relname
+        SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relname)
         FROM children JOIN pg_class c ON c.oid = children.inhrelid JOIN pg_namespace n ON n.oid = c.relnamespace
         """,
-        [[_table_ref(name) for name in own_rules], _table_ref(table_name)],
+        # A rule with a name that cannot be looked up must not stop the rules for other tables
+        [[_table_ref(name) for name in own_rules if _is_local_name(name)], table],
     )
     # The table itself comes first, so a missing table still fails
-    return [table_name, *(row[0] for row in cursor.fetchall())]
+    return [table, *(row[0] for row in cursor.fetchall())]
 
 
 def apply_rules(rules) -> tuple[list, list[str]]:
@@ -260,8 +276,8 @@ def apply_rules(rules) -> tuple[list, list[str]]:
             continue
         try:
             with transaction.atomic(), connection.cursor() as cursor:
-                for table in label_targets(cursor, rule.table_name, rule.column_name):
-                    cursor.execute(generate_anonymization_sql(rule, table))
+                for table_ref in label_targets(cursor, rule.table_name, rule.column_name):
+                    cursor.execute(generate_anonymization_sql(rule, table_ref))
                 rule.mark_applied()
         except DatabaseError as e:
             errors.append(f"{rule}: {e}")

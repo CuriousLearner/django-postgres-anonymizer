@@ -38,8 +38,8 @@ class Command(BaseCommand):
         if options["dry_run"]:
             with connection.cursor() as cursor:
                 for rule in rules:
-                    for table in label_targets(cursor, rule.table_name, rule.column_name):
-                        self.stdout.write(f"Would apply: {generate_anonymization_sql(rule, table)}")
+                    for table_ref in label_targets(cursor, rule.table_name, rule.column_name):
+                        self.stdout.write(f"Would apply: {generate_anonymization_sql(rule, table_ref)}")
             self.stdout.write(self.style.SUCCESS(f"Dry run complete - {rules.count()} rules would be applied"))
             return
 
