@@ -21,6 +21,7 @@ from rest_framework.decorators import api_view
 from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework.viewsets import ViewSet
 
 from django_postgres_anon.context_managers import anonymized_data, mask_lazy_response
 from django_postgres_anon.decorators import use_anonymized_data
@@ -108,6 +109,11 @@ class AlwaysMaskedView(AnonymizedDataMixin, PeopleView):
     pass
 
 
+class AlwaysMaskedViewSet(AnonymizedDataMixin, ViewSet):
+    def list(self, request):
+        return Response({"email": read()})
+
+
 class OwnBlockView(PeopleView):
     """The middleware can't tell whether such a view also reads data outside its block"""
 
@@ -143,6 +149,7 @@ urlpatterns = [
     path("broken/", BrokenView.as_view()),
     path("cached/", cache_page(60)(OwnBlockView.as_view())),
     path("always-masked/", AlwaysMaskedView.as_view()),
+    path("always-masked-viewset/", AlwaysMaskedViewSet.as_view({"get": "list"})),
     path("decorated/", use_anonymized_data(PeopleView.as_view())),
     path("own-block/", OwnBlockView.as_view()),
     path("decorated-handler/", DecoratedHandlerView.as_view()),
@@ -246,6 +253,17 @@ def test_response_with_real_data_is_refused_for_masked_users(api, url):
 )
 def test_responses_without_real_data_are_not_refused(api, url, method):
     assert api(url, method=method).status_code in (200, 204)
+
+
+@pytest.mark.parametrize("url", ["/always-masked/", "/always-masked-viewset/"])
+def test_anonymized_data_mixin_masks_every_user(api, url):
+    assert is_fake_email(api(url, "developer").json()["email"])
+
+
+def test_anonymized_data_mixin_refuses_to_come_after_a_viewset():
+    """The as_view() of a viewset would never call the one of the mixin"""
+    with pytest.raises(TypeError, match="List AnonymizedDataMixin"):
+        type("ReportViewSet", (ViewSet, AlwaysMaskedView), {})
 
 
 @pytest.mark.parametrize("url", ["/unmasked/", "/masked/"])

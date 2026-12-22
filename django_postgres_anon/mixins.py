@@ -4,6 +4,7 @@ import contextlib
 import inspect
 
 from django_postgres_anon.context_managers import anonymized_data, mask_lazy_response
+from django_postgres_anon.decorators import use_anonymized_data
 from django_postgres_anon.utils import should_mask
 
 
@@ -11,8 +12,8 @@ class AnonymizedDataMixin:
     """
     Mixin for class-based views to automatically use anonymized data.
 
-    This mixin ensures all database operations within the view use anonymized data
-    by wrapping the dispatch method.
+    The whole view runs as the masked role, from setup() to the rendered response. List the mixin before
+    the view class.
 
     Example:
         >>> class SensitiveReportView(AnonymizedDataMixin, ListView):
@@ -29,15 +30,29 @@ class AnonymizedDataMixin:
     anonymized_role: str | None = None
     auto_create_role: bool = True
 
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        for base in cls.__mro__[: cls.__mro__.index(AnonymizedDataMixin)]:
+            # The as_view() of Django's View and of REST framework's viewsets does not call the one below
+            if "as_view" in vars(base) and not issubclass(base, AnonymizedDataMixin):
+                raise TypeError(
+                    f"{cls.__name__} would show real data. List AnonymizedDataMixin, or your base class that has it, "
+                    "before the view class"
+                )
+
+    @classmethod
+    def as_view(cls, *args, **initkwargs):
+        # Not only dispatch(): setup() runs before it, and so can the dispatch() of a subclass or another mixin
+        view = super().as_view(*args, **initkwargs)
+        role = initkwargs.get("anonymized_role", cls.anonymized_role)
+        if not isinstance(role, str):  # None, or a property that only dispatch() can read
+            role = None
+        return use_anonymized_data(role, initkwargs.get("auto_create_role", cls.auto_create_role))(view)
+
     def dispatch(self, request, *args, **kwargs):
-        """Override dispatch to use anonymized data context"""
-        if hasattr(request, "user"):
-            # Load the user as the real role: Django's session check compares the unmasked password hash
-            _ = request.user.is_authenticated
-        request.view_masks_data = True  # for AnonRoleMiddleware
-        with anonymized_data(role_name=self.anonymized_role, auto_create=self.auto_create_role):
-            response = super().dispatch(request, *args, **kwargs)
-            return mask_lazy_response(response, self.anonymized_role, self.auto_create_role)
+        # Again, for a role that the view chooses per request, and for code that calls dispatch() without as_view()
+        masked = use_anonymized_data(self.anonymized_role, self.auto_create_role)(super().dispatch)
+        return masked(request, *args, **kwargs)
 
 
 class MaskedGroupsMixin:
