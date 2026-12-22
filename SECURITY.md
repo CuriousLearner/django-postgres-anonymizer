@@ -104,8 +104,9 @@ applied from the admin are recorded too, and so is every mask that is
 removed by disabling or deleting a rule. When a masked role gets its
 read access to every table, that is recorded as well, whether a command
 or the first masked request sets the role up. A dry run leaves no entry,
-and neither does `anon_apply` without rules or an `anon_drop` that stops
-because `--confirm` is missing:
+and neither does `anon_apply` without rules or a command that stops
+before it starts its work, for example because the extension or a file is
+missing, so let scripts check the exit code as well. To read the log:
 
 ``` python
 from django_postgres_anon.models import MaskingLog

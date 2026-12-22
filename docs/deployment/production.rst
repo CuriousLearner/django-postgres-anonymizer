@@ -244,8 +244,8 @@ somebody renamed.
 Monitoring and Logging
 ----------------------
 
-The ``django_postgres_anon`` logger warns when a masked role cannot be set up, and when a mask stays after its rule was
-disabled or deleted. It does not log masked requests:
+The ``django_postgres_anon`` logger warns when the package creates a masked role, when it cannot set one up, and when a
+mask stays after its rule was disabled or deleted. It does not log masked requests:
 
 .. code-block:: python
 

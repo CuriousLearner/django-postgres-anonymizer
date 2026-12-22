@@ -187,6 +187,9 @@ def create_masked_role(role_name: str) -> bool:
             MaskedRole.objects.update_or_create(role_name=role_name, defaults={"is_applied": True})
             if row is None or not row[2]:  # otherwise the role could read every table already
                 create_operation_log("role", details={"role": role_name, "created": row is None})
+            if row is None:  # perhaps because of a misspelt name
+                message = "Created the masked role %s. It can read every table through the masks"
+                transaction.on_commit(lambda: logger.warning(message, role_name))  # anon_validate rolls it back
     except DatabaseError as e:
         logger.warning("Failed to set up masked role %s: %s", role_name, e)
         return False
