@@ -16,7 +16,7 @@ from asgiref.sync import async_to_sync, sync_to_async
 from django.contrib import admin, messages
 from django.contrib.admin.models import ADDITION, LogEntry
 from django.contrib.auth import SESSION_KEY
-from django.contrib.auth.models import Group, User
+from django.contrib.auth.models import AnonymousUser, Group, User
 from django.contrib.auth.views import LogoutView
 from django.contrib.sessions.models import Session
 from django.core.management import call_command
@@ -627,6 +627,25 @@ def test_decorator_refuses_querysets(db, queryset):
     """The caller can still filter one that has run, and that runs a new query"""
     with pytest.raises(AnonymizationError, match="queryset"):
         use_anonymized_data(queryset)()
+
+
+def test_decorator_keeps_an_exception_that_takes_no_attributes(db):
+    """Such as a frozen class of attrs. The caller can handle that exception, but not another one instead"""
+
+    class FrozenError(Exception):
+        def __setattr__(self, name, value):
+            if not name.startswith("__"):  # Python sets __traceback__
+                raise AttributeError(name)
+            super().__setattr__(name, value)
+
+    @use_anonymized_data
+    def view(request):
+        raise FrozenError
+
+    request = RequestFactory().get("/")
+    request.user = AnonymousUser()
+    with pytest.raises(FrozenError):
+        view(request)
 
 
 # Middleware

@@ -99,9 +99,12 @@ responses go through:
 
 - Responses without a body, such as a 204
 - Responses from the login and logout URLs above, and from a view that logs the user in with a session
-- Responses from a view that ``AnonymizedDataMixin`` or ``@use_anonymized_data`` masks for everyone
+- Responses that come unchanged from a view that ``AnonymizedDataMixin`` or ``@use_anonymized_data`` masks for
+  everyone. List a middleware that puts them into a new response before ``AnonRoleMiddleware``
 
-An ``anonymized_data()`` block inside the view is not enough: the view could read more data outside it.
+An ``anonymized_data()`` block inside the view is not enough, and neither is a decorated function that returns data to
+the view: the view could read more data outside them. The response of a decorated function that gets the request goes
+through, so read all data inside that function.
 
 The middleware can't recognize a user that the view doesn't store in ``request.user``, or a user object
 without Django groups. An object that a JWT library builds from the token alone has no groups.
@@ -173,6 +176,9 @@ Pattern 3: Decorator (View-Level)
        def get(self, request):
            data = User.objects.all()
            return JsonResponse({'data': list(data.values())})
+
+This masks ``get()`` alone. What ``setup()`` and ``dispatch()`` read is real. ``AnonymizedDataMixin`` below masks the
+whole view.
 
 With Django REST framework, put the decorator above ``@api_view``, or on the view's ``dispatch`` method. The
 view then authenticates inside the masked block, with the limits listed in `Django REST framework views`_.

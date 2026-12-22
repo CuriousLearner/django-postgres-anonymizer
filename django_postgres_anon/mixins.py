@@ -81,7 +81,7 @@ class MaskedGroupsMixin:
 
     def perform_authentication(self, request):
         super().perform_authentication(request)
-        request._request.view_masks_data = True  # for AnonRoleMiddleware
+        request._request.checked_user_id = getattr(request.user, "pk", None)  # for AnonRoleMiddleware
         if should_mask(request):
             self._masked_block.enter_context(anonymized_data())
             self._is_masked = True

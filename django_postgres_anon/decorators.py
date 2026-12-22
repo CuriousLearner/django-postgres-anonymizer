@@ -1,9 +1,10 @@
 """Decorators for dynamic anonymization role switching"""
 
+import contextlib
 import functools
 from collections.abc import Callable
 
-from django.http import HttpRequest
+from django.http import HttpRequest, HttpResponseBase
 
 from django_postgres_anon.context_managers import anonymized_data, mask_lazy_response
 
@@ -50,13 +51,23 @@ def use_anonymized_data(role_name: str | None = None, auto_create: bool = True):
     def decorator(func: Callable) -> Callable:
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
-            if args and isinstance(args[0], HttpRequest) and hasattr(args[0], "user"):
+            takes_request = args and isinstance(args[0], HttpRequest) and hasattr(args[0], "user")
+            if takes_request:
                 # Load the user as the real role: Django's session check compares the unmasked password hash
                 _ = args[0].user.is_authenticated
                 args[0]._acached_user = args[0].user  # request.auser() would load it again, as the masked role
-                args[0].view_masks_data = True  # for AnonRoleMiddleware
-            with anonymized_data(role_name=role_name, auto_create=auto_create):
-                return mask_lazy_response(func(*args, **kwargs), role_name, auto_create)
+            try:
+                with anonymized_data(role_name=role_name, auto_create=auto_create):
+                    result = mask_lazy_response(func(*args, **kwargs), role_name, auto_create)
+            except Exception as error:
+                if takes_request:
+                    with contextlib.suppress(AttributeError):  # some exceptions take no attributes
+                        error.is_masked = True  # for AnonRoleMiddleware
+                raise
+            # A function without the request is not the view, which can have read more data
+            if takes_request and isinstance(result, HttpResponseBase):
+                result.is_masked = True  # for AnonRoleMiddleware
+            return result
 
         return wrapper
 

@@ -1,5 +1,6 @@
 """Django REST framework views, which authenticate the user themselves after AnonRoleMiddleware has run"""
 
+import contextlib
 from types import SimpleNamespace
 
 import pytest
@@ -7,6 +8,7 @@ from django.contrib.auth import login
 from django.contrib.auth.models import Group, User
 from django.contrib.sessions.models import Session
 from django.core.cache import cache
+from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.http import HttpResponse, StreamingHttpResponse
 from django.template import engines
@@ -105,6 +107,16 @@ class UnmaskedSessionView(PeopleView):
     post = SessionView.post
 
 
+class HandlerSignsInView(MaskedGroupsMixin, PeopleView):
+    """The mixin has checked the caller, but not the user that the handler signs in"""
+
+    authentication_classes = ()
+
+    def get(self, request):
+        request.user = User.objects.get(username=request.headers["X-User"])
+        return super().get(request)
+
+
 class AlwaysMaskedView(AnonymizedDataMixin, PeopleView):
     pass
 
@@ -128,10 +140,46 @@ class DecoratedHandlerView(PeopleView):
         return super().get(request)
 
 
+class DecoratedDownloadView(PeopleView):
+    """Such a view can also read data outside its handler, for example in initial()"""
+
+    @method_decorator(use_anonymized_data)
+    def get(self, request):
+        return HttpResponse(read())
+
+
 @api_view(["GET"])
 @use_anonymized_data
 def decorator_below_api_view(request):
     return Response({"email": read()})
+
+
+def view_that_calls(helper):
+    """A view that authenticates the user, calls a function with @use_anonymized_data and then reads data itself"""
+
+    def view(request):
+        request.user = User.objects.get(username=request.headers["X-User"])
+        with contextlib.suppress(PermissionDenied):
+            use_anonymized_data(helper)(request)
+        return HttpResponse(read())
+
+    return view
+
+
+def refuse(request):
+    request.user = User.objects.get(username=request.headers["X-User"])
+    raise PermissionDenied
+
+
+def view_that_passes_data_on(request):
+    """The decorated function does not get the request, so what it does says nothing about the view"""
+
+    @use_anonymized_data
+    def refuse_name(name):
+        raise PermissionDenied(name)
+
+    request.user = User.objects.get(username=request.headers["X-User"])
+    refuse_name(read())
 
 
 def login_view(request):
@@ -153,7 +201,16 @@ urlpatterns = [
     path("decorated/", use_anonymized_data(PeopleView.as_view())),
     path("own-block/", OwnBlockView.as_view()),
     path("decorated-handler/", DecoratedHandlerView.as_view()),
+    path("decorated-download/", DecoratedDownloadView.as_view()),
     path("decorator-below/", decorator_below_api_view),
+    path("helper-returns-data/", view_that_calls(lambda request: read())),
+    path("helper-returns-response/", view_that_calls(lambda request: HttpResponse(read()))),
+    path("helper-raises/", view_that_calls(refuse)),
+    path("passes-data-on/", view_that_passes_data_on),
+    path("handler-signs-in/", HandlerSignsInView.as_view()),
+    path("decorated-stream/", use_anonymized_data(StreamView.as_view())),
+    path("refusal/", refuse),
+    path("decorated-refusal/", use_anonymized_data(refuse)),
     path("sign-in/", login_view),
     path("api/sign-in/", SessionView.as_view(), name="login"),
     path("api/sign-out/", SessionView.as_view(), name="knox_logout"),
@@ -234,12 +291,27 @@ def test_masked_users_can_log_in_and_out(api, url):
     assert Session.objects.filter(session_key="written").exists()
 
 
-@pytest.mark.parametrize("url", ["/unmasked/", "/stream/", "/own-block/", "/api/unmasked-sign-out/"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/unmasked/",
+        "/stream/",
+        "/own-block/",
+        "/helper-returns-data/",
+        "/helper-returns-response/",
+        "/helper-raises/",
+        "/passes-data-on/",
+        "/decorated-download/",
+        "/handler-signs-in/",
+        "/refusal/",  # an error page can show the message of the exception
+        "/api/unmasked-sign-out/",
+    ],
+)
 def test_response_with_real_data_is_refused_for_masked_users(api, url):
     with pytest.raises(AnonymizationError, match="MaskedGroupsMixin"):
         api(url)
 
-    assert api(url, "developer").status_code == 200
+    assert api(url, "developer").status_code in (200, 403)
 
 
 @pytest.mark.parametrize(
@@ -247,12 +319,14 @@ def test_response_with_real_data_is_refused_for_masked_users(api, url):
     [
         ("/always-masked/", "get"),
         ("/decorated/", "get"),
+        ("/decorated-stream/", "get"),
+        ("/decorated-refusal/", "get"),
         ("/unmasked/", "delete"),  # no body, so nothing to refuse
         ("/sign-in/", "get"),  # logs the user in with a session, which masks the next request
     ],
 )
 def test_responses_without_real_data_are_not_refused(api, url, method):
-    assert api(url, method=method).status_code in (200, 204)
+    assert api(url, method=method).status_code in (200, 204, 403)
 
 
 @pytest.mark.parametrize("url", ["/always-masked/", "/always-masked-viewset/"])
