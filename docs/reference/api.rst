@@ -247,7 +247,8 @@ Options:
 
 * ``output_file`` - Path to dump file (required)
 * ``--tables`` - Dump only these tables
-* ``--exclude-tables`` - Leave these tables out of the dump
+* ``--exclude-tables`` - Leave these tables out of the dump. ``migrate`` does not create them in the restored
+  database, because ``django_migrations`` lists their migrations as applied
 * ``--masked-role`` - Role to dump as (default: the ``DEFAULT_MASKED_ROLE`` setting)
 * ``--format`` - Dump format: only ``plain`` is supported for anonymized dumps (default: ``plain``)
 
@@ -255,7 +256,18 @@ Creates a PostgreSQL dump with anonymized data using ``pg_dump`` with anonymizer
 
 The command needs ``pg_dump`` and ``psql``. Never run it through a connection pooler: use the ``HOST`` and ``PORT`` of the database server itself. A pooler can run ``pg_dump``'s queries on a connection that does not have the masked role, or give a connection that has it to your application. The command stops when it sees that its connection is not masked, as with PgBouncer, but it cannot recognize every pooler. It also stops in a transaction that has not committed its masks, because ``pg_dump`` does not see them.
 
-The dump keeps the ``django_session``, ``django_admin_log`` and ``MaskingLog`` tables of every schema but leaves out their rows: session keys are live logins on the source database, admin log entries name the real objects they changed, and the masking log holds staff usernames and server paths.
+The dump keeps these tables of every schema but leaves out their rows:
+
+* Live logins on the source database: the session keys of Django (``django_session``) and django-allauth
+  (``usersessions_usersession``), and the tokens of Django REST framework (``authtoken_token``), simplejwt
+  (``token_blacklist_outstandingtoken``, ``token_blacklist_blacklistedtoken``) and django-oauth-toolkit
+  (``oauth2_provider_accesstoken``, ``oauth2_provider_refreshtoken``)
+* ``django_admin_log``, because its entries name the real objects they changed
+* The ``MaskingLog`` table, because it holds staff usernames and server paths
+
+A table of your own with a foreign key to one of these makes the restore fail. Leave it out with ``--exclude-tables``.
+
+Other secrets are in the dump until you add rules for them, for example those that django-allauth stores in ``socialaccount_socialapp``, ``socialaccount_socialtoken`` and ``mfa_authenticator``, and django-otp in ``otp_totp_totpdevice``. ``anon.random_string(40)`` masks a text column, and ``anon.ternary(true, '{}'::jsonb, data)`` a JSON column named ``data``.
 
 Rows of a partitioned table are written to load through the parent table, because a masked partition key may no longer fit the partition the row came from. A dump of a single partition therefore needs the parent table when it is restored.
 
