@@ -1,17 +1,10 @@
-"""Simple configuration helpers for django-postgres-anonymizer"""
+"""Settings, read from environment variables, the POSTGRES_ANON dict or their defaults, in that order"""
 
 import os
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 
-
-def get_setting(key: str, default=None):
-    """Get a setting from POSTGRES_ANON configuration with default fallback"""
-    return getattr(settings, "POSTGRES_ANON", {}).get(key, default)
-
-
-# Default values (moved from constants.py to keep config self-contained)
 DEFAULTS = {
     "DEFAULT_MASKED_ROLE": "masked_reader",
     "MASKED_GROUPS": ["view_masked_data"],
@@ -21,15 +14,7 @@ DEFAULTS = {
     "ENABLE_LOGGING": True,
 }
 
-# Environment variable mappings (12-factor compliant)
-ENV_VAR_MAPPING = {
-    "DEFAULT_MASKED_ROLE": "POSTGRES_ANON_DEFAULT_MASKED_ROLE",
-    "MASKED_GROUPS": "POSTGRES_ANON_MASKED_GROUPS",
-    "ENABLED": "POSTGRES_ANON_ENABLED",
-    "VALIDATE_FUNCTIONS": "POSTGRES_ANON_VALIDATE_FUNCTIONS",
-    "ALLOW_CUSTOM_FUNCTIONS": "POSTGRES_ANON_ALLOW_CUSTOM_FUNCTIONS",
-    "ENABLE_LOGGING": "POSTGRES_ANON_ENABLE_LOGGING",
-}
+ENV_PREFIX = "POSTGRES_ANON_"
 
 
 def _parse_env_bool(env_var: str, value: str) -> bool:
@@ -42,16 +27,14 @@ def _parse_env_bool(env_var: str, value: str) -> bool:
 
 
 def get_anon_setting(key: str):
-    """Get anonymization setting with built-in default (12-factor compliant)"""
-    # First check environment variables (12-factor principle)
-    env_var = ENV_VAR_MAPPING.get(key)
-    if env_var and env_var in os.environ:
+    """Get a setting from its environment variable, the POSTGRES_ANON dict or its default, in that order"""
+    default = DEFAULTS.get(key)
+    env_var = ENV_PREFIX + key
+    if key in DEFAULTS and env_var in os.environ:
         env_value = os.environ[env_var]
-        # Handle boolean conversion for known boolean settings
-        if key in ["ENABLED", "VALIDATE_FUNCTIONS", "ALLOW_CUSTOM_FUNCTIONS", "ENABLE_LOGGING"]:
+        if isinstance(default, bool):
             return _parse_env_bool(env_var, env_value)
-        # Handle comma-separated groups
-        if key == "MASKED_GROUPS":
+        if isinstance(default, list):
             groups = [group.strip() for group in env_value.split(",") if group.strip()]
             if not groups:
                 # An empty list would silently mask nobody
@@ -61,10 +44,5 @@ def get_anon_setting(key: str):
             return groups
         return env_value
 
-    # Fall back to Django settings
-    django_setting = get_setting(key)
-    if django_setting is not None:
-        return django_setting
-
-    # Finally use default
-    return DEFAULTS.get(key)
+    value = getattr(settings, "POSTGRES_ANON", {}).get(key)
+    return default if value is None else value

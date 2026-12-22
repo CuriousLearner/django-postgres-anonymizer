@@ -7,7 +7,7 @@ from django.core import checks
 from django.core.exceptions import ImproperlyConfigured
 from django.utils.module_loading import import_string
 
-from django_postgres_anon.config import DEFAULTS, ENV_VAR_MAPPING, get_anon_setting
+from django_postgres_anon.config import DEFAULTS, ENV_PREFIX, get_anon_setting
 from django_postgres_anon.middleware import AnonRoleMiddleware
 
 
@@ -44,11 +44,11 @@ def check_settings(app_configs, **kwargs):
     errors.extend(
         checks.Warning(
             f"The environment variable {name} is not a POSTGRES_ANON setting and is ignored.",
-            hint=f"The variables are {', '.join(ENV_VAR_MAPPING.values())}.",
+            hint=f"The variables are {', '.join(ENV_PREFIX + key for key in DEFAULTS)}.",
             id="django_postgres_anon.W001",
         )
         for name in sorted(os.environ)
-        if name.startswith("POSTGRES_ANON_") and name not in ENV_VAR_MAPPING.values()
+        if name.startswith(ENV_PREFIX) and name.removeprefix(ENV_PREFIX) not in DEFAULTS
     )
 
     enabled = False

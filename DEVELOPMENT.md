@@ -215,7 +215,7 @@ docker-compose -f docker/docker-compose.yml exec db psql -U postgres test_anon_d
 
 ## Release Process
 
-1. Update the version in `pyproject.toml` and `django_postgres_anon/__init__.py`
+1. Update `__version__` in `django_postgres_anon/__init__.py`, which the package metadata and the docs read
 2. Update `CHANGELOG.rst`
 3. Run full test suite: `make docker-test`
 4. Run code quality checks: `make pre-commit-all`

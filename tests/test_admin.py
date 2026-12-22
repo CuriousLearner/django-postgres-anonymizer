@@ -29,30 +29,6 @@ def add_messages_to_request(request):
 
 # Admin display behavior tests
 @pytest.mark.django_db
-def test_admin_shows_correct_status_for_enabled_rules(admin_setup):
-    """Admin should show clear status indicators for enabled rules"""
-    _factory, admin, _user = admin_setup
-
-    enabled_rule = baker.make(MaskingRule, enabled=True)
-    status_display = admin.enabled_status(enabled_rule)
-
-    assert "✅ Enabled" in status_display
-    assert "green" in status_display
-
-
-@pytest.mark.django_db
-def test_admin_shows_correct_status_for_disabled_rules(admin_setup):
-    """Admin should show clear status indicators for disabled rules"""
-    _factory, admin, _user = admin_setup
-
-    disabled_rule = baker.make(MaskingRule, enabled=False)
-    status_display = admin.enabled_status(disabled_rule)
-
-    assert "⏸️ Disabled" in status_display
-    assert "orange" in status_display
-
-
-@pytest.mark.django_db
 def test_admin_shows_applied_status_for_active_rules(admin_setup):
     """An enabled rule that was never applied is ready to apply; test_masking.py covers applied rules"""
     _factory, admin, _user = admin_setup
@@ -153,7 +129,7 @@ def test_admin_displays_essential_rule_information(admin_setup):
     """Admin list view should display essential rule information"""
     _factory, admin, _user = admin_setup
 
-    essential_fields = ["table_name", "column_name", "function_expr", "enabled_status", "applied_status", "created_at"]
+    essential_fields = ["table_name", "column_name", "function_expr", "enabled", "applied_status", "created_at"]
 
     for field in essential_fields:
         assert field in admin.list_display
@@ -238,7 +214,6 @@ def test_admin_handles_rules_with_various_configurations(admin_setup):
     )
 
     # Admin display methods should work without errors
-    assert admin.enabled_status(rule)
     assert admin.applied_status(rule)
 
     # Rule should appear in queryset
@@ -312,6 +287,23 @@ def test_view_only_staff_cannot_run_actions_that_change_rules():
     request.user = User.objects.get(pk=viewer.pk)  # reload to clear the permission cache
 
     assert admin.get_actions(request) == {}
+
+
+@pytest.mark.django_db
+def test_rule_and_log_lists_render(admin_client, sample_masking_rule):
+    MaskingLog.objects.create(operation="apply", user="ann", details={"errors": ["x" * 200]}, success=False)
+
+    rules = admin_client.get("/admin/django_postgres_anon/maskingrule/").content.decode()
+    log = admin_client.get("/admin/django_postgres_anon/maskinglog/").content.decode()
+
+    assert "anon.fake_email()" in rules
+    assert "Ready to Apply" in rules
+    assert "field-enabled" in rules
+    assert "ann" in log
+    assert "field-operation" in log
+    assert "icon-no.svg" in log  # failed
+    assert "xxx…" in log
+    assert "x" * 100 not in log  # long details are cut
 
 
 @pytest.mark.django_db
