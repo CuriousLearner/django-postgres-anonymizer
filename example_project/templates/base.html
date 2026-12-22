@@ -93,9 +93,7 @@
         <div class="container mt-3">
             {% for message in messages %}
                 <div class="alert alert-{{ message.tags }} alert-dismissible fade show" role="alert">
-                    {% if message.tags == 'error' %}
-                        <i class="fas fa-exclamation-triangle me-2"></i>
-                    {% elif message.tags == 'warning' %}
+                    {% if message.tags == 'warning' %}
                         <i class="fas fa-exclamation-circle me-2"></i>
                     {% elif message.tags == 'success' %}
                         <i class="fas fa-check-circle me-2"></i>

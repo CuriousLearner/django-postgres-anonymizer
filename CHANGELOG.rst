@@ -271,6 +271,13 @@ Unreleased
 * ``anon_status`` counts and names the roles that are labeled ``MASKED`` on the database server. It counted
   ``MaskedRole`` records, so a role set up in SQL as the production guide describes showed as
   "Masked roles: 0"
+* The demo pages of the example project no longer show the text of a database error, which quotes the real value when a
+  mask fails on a row. Django's debug page still does, and ``DEBUG`` is on there by default. ``SECURITY.md`` explains
+  the case
+* The example project takes its masking settings from the ``POSTGRES_ANON_*`` environment variables, as every project
+  does. Its own ``ANON_*`` variables are ignored now, so rename them if you set any. ``ANON_ENABLED=on`` turned masking
+  off, and a space in ``ANON_MASKED_GROUPS`` left the groups after it unmasked, both without an error. ``settings.py``
+  no longer loads a ``.env`` file, which only worked with python-dotenv, and ``.env.example`` is removed
 * The example project asks for a login on its customer, order and decorated user pages, lets only superusers
   create rules from the demo page, and no longer loads a preset from a path sent in the request. Its logout
   link works again, and the code to copy from the context manager demo evaluates its querysets inside the

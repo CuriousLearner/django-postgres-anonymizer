@@ -11,15 +11,6 @@ from pathlib import Path
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# Load environment variables from .env file
-try:
-    from dotenv import load_dotenv
-
-    load_dotenv(BASE_DIR / ".env")
-except ImportError:
-    # python-dotenv not installed, will use environment variables
-    pass
-
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = os.getenv("SECRET_KEY", "django-insecure-example-key-only-for-demo-purposes")
 
@@ -126,13 +117,10 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # Django PostgreSQL Anonymizer Settings
+# An environment variable with the prefix POSTGRES_ANON_, such as POSTGRES_ANON_ENABLED, replaces the value here
 POSTGRES_ANON = {
-    "ENABLED": os.getenv("ANON_ENABLED", "True").lower() in ("true", "1", "yes"),
-    "VALIDATE_FUNCTIONS": os.getenv("ANON_VALIDATE_FUNCTIONS", "True").lower() in ("true", "1", "yes"),
-    "ALLOW_CUSTOM_FUNCTIONS": os.getenv("ANON_ALLOW_CUSTOM_FUNCTIONS", "False").lower() in ("true", "1", "yes"),
-    "ENABLE_LOGGING": os.getenv("ANON_ENABLE_LOGGING", "True").lower() in ("true", "1", "yes"),
-    "DEFAULT_MASKED_ROLE": os.getenv("ANON_DEFAULT_MASKED_ROLE", "masked_reader"),
-    "MASKED_GROUPS": os.getenv("ANON_MASKED_GROUPS", "view_masked_data,analysts,qa_team").split(","),
+    "ENABLED": True,
+    "MASKED_GROUPS": ["view_masked_data", "analysts", "qa_team"],
 }
 
 # Security Settings (environment-configurable)

@@ -337,7 +337,8 @@ Requests of masked users
 
 - **Error pages can show real data.** Django often builds them outside the masked block, for example under ASGI, after
   a failed query, or when the error leaves a decorated view. Keep customer data out of your error templates and the
-  templates that they extend.
+  templates that they extend. Don't show the text of an error either: when a mask fails on a row, PostgreSQL quotes the
+  real value in it.
 - **WebSocket consumers do not pass through the middleware.** With Django Channels, read the data for masked users in an
   ``anonymized_data()`` block.
 - **Masked users must not run SQL of their own.** In a SQL explorer, for example, ``RESET ROLE`` ends the masking.

@@ -313,23 +313,26 @@ shows grants that open only your own tables.
 
 **Issue:** Original data exposed in error messages
 
+When a mask fails on a row, PostgreSQL quotes the real value in its
+error, for masked users too:
+
 ``` python
 # DANGEROUS
 try:
-    user = User.objects.get(email=email)
-except User.DoesNotExist:
-    return f"User with email {email} not found"  # Exposes email
+    phones = list(Customer.objects.values_list("phone", flat=True))
+except DatabaseError as e:
+    # invalid input syntax for type bigint: "555-229-3309"
+    return JsonResponse({"error": str(e)})
 ```
 
-**Solution:** Sanitized error handling
+**Solution:** Never send the text of a database error to the browser.
+Don't catch the error, so that Django answers with its error page. Keep
+`DEBUG` off, because the debug page shows the text as well. An error page
+of your own must hold no customer data, because Django often builds it
+outside the masked block.
 
-``` python
-# SAFE
-try:
-    user = User.objects.get(email=email)
-except User.DoesNotExist:
-    return "User not found"  # No sensitive data
-```
+Your error reporting gets the text with the real value, for example the
+mail to `ADMINS`. Keep masked users out of it.
 
 ## Security Testing
 
