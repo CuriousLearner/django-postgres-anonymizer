@@ -2,6 +2,7 @@ import logging
 
 import yaml
 from django.contrib import admin, messages
+from django.db import DatabaseError, transaction
 from django.db.models import QuerySet
 from django.http import HttpRequest, HttpResponse
 from django.utils.html import format_html
@@ -74,6 +75,18 @@ class MaskingRuleAdmin(admin.ModelAdmin):
     @admin.display(description="Database Status")
     def applied_status(self, obj: MaskingRule) -> str:
         if obj.applied_at:
+            try:
+                # shortcut: three catalog queries per applied rule on the page (100 rows at most), read the
+                # page's labels in one query if the list gets slow.
+                # Savepoint: the database user may not be allowed into the rule's schema
+                with transaction.atomic():
+                    masked = obj.is_masked()
+            except DatabaseError as e:
+                return format_html('<span style="color: red;">⚠️ {}</span>', e)
+            if not masked:
+                return format_html(
+                    '<span style="color: red;">{}</span>', "⚠️ Not masked with this rule's function, apply again"
+                )
             return format_html(
                 '<span style="color: blue;">✅ Applied {}</span>', obj.applied_at.strftime("%Y-%m-%d %H:%M")
             )

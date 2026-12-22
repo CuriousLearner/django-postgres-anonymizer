@@ -69,7 +69,11 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.WARNING("⚠️ PostgreSQL Anonymizer extension not found"))
             else:
                 # 2. Remove security labels from database
+                masked = [rule for rule in MaskingRule.objects.exclude(applied_at=None) if rule.is_masked()]
                 removed_labels = self._remove_security_labels(options, errors)
+                # applied_at would otherwise keep reporting the rules this run unmasked as applied
+                unmasked = [rule.pk for rule in masked if not rule.is_masked()]
+                MaskingRule.objects.filter(pk__in=unmasked).update(applied_at=None)
 
             # 3. Remove Django model data if requested
             if options["remove_data"]:

@@ -31,6 +31,11 @@ Unreleased
 
 **Fixed**
 
+* A rule whose column is no longer masked is not reported as applied. ``anon_validate`` fails for it, the
+  admin shows it as not masked, and ``anon_drop`` clears the applied status of the rules it unmasks. After
+  ``anon_drop --table``, or a migration that recreated the column, the admin showed the rule as applied
+  and ``anon_validate`` passed while masked users read real values. A partition or child table without the
+  rule's label, such as one created after the rule was applied, counts as not masked
 * A rule on a partitioned table, or on a table that other tables inherit from, masks every partition and
   child table. Only the parent was labeled, so ``anon_dump`` and queries on a partition returned real data.
   Disabling the rule and ``anon_drop --table`` remove those labels again, and the dry runs of ``anon_apply``

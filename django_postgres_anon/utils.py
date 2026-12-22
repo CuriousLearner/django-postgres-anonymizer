@@ -204,19 +204,21 @@ def _is_local_name(table_name: str) -> bool:
     return len(parts) <= 2 and all(parts)
 
 
+def mask_label(rule) -> str:
+    """The anon label that masks a rule's column"""
+    return f"MASKED WITH FUNCTION {rule.get_rendered_function()}"
+
+
 def generate_anonymization_sql(rule, table_ref=None):
     """Generate the SECURITY LABEL statement that masks a rule's column.
 
     ``table_ref`` is a quoted reference to the table that takes the label when that is not the rule's
     own table, as label_targets() returns.
     """
-    # The expression is embedded in a string literal, so double any single quotes it contains
-    expression = rule.get_rendered_function().replace("'", "''")
+    # The label is embedded in a string literal, so double any single quotes it contains
+    label = mask_label(rule).replace("'", "''")
     table = table_ref or _table_ref(rule.table_name)
-    return (
-        f"SECURITY LABEL FOR anon ON COLUMN {table}.{quote_ident(rule.column_name)} "
-        f"IS 'MASKED WITH FUNCTION {expression}'"
-    )
+    return f"SECURITY LABEL FOR anon ON COLUMN {table}.{quote_ident(rule.column_name)} IS '{label}'"
 
 
 def generate_remove_anonymization_sql(table_name, column_name, table_ref=None):
@@ -260,6 +262,26 @@ def label_targets(cursor, table_name: str, column_name: str) -> list[str]:
     )
     # The table itself comes first, so a missing table still fails
     return [table, *(row[0] for row in cursor.fetchall())]
+
+
+def column_labels(table_name: str, column_name: str) -> list[str | None]:
+    """The column's anon label in each table that a rule on ``table_name`` labels, None where it has none"""
+    if not _is_local_name(table_name):
+        # No table can be looked up under such a name, so nothing is masked
+        return [None]
+    with connection.cursor() as cursor:
+        targets = label_targets(cursor, table_name, column_name)
+        cursor.execute(
+            """
+            SELECT l.label
+            FROM unnest(%s::text[]) AS name
+            LEFT JOIN pg_attribute a ON a.attrelid = to_regclass(name) AND a.attname = %s
+            LEFT JOIN pg_seclabel l ON l.objoid = a.attrelid AND l.objsubid = a.attnum
+                AND l.provider = 'anon' AND l.classoid = 'pg_class'::regclass
+            """,
+            [targets, column_name],
+        )
+        return [row[0] for row in cursor.fetchall()]
 
 
 def apply_rules(rules) -> tuple[list, list[str]]:
