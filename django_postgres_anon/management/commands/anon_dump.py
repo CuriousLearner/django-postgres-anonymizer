@@ -26,6 +26,18 @@ MASKING_SQL = """
 """
 POOLER_HINT = "If HOST and PORT are those of a connection pooler such as PgBouncer, use those of the database server."
 
+# Their rows are live logins: the session keys of Django and django-allauth, and the tokens of Django REST framework,
+# simplejwt and django-oauth-toolkit
+LOGIN_TABLES = (
+    "django_session",
+    "usersessions_usersession",
+    "authtoken_token",
+    "token_blacklist_outstandingtoken",
+    "token_blacklist_blacklistedtoken",  # no logins, but its rows refer to those of the table above
+    "oauth2_provider_accesstoken",
+    "oauth2_provider_refreshtoken",
+)
+
 
 class Command(BaseCommand):
     help = "Create anonymized database dump using PostgreSQL Anonymizer extension"
@@ -104,10 +116,9 @@ class Command(BaseCommand):
             for table in options["exclude_tables"]:
                 cmd.extend(["--exclude-table", table])
 
-        # Keep these tables but not their rows: session keys are live logins, admin log entries name real
-        # objects, and the masking log holds staff usernames and server paths. In every schema: a name alone
-        # only finds a table that is on the search_path
-        tables = ("django_session", "django_admin_log", MaskingLog._meta.db_table)
+        # Keep these tables but not their rows: admin log entries name real objects, and the masking log holds staff
+        # usernames and server paths. In every schema: a name alone only finds a table that is on the search_path
+        tables = (*LOGIN_TABLES, "django_admin_log", MaskingLog._meta.db_table)
         cmd.extend(f"--exclude-table-data=*.{table}" for table in tables)
 
         details = {

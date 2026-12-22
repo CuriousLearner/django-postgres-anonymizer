@@ -51,8 +51,11 @@ Unreleased
   every pooler
 * Check or delete the dumps that an earlier release made. They can hold real data when Django connected through a
   pooler in transaction mode, when dynamic masking is on only in Django's ``OPTIONS``, or when the command ran in
-  an open transaction, for example with ``AUTOCOMMIT: False``. A dump of a database with a ``django_session``
-  table outside the default ``search_path``, for example in a schema for each tenant, holds live session keys
+  an open transaction, for example with ``AUTOCOMMIT: False``
+* Those dumps also hold live logins when the project uses ``rest_framework.authtoken``, ``allauth.usersessions``,
+  django-oauth-toolkit or the token blacklist of simplejwt, or has a ``django_session`` table outside the default
+  ``search_path``, for example in a schema for each tenant. Revoke them if somebody else had the dump. Tokens of
+  Django REST framework never expire: ``Token.objects.all().delete()`` revokes them, and clients log in again
 * ``anon_dump`` writes the rows of a partition to load through its parent table. A dump of a single partition
   therefore restores only into a database that has the parent table
 
@@ -108,6 +111,8 @@ Unreleased
   switched on only there, the dump held real data
 * ``anon_dump`` leaves out the rows of ``django_session``, ``django_admin_log`` and ``MaskingLog`` in every schema.
   It dumped the rows of a table outside the default ``search_path``
+* ``anon_dump`` leaves out the tokens of Django REST framework, simplejwt and django-oauth-toolkit, and the session
+  keys that django-allauth stores. They are live logins on the source database
 * ``anon_dump`` stops in a transaction that has not committed its masks. ``pg_dump`` does not see such masks and
   wrote real data
 * ``MaskingLog`` records when a masked role gets its read access to every table, every run of ``anon_init``,

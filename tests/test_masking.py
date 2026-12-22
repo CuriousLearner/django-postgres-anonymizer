@@ -1819,10 +1819,20 @@ def test_anon_dump_leaves_out_sessions_password_hashes_and_logs(tmp_path):
     client.force_login(user)
     LogEntry.objects.create(user=user, object_repr=REAL_EMAIL, action_flag=ADDITION)
     MaskingLog.objects.create(operation="apply", user="staff_member_in_the_log")
+    login_tables = [
+        "django_session",
+        "usersessions_usersession",
+        "authtoken_token",
+        "token_blacklist_outstandingtoken",
+        "token_blacklist_blacklistedtoken",
+        "oauth2_provider_accesstoken",
+        "oauth2_provider_refreshtoken",
+    ]
     with connection.cursor() as cursor:
         # A schema that is not on the search_path, as django-tenants has one for each tenant
-        cursor.execute("CREATE SCHEMA tenant CREATE TABLE django_session (session_key text)")
-        cursor.execute("INSERT INTO tenant.django_session VALUES ('session_key_of_a_tenant')")
+        cursor.execute("CREATE SCHEMA tenant")
+        for table in login_tables:
+            cursor.execute(f"CREATE TABLE tenant.{table} AS SELECT 'live_login' AS token")
     output = tmp_path / "dump.sql"
 
     try:
@@ -1837,8 +1847,9 @@ def test_anon_dump_leaves_out_sessions_password_hashes_and_logs(tmp_path):
     assert "CREATE TABLE public.django_session" in dump
     assert user.password not in dump
     assert client.session.session_key not in dump
-    assert "CREATE TABLE tenant.django_session" in dump
-    assert "session_key_of_a_tenant" not in dump
+    for table in login_tables:
+        assert f"CREATE TABLE tenant.{table}" in dump
+    assert "live_login" not in dump
     assert REAL_EMAIL not in dump
     assert "CREATE TABLE public.django_postgres_anon_maskinglog" in dump
     assert "staff_member_in_the_log" not in dump
