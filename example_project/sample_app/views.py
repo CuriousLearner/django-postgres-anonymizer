@@ -5,12 +5,11 @@ Sample views demonstrating django-postgres-anonymizer usage
 import logging
 import random
 from datetime import datetime, timedelta
-from io import StringIO
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.contrib.auth.models import User
-from django.core.management import call_command
+from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.http import HttpRequest, HttpResponse
@@ -38,6 +37,7 @@ def index(request: HttpRequest) -> HttpResponse:
     return render(request, "sample_app/index.html", context)
 
 
+@login_required
 def customer_list(request: HttpRequest) -> HttpResponse:
     """List customers with pagination"""
     customers = Customer.objects.select_related("user").all()
@@ -49,6 +49,7 @@ def customer_list(request: HttpRequest) -> HttpResponse:
     return render(request, "sample_app/customer_list.html", {"page_obj": page_obj})
 
 
+@login_required
 def customer_detail(request: HttpRequest, pk: int) -> HttpResponse:
     """Customer detail view"""
     customer = get_object_or_404(Customer, pk=pk)
@@ -63,6 +64,7 @@ def customer_detail(request: HttpRequest, pk: int) -> HttpResponse:
     return render(request, "sample_app/customer_detail.html", context)
 
 
+@login_required
 def order_list(request: HttpRequest) -> HttpResponse:
     """List orders with pagination"""
     orders = Order.objects.select_related("customer__user").all()
@@ -212,6 +214,9 @@ def anonymization_demo(request: HttpRequest) -> HttpResponse:
     }
 
     if request.method == "POST":
+        # Masking rules decide what masked users see, so only superusers create them
+        if not request.user.is_superuser:
+            raise PermissionDenied
         action = request.POST.get("action")
 
         if action == "create_sample_rules":
@@ -268,16 +273,5 @@ def anonymization_demo(request: HttpRequest) -> HttpResponse:
 
             except Exception as e:
                 messages.error(request, f"Error creating sample rules: {e!s}")
-
-        elif action == "load_preset":
-            preset_name = request.POST.get("preset_name")
-            if preset_name:
-                try:
-                    demo_preset = f"{preset_name}_demo"
-                    call_command("anon_load_yaml", preset_name, preset_name=demo_preset, stdout=StringIO())
-                    rules_count = MaskingPreset.objects.get(name=demo_preset).rules.count()
-                    messages.success(request, f'Loaded preset "{preset_name}" with {rules_count} rules')
-                except Exception as e:
-                    messages.error(request, f"Error loading preset: {e!s}")
 
     return render(request, "sample_app/anonymization_demo.html", context)
