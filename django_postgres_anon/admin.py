@@ -8,7 +8,12 @@ from django.http import HttpRequest, HttpResponse
 from django.utils.html import format_html
 
 from django_postgres_anon.models import MaskedRole, MaskingLog, MaskingPreset, MaskingRule
-from django_postgres_anon.utils import apply_rules, create_operation_log, validate_anon_extension
+from django_postgres_anon.utils import (
+    apply_rules,
+    create_operation_log,
+    uninitialized_mask_messages,
+    validate_anon_extension,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +153,8 @@ class MaskingRuleAdmin(admin.ModelAdmin):
 
         if applied:
             self.message_user(request, f"Applied {len(applied)} rule(s) to the database")
+            for message in uninitialized_mask_messages(applied):
+                self.message_user(request, message, level=messages.WARNING)
         if errors:
             summary = "; ".join(errors[:MAX_ERRORS_SHOWN])
             if len(errors) > MAX_ERRORS_SHOWN:

@@ -8,7 +8,12 @@ from django_postgres_anon.config import get_anon_setting
 from django_postgres_anon.context_managers import anonymized_data
 from django_postgres_anon.exceptions import AnonymizationError
 from django_postgres_anon.models import MaskingRule
-from django_postgres_anon.utils import apply_rules, create_operation_log, validate_anon_extension
+from django_postgres_anon.utils import (
+    apply_rules,
+    create_operation_log,
+    uninitialized_mask_messages,
+    validate_anon_extension,
+)
 
 
 class Command(BaseCommand):
@@ -126,6 +131,11 @@ class Command(BaseCommand):
 
         if not enabled_rules.exists():
             raise CommandError("No enabled masking rules: the dump would contain real data")
+
+        null_masks = uninitialized_mask_messages(enabled_rules)
+        if null_masks:
+            # The dump would fail, or hold NULLs that a NOT NULL column rejects when it is restored
+            raise CommandError("\n".join(null_masks))
 
         self.stdout.write(f"Applying {enabled_rules.count()} masking rules for anonymized dump...")
         _applied, errors = apply_rules(enabled_rules)
