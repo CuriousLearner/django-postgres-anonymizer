@@ -1267,6 +1267,36 @@ def test_anon_validate_fails_for_a_rule_that_breaks_masked_reads(email_rule, col
     assert REAL_CARD not in errors  # the database quotes the value that is not an integer or a locale
 
 
+def test_anon_validate_warns_about_an_enabled_rule_that_is_not_applied(email_rule):
+    """Enabling a rule again does not bring its mask back"""
+    for enabled in (False, True):
+        email_rule.enabled = enabled
+        email_rule.save()
+        out = StringIO()
+        call_command("anon_validate", stdout=out)  # only warns, because rules are validated before they are applied
+        warning = "Not applied, so masked users see real values or the previous mask: people.email. Run anon_apply"
+        assert (warning in out.getvalue()) == enabled
+
+    with pytest.raises(CommandError, match="strict mode"):
+        call_command("anon_validate", "--strict", stdout=StringIO())
+
+
+def test_anon_validate_warns_about_masked_groups_that_do_not_exist(email_rule):
+    Group.objects.create(name="qa_team")
+    out = StringIO()
+
+    call_command("anon_validate", stdout=out)
+
+    assert "MASKED_GROUPS has names that no group has, so they mask nobody: 'analysts'. Create" in out.getvalue()
+
+
+def test_anon_validate_runs_when_the_user_model_has_no_field_for_groups(email_rule, monkeypatch):
+    """Such as a user model with a groups property, which the middleware can use"""
+    monkeypatch.setattr("django_postgres_anon.management.commands.anon_validate.get_user_model", lambda: MaskingRule)
+
+    call_command("anon_validate", "--strict", stdout=StringIO())
+
+
 def test_anon_validate_checks_every_table_and_releases_each_lock(email_rule):
     """A lock kept while the command waits for the next table can deadlock with a migration"""
     with connection.cursor() as cursor:
@@ -1302,7 +1332,7 @@ def test_anon_validate_fails_when_masked_users_cannot_find_the_table(email_rule)
 def test_anon_validate_fails_for_a_user_that_may_not_switch_to_the_masked_role(email_rule):
     assert create_masked_role(ROLE)
     become_application_user(
-        f"GRANT SELECT ON {MaskingRule._meta.db_table} TO test_app_user",
+        f"GRANT SELECT ON {MaskingRule._meta.db_table}, auth_group TO test_app_user",
         f"GRANT INSERT, SELECT ON {MaskingLog._meta.db_table} TO test_app_user",
         "GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO test_app_user",
     )
@@ -1427,7 +1457,7 @@ def test_anon_validate_warns_about_views_that_show_masked_columns(email_rule):
         ("public.people_emails", "public.people.email"),
         ("public.people_emails_copy", "public.people.email"),
     ]
-    assert view_warnings("--table", "people") == []  # --table checks that table's rules alone
+    call_command("anon_validate", "--table", "people", "--strict", stdout=StringIO())  # checks that table's rules alone
     with pytest.raises(CommandError, match="strict mode"):
         call_command("anon_validate", "--strict", stdout=StringIO())
 
@@ -1481,7 +1511,8 @@ def test_view_warning_tells_masks_from_other_labels(email_rule):
         assert view_warnings() == [("public.report", "public.people.card")]
 
 
-def test_rule_on_a_materialized_view_passes_validation(email_rule):
+def test_rule_on_a_materialized_view_passes_validation(email_rule, settings):
+    settings.POSTGRES_ANON = {**settings.POSTGRES_ANON, "ENABLED": False}  # MASKED_GROUPS then needs no groups
     with connection.cursor() as cursor:
         cursor.execute("CREATE MATERIALIZED VIEW people_copy AS SELECT id, email FROM people")
     rule = MaskingRule.objects.create(table_name="people_copy", column_name="email", function_expr="anon.fake_email()")

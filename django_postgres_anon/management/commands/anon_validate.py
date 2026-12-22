@@ -1,3 +1,5 @@
+from django.contrib.auth import get_user_model
+from django.core.exceptions import FieldDoesNotExist
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, DataError, InternalError, connection, transaction
 
@@ -60,6 +62,20 @@ class Command(BaseCommand):
                 # A disabled rule masks nothing, so what is wrong with it only counts as a warning
                 problems = validation_errors if rule.enabled else validation_warnings
                 problems.extend(self._validate_rule(rule, options["fix"], fixes_applied))
+
+            # Not an error, because rules are validated before they are applied
+            not_applied = ", ".join(str(rule) for rule in rules if rule.enabled and not rule.applied_at)
+            if not_applied:
+                validation_warnings.append(
+                    f"Not applied, so masked users see real values or the previous mask: {not_applied}. Run anon_apply"
+                )
+
+            missing_groups = "" if options["table"] else self._missing_masked_groups()
+            if missing_groups:
+                validation_warnings.append(
+                    f"MASKED_GROUPS has names that no group has, so they mask nobody: {missing_groups}. "
+                    "Create the groups or correct the names"
+                )
 
             if extension_installed:
                 validation_errors.extend(self._masked_read_errors(rules))
@@ -129,6 +145,18 @@ class Command(BaseCommand):
             fixes_applied.append(f"Disabled the rule {rule}")
             self.stdout.write("    🔧 Disabled the rule")
         return problems
+
+    def _missing_masked_groups(self):
+        """The names in MASKED_GROUPS that no group has, for example because of a typo"""
+        if not get_anon_setting("ENABLED"):
+            return ""
+        try:
+            group_model = get_user_model()._meta.get_field("groups").related_model
+        except FieldDoesNotExist:  # the project's user model finds the groups in its own way, such as a property
+            return ""
+        names = get_anon_setting("MASKED_GROUPS")
+        found = set(group_model._default_manager.filter(name__in=names).values_list("name", flat=True))
+        return ", ".join(repr(name) for name in names if name not in found)
 
     def _masked_read_errors(self, rules):
         """Read a row of each table as the masked role and return what stops it.

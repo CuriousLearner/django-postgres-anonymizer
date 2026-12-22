@@ -84,8 +84,8 @@ List of Django user groups that should automatically see anonymized data.
 - Users in these groups see anonymized data automatically via middleware
 - Django REST framework views need ``MaskedGroupsMixin``, see :doc:`../guides/usage-patterns`
 - Group names must match Django auth groups exactly
-- Empty list means no automatic anonymization
-- Case-sensitive group name matching
+- An empty list masks nobody. While ``ENABLED`` is on, ``manage.py check`` reports it as an error
+- Case-sensitive group name matching. ``anon_validate`` warns about a name that no group has
 
 DEFAULT_MASKED_ROLE
 ~~~~~~~~~~~~~~~~~~~
@@ -231,8 +231,7 @@ Testing
 
    # settings/testing.py
    POSTGRES_ANON = {
-       'ENABLED': True,
-       'MASKED_GROUPS': [],               # No automatic masking in tests
+       'ENABLED': False,                  # No automatic masking in tests
        'VALIDATE_FUNCTIONS': True,
        'ALLOW_CUSTOM_FUNCTIONS': False,
        'ENABLE_LOGGING': False,           # Reduce test noise
@@ -273,7 +272,7 @@ All settings support environment variables following 12-factor principles:
 
 .. code-block:: bash
 
-   # .env file or environment
+   # The environment of the process
    POSTGRES_ANON_ENABLED=true
    POSTGRES_ANON_MASKED_GROUPS=analysts,qa_team
    POSTGRES_ANON_DEFAULT_MASKED_ROLE=masked_reader
@@ -305,6 +304,7 @@ commands refuse to run until they are fixed:
 
 - A key in ``POSTGRES_ANON`` that is not a setting, such as a misspelt name
 - A value of the wrong type, such as a string for ``MASKED_GROUPS`` or ``None`` for any setting
+- ``ENABLED`` with an empty ``MASKED_GROUPS``
 - ``ENABLED`` without ``AnonRoleMiddleware`` in ``MIDDLEWARE``. Turn ``ENABLED`` off if the project masks with
   ``anonymized_data()``, ``@use_anonymized_data``, ``AnonymizedDataMixin`` or ``anon_dump`` alone, but not if
   it uses ``MaskedGroupsMixin``, which masks nobody then. If a function or another class wraps the middleware,
@@ -342,6 +342,8 @@ Issue: Anonymization Not Working
        'django_postgres_anon.middleware.AnonRoleMiddleware',  # after AuthenticationMiddleware
    ]
 
+Then run ``python manage.py anon_validate``. It names the rules that are not applied and the groups that do not exist.
+
 Issue: Permission Errors
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -360,20 +362,10 @@ Issue: Environment Variables Not Working
 
 **Problem:** Environment variables not being read.
 
-**Solution:**
-
-.. code-block:: python
-
-   # Ensure django-environ or similar is configured
-   import environ
-
-   env = environ.Env()
-
-   # Use environment variables
-   POSTGRES_ANON = {
-       'ENABLED': env.bool('POSTGRES_ANON_ENABLED', default=False),
-       'MASKED_GROUPS': env.list('POSTGRES_ANON_MASKED_GROUPS', default=[]),
-   }
+**Solution:** The package reads ``POSTGRES_ANON_*`` variables from the environment of the process itself, and they
+replace the values in ``POSTGRES_ANON``. It does not read a ``.env`` file. If you keep the variables in one next to
+``manage.py``, load it in ``settings.py``, for example with ``environ.Env.read_env(BASE_DIR / '.env')`` from
+django-environ. ``python manage.py check`` reports a misspelt variable.
 
 Best Practices
 --------------

@@ -4,7 +4,7 @@ from io import StringIO
 
 import pytest
 import yaml
-from django.contrib.auth.models import User
+from django.contrib.auth.models import Group, User
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection, connections
@@ -54,13 +54,14 @@ def masked_columns():
 @pytest.mark.django_db(transaction=True)
 def test_the_commands_work_together(tmp_path):
     User.objects.create_user("ann", email="ann@real.example")
+    Group.objects.bulk_create([Group(name="analysts"), Group(name="qa_team")])
     dump = tmp_path / "dump.sql"
 
     call_command("anon_init", stdout=StringIO())
     call_command("anon_load_yaml", write_yaml(tmp_path / "rules.yaml", [EMAIL]), stdout=StringIO())
     call_command("anon_apply", stdout=StringIO())
     try:
-        assert "All validations passed" in call_command_with_output("anon_validate")
+        assert "All validations passed" in call_command_with_output("anon_validate", "--strict")
         assert "Masked columns: 1" in call_command_with_output("anon_status")
         output = call_command_with_output("anon_dump", str(dump), "--exclude-tables", "auth_permission", "auth_group")
     finally:
@@ -201,18 +202,6 @@ def test_anon_validate_no_rules():
 
 
 @pytest.mark.django_db
-def test_anon_validate_with_rules():
-    """Valid rules on existing columns pass validation"""
-    baker.make(MaskingRule, table_name="auth_user", column_name="email", function_expr="anon.fake_email()")
-    baker.make(MaskingRule, table_name="auth_user", column_name="first_name", function_expr="anon.fake_first_name()")
-
-    output = call_command_with_output("anon_validate")
-
-    assert "Validating auth_user.email" in output
-    assert "All validations passed" in output
-
-
-@pytest.mark.django_db
 @pytest.mark.parametrize(
     ("column", "function_expr", "problem"),
     [
@@ -244,7 +233,7 @@ def test_anon_validate_logs_the_details_of_a_failed_run():
 
 @pytest.mark.django_db
 def test_anon_validate_strict_fails_on_warnings():
-    """Having no rules to validate is a warning, which only --strict treats as a failure"""
+    """Such as having no rules to validate, or none of the groups in MASKED_GROUPS"""
     call_command("anon_validate", stdout=StringIO())
 
     with pytest.raises(CommandError, match="^Validation failed in strict mode due to warnings$"):
@@ -252,7 +241,7 @@ def test_anon_validate_strict_fails_on_warnings():
 
     log = MaskingLog.objects.filter(operation="validate").first()  # newest first
     assert not log.success
-    assert log.details["warnings"] == 1
+    assert log.details["warnings"] == 2
 
 
 # anon_load_yaml command tests

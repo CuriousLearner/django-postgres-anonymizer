@@ -147,9 +147,10 @@ Safe Deployment Steps
 
    .. code-block:: bash
 
-      # Check that the applied rules are in place, that masked users can read the tables and that no
-      # view shows real data. Run it as the database user your application connects with
-      python manage.py anon_validate
+      # Check that every rule is applied and in place, that masked users can read the tables, that no
+      # view shows real data and that the masked groups exist. Run it as the database user your
+      # application connects with
+      python manage.py anon_validate --strict
 
       # Test that anonymization is working
       python manage.py shell -c "
@@ -175,43 +176,34 @@ Safe Deployment Steps
 Health Checks
 -------------
 
-Add anonymization health checks to your monitoring:
+Let your monitoring call a view that enters a masked block, as a masked request does. A load balancer should not call
+it, because it answers 503 while a saved rule waits for ``anon_apply``:
 
 .. code-block:: python
 
    # health/views.py
+   from django.db import DatabaseError
    from django.http import JsonResponse
-   from django_postgres_anon.utils import validate_anon_extension
    from django_postgres_anon.config import get_anon_setting
+   from django_postgres_anon.context_managers import anonymized_data
+   from django_postgres_anon.exceptions import AnonymizationError
    from django_postgres_anon.models import MaskingRule
 
    def anonymization_health(request):
        try:
-           # Check extension availability
-           extension_available = validate_anon_extension()
-           if not extension_available:
-               return JsonResponse({
-                   'status': 'error',
-                   'message': 'Anonymizer extension not installed'
-               }, status=503)
+           with anonymized_data():  # fails when this connection cannot switch to the masked role
+               pass
+           # Leave ENABLED out if you use anonymized_data() or @use_anonymized_data without the middleware
+           healthy = get_anon_setting('ENABLED') and not MaskingRule.objects.filter(
+               enabled=True, applied_at=None
+           ).exists()
+       except (AnonymizationError, DatabaseError):
+           healthy = False
+       return JsonResponse({'status': 'healthy' if healthy else 'error'}, status=200 if healthy else 503)
 
-           # Check configuration and rules
-           enabled = get_anon_setting('ENABLED')
-           masked_groups = get_anon_setting('MASKED_GROUPS')
-           active_rules = MaskingRule.objects.filter(enabled=True).count()
-
-           return JsonResponse({
-               'status': 'healthy',
-               'anonymization_enabled': enabled,
-               'masked_groups': masked_groups,
-               'active_rules': active_rules
-           })
-
-       except Exception as e:
-           return JsonResponse({
-               'status': 'error',
-               'message': str(e)
-           }, status=503)
+The view does not look at the masked tables or the groups. Run ``anon_validate --strict`` after each deployment and
+once a day. It also finds a table that masked users cannot read, a mask that a migration removed and a group that
+somebody renamed.
 
 Monitoring and Logging
 ----------------------

@@ -208,6 +208,10 @@ Checks:
 * Each applied rule's column still carries the rule's mask, in the rule's table and in its partitions and
   child tables. A migration that drops and recreates a column removes its mask, and a partition created
   since the rule was applied has none
+* As a warning: each enabled rule is applied. Before that, and after ``anon_drop --table``, masked users see the
+  real values. After a change to the rule's function they see the previous mask
+* As a warning, without ``--table``: each name in ``MASKED_GROUPS`` belongs to a group, while ``ENABLED`` is on. A
+  misspelt name masks nobody
 
 For a disabled rule, a missing table or column, an invalid function or a lost mask is only a warning.
 
