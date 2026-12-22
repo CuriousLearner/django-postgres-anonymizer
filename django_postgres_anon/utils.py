@@ -8,18 +8,48 @@ from django_postgres_anon.exceptions import AnonymizationError
 
 logger = logging.getLogger(__name__)
 
+# Earlier releases return real data to masked roles in ordinary queries, for example through a plan
+# cached for another role on the same connection. 3.3.0 has the fix but reports itself as 3.3.0-dev,
+# like the builds from before the fix, so the first release that cannot be one of those is required
+MIN_ANON_VERSION = (3, 3, 1)
+
 
 def quote_ident(name: str) -> str:
     """Quote a PostgreSQL identifier, escaping embedded double quotes."""
     return '"' + name.replace('"', '""') + '"'
 
 
+def installed_anon_version() -> str | None:
+    """The release of the anon extension in this database, or None when it is not installed"""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT extversion FROM pg_extension WHERE extname = 'anon'")
+        row = cursor.fetchone()
+        return row[0] if row else None
+
+
+def anon_version_error(extversion: str | None) -> str | None:
+    """Why masked queries are refused on this release of the anon extension, or None when it is supported"""
+    if extversion is None:
+        return (
+            "The anon extension is not installed in this database. "
+            "As a database superuser, run `python manage.py anon_init`."
+        )
+    release = tuple(int(number) for number in re.findall(r"\d+", extversion)[:3])
+    if release >= MIN_ANON_VERSION:
+        return None
+    required = ".".join(str(number) for number in MIN_ANON_VERSION)
+    # The extension has no ALTER EXTENSION ... UPDATE path. Labels and masked roles survive the drop
+    return (
+        f"PostgreSQL Anonymizer {required} or newer is required, and this database has {extversion}. Earlier "
+        "releases return real data to masked roles in some queries. Upgrade the extension on the database "
+        "server, then run `DROP EXTENSION anon` and `python manage.py anon_init` in this database as a superuser."
+    )
+
+
 def validate_anon_extension():
     """Check if PostgreSQL anonymizer extension is available"""
     try:
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT 1 FROM pg_extension WHERE extname = %s", ["anon"])
-            return cursor.fetchone() is not None
+        return installed_anon_version() is not None
     except Exception:
         # Keep as generic Exception since this is a utility function that should never crash
         return False
@@ -153,6 +183,7 @@ def switch_to_role(role_name: str, auto_create: bool = True) -> str:
             """
             SELECT current_user, session_user,
                    (SELECT setting FROM pg_settings WHERE name = 'anon.transparent_dynamic_masking'),
+                   (SELECT extversion FROM pg_extension WHERE extname = 'anon'),
                    EXISTS (
                        SELECT 1 FROM pg_shseclabel l JOIN pg_roles r ON r.oid = l.objoid
                        WHERE l.classoid = 'pg_authid'::regclass AND l.provider = 'anon'
@@ -161,13 +192,16 @@ def switch_to_role(role_name: str, auto_create: bool = True) -> str:
             """,
             [role_name],
         )
-        previous_role, session_user, transparent_masking, is_masked = cursor.fetchone()
+        previous_role, session_user, transparent_masking, extversion, is_masked = cursor.fetchone()
 
     if transparent_masking != "on":
         raise AnonymizationError(
             "Dynamic masking is not active for this database. Load the anon library through "
             "shared_preload_libraries or session_preload_libraries, and run `python manage.py anon_init`."
         )
+    version_error = anon_version_error(extversion)
+    if version_error:
+        raise AnonymizationError(version_error)
     if not is_masked and not (auto_create and create_masked_role(role_name)):
         # SET ROLE checks the session user's membership, not current_user's
         raise AnonymizationError(

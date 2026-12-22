@@ -25,8 +25,9 @@ Step 1: Install PostgreSQL Anonymizer Extension
      registry.gitlab.com/dalibo/postgresql_anonymizer:stable
 
 **Other platforms:** follow the `PostgreSQL Anonymizer installation guide
-<https://postgresql-anonymizer.readthedocs.io/en/stable/INSTALL/>`_. Version 2.0 or later is required;
-use the latest release, which fixes several masking bypasses.
+<https://postgresql-anonymizer.readthedocs.io/en/stable/INSTALL/>`_. Version 3.3.1 or later is required:
+earlier releases return real data to masked roles in some queries, so masked requests fail on them. Use the
+latest release, which fixes further bypasses.
 
 **Verify Installation:**
 

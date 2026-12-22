@@ -167,7 +167,7 @@ graph LR
 
 - **Python** 3.11+
 - **Django** 5.2+
-- **PostgreSQL** 14+ (15+ with Django 6.1) with the [Anonymizer extension](https://postgresql-anonymizer.readthedocs.io/) 2.0+, loaded through `shared_preload_libraries` or `session_preload_libraries`. Use its latest release, which fixes several masking bypasses.
+- **PostgreSQL** 14+ (15+ with Django 6.1) with the [Anonymizer extension](https://postgresql-anonymizer.readthedocs.io/) 3.3.1+, loaded through `shared_preload_libraries` or `session_preload_libraries`. Earlier releases return real data to masked roles in some queries, so masked requests fail on them. Use the latest release, which fixes further bypasses.
 - A PostgreSQL driver for Django: [psycopg](https://www.psycopg.org/psycopg3/) 3 (recommended) or psycopg2
 
 ## 🚧 Cloud Platform Support

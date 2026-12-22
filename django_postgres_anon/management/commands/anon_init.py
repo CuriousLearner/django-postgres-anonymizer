@@ -1,7 +1,7 @@
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 
-from django_postgres_anon.utils import create_operation_log, quote_ident
+from django_postgres_anon.utils import anon_version_error, create_operation_log, installed_anon_version, quote_ident
 
 
 class Command(BaseCommand):
@@ -23,6 +23,7 @@ class Command(BaseCommand):
                     if cursor.fetchone()[0]:
                         self._enable_dynamic_masking(cursor)
                         self.stdout.write(self.style.SUCCESS("PostgreSQL Anonymizer extension already initialized"))
+                        self._warn_about_old_release()
                         return
 
                 if not exists:
@@ -45,6 +46,7 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.SUCCESS("✅ Anonymizer initialized successfully!"))
                 self.stdout.write(f"   Version: {version}")
                 self.stdout.write(f"   Privacy by default: {privacy_default}")
+                self._warn_about_old_release()
 
                 create_operation_log(
                     operation="init",
@@ -54,6 +56,12 @@ class Command(BaseCommand):
         except Exception as e:
             create_operation_log(operation="init", success=False, error_message=str(e))
             raise CommandError(f"Failed to initialize anonymizer: {e}")
+
+    def _warn_about_old_release(self):
+        # The extension is set up, but masked queries are refused on this release
+        version_error = anon_version_error(installed_anon_version())
+        if version_error:
+            self.stdout.write(self.style.WARNING(f"⚠️ {version_error}"))
 
     @staticmethod
     def _enable_dynamic_masking(cursor):

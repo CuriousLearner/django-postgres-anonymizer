@@ -3,6 +3,7 @@ from django.db import connection
 from django.db.models import Count
 
 from django_postgres_anon.models import MaskedRole, MaskingLog, MaskingRule
+from django_postgres_anon.utils import anon_version_error, installed_anon_version
 
 
 class Command(BaseCommand):
@@ -14,13 +15,15 @@ class Command(BaseCommand):
         # Check extension
         try:
             with connection.cursor() as cursor:
-                cursor.execute("SELECT 1 FROM pg_extension WHERE extname='anon';")
-                extension_installed = cursor.fetchone() is not None
+                extversion = installed_anon_version()
 
-                if extension_installed:
+                if extversion is not None:
                     cursor.execute("SELECT anon.version();")
                     version = cursor.fetchone()[0]
                     self.stdout.write(f"Extension: ✅ Installed (v{version})")
+                    version_error = anon_version_error(extversion)
+                    if version_error:
+                        self.stdout.write(self.style.ERROR(f"  ❌ {version_error}"))
                 else:
                     self.stdout.write("Extension: ❌ Not installed")
                     return

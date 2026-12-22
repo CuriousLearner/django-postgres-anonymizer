@@ -60,6 +60,22 @@ user, run this once per database as a superuser instead:
 
 Without the last grant, switching to the masked role fails with ``permission denied to set role``.
 
+Upgrading the Extension
+~~~~~~~~~~~~~~~~~~~~~~~
+
+The extension cannot be updated in place: ``ALTER EXTENSION anon UPDATE`` fails, because it ships no update
+scripts. After installing the new release on the database server, run this in each database as a superuser:
+
+.. code-block:: bash
+
+   psql -c "DROP EXTENSION anon"
+   python manage.py anon_init
+
+The masking rules on the columns and the masked roles survive the drop, and ``anon_init`` creates the
+extension again and loads its data. ``DROP EXTENSION`` is refused while views or other objects use ``anon``
+functions: drop those first and create them again afterwards. Until this is done, the database still reports
+the old release, and masked requests fail if it is older than the package supports.
+
 Deployment Process
 ------------------
 
