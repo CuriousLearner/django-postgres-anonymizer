@@ -63,6 +63,8 @@ class Command(BaseCommand):
             f"--role={masked_role}",
             "--no-password",
             "--no-security-labels",  # Required for anonymized dumps
+            # A masked partition key no longer fits the partition its row was read from
+            "--load-via-partition-root",
             "--file",
             options["output_file"],
         ]

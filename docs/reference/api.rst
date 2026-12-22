@@ -153,6 +153,10 @@ Options:
 
 Creates masking labels based on your ``MaskingRule`` configurations.
 
+A rule on a partitioned table, or on a table that other tables inherit from, also labels every partition
+and child table. A child table with its own enabled rule for the column keeps that rule's label. A partition
+added later is labeled the next time the command runs.
+
 anon_status
 ~~~~~~~~~~~
 
@@ -211,6 +215,8 @@ Creates a PostgreSQL dump with anonymized data using ``pg_dump`` with anonymizer
 
 The dump keeps the ``django_session`` and ``django_admin_log`` tables but leaves out their rows: session keys are live logins on the source database, and admin log entries name the real objects they changed.
 
+Rows of a partitioned table are written to load through the parent table, because a masked partition key may no longer fit the partition the row came from. A dump of a single partition therefore needs the parent table when it is restored.
+
 anon_drop
 ~~~~~~~~~
 
@@ -222,7 +228,8 @@ Remove anonymization from database.
 
 Options:
 
-* ``--table``, ``--column`` - Remove anonymization only for this table, or this column of it
+* ``--table``, ``--column`` - Remove anonymization only for this table, or this column of it. This includes the
+  labels that the table's rules put on its partitions and child tables
 * ``--remove-data`` - Also delete masking rules, empty presets and masked roles from Django
 * ``--remove-extension`` - Also drop the ``anon`` extension
 * ``--dry-run`` - Show what would be removed without removing it

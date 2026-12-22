@@ -1,10 +1,12 @@
 from django.core.management.base import BaseCommand, CommandError
+from django.db import connection
 
 from django_postgres_anon.models import MaskingRule
 from django_postgres_anon.utils import (
     apply_rules,
     create_operation_log,
     generate_anonymization_sql,
+    label_targets,
     validate_anon_extension,
 )
 
@@ -34,8 +36,10 @@ class Command(BaseCommand):
         self.stdout.write(f"Found {rules.count()} rules to apply")
 
         if options["dry_run"]:
-            for rule in rules:
-                self.stdout.write(f"Would apply: {generate_anonymization_sql(rule)}")
+            with connection.cursor() as cursor:
+                for rule in rules:
+                    for table_ref in label_targets(cursor, rule.table_name, rule.column_name):
+                        self.stdout.write(f"Would apply: {generate_anonymization_sql(rule, table_ref)}")
             self.stdout.write(self.style.SUCCESS(f"Dry run complete - {rules.count()} rules would be applied"))
             return
 
