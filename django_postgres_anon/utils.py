@@ -219,7 +219,8 @@ def switch_to_role(role_name: str, auto_create: bool = True) -> str:
     if transparent_masking != "on":
         raise AnonymizationError(
             "Dynamic masking is not active for this database. Load the anon library through "
-            "shared_preload_libraries or session_preload_libraries, and run `python manage.py anon_init`."
+            "shared_preload_libraries or session_preload_libraries, and run `python manage.py anon_init`. "
+            "Then restart the application and any connection pooler: open connections keep the old setting."
         )
     version_error = anon_version_error(extversion)
     if version_error:

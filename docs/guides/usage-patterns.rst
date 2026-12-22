@@ -308,8 +308,10 @@ Troubleshooting
 **Issue: AnonymizationError "Dynamic masking is not active for this database"**
 
 Masked access refuses to run rather than return real data. Load the ``anon`` library through
-``shared_preload_libraries`` (then restart PostgreSQL) or ``session_preload_libraries``, and run ``python manage.py anon_init`` as a database superuser to turn on
-``anon.transparent_dynamic_masking``.
+``shared_preload_libraries`` (then restart PostgreSQL) or ``session_preload_libraries``, and run
+``python manage.py anon_init`` as a database superuser to turn on ``anon.transparent_dynamic_masking``.
+Then restart the application and any connection pooler such as PgBouncer. Connections that are already open keep
+the old setting.
 
 **Issue: Permission errors**
 

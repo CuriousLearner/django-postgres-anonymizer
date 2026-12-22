@@ -185,6 +185,9 @@ Unreleased
   longer builds ``MASKED_GROUPS`` from an environment variable in a way that masks nobody when it is unset
 * The usage guide lists caches, threads and background tasks among the things a masked block doesn't
   cover, and the production guide says to run ``anon_apply`` after every ``migrate``
+* The error "Dynamic masking is not active" and the docs say to restart the application and any connection
+  pooler after ``anon_init``. Connections that are already open keep the old setting, and masked requests on
+  them fail
 
 0.1.0b3 - 2026-12-20
 --------------------
