@@ -47,6 +47,12 @@ Unreleased
 
 **Fixed**
 
+* The Makefile targets run in the active environment. They sourced a ``venv`` directory that ``make install``
+  never created, so ``make install && make test`` failed. ``make dev-install`` installs into the virtual
+  environment it creates, ``make docker-clean`` no longer prunes every unused Docker resource on the machine,
+  and ``make docker-example`` starts: its compose service named a settings module and a database variable
+  that the example project does not have. ``make example-demo-data`` is removed: it called the demo data view
+  without a user and failed, as did the same snippet in the example project's README
 * The README and ``SECURITY.md`` no longer claim zero performance overhead, complete audit logging,
   whitelist-based function validation, encryption, immutable logs or GDPR, HIPAA and SOX compliance, and
   their examples no longer query log operations and a ``duration`` field that do not exist. The usage guide

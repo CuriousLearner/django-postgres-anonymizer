@@ -83,8 +83,11 @@ services:
       dockerfile: docker/Dockerfile
       target: development
     environment:
-      DATABASE_URL: postgresql://postgres:postgres@db:5432/test_anon_db
-      DJANGO_SETTINGS_MODULE: example_project.example_project.settings
+      # The example project's settings read these, not DATABASE_URL
+      DB_HOST: db
+      DB_NAME: test_anon_db
+      DB_USER: postgres
+      DB_PASSWORD: postgres
     depends_on:
       db:
         condition: service_healthy
@@ -98,6 +101,7 @@ services:
       sh -c "
         echo 'Setting up example project...' &&
         python manage.py migrate &&
+        python manage.py anon_init &&
         echo 'Starting development server...' &&
         python manage.py runserver 0.0.0.0:8000
       "
