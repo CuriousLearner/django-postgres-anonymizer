@@ -243,7 +243,8 @@ masked tables, or filter them on unmasked columns.
 
 The masking functions differ a lot in cost. ``anon.dummy_*()`` and ``anon.random_string()`` are cheap,
 ``anon.fake_*()`` functions cost tens of times more per row, and ``anon.lorem_ipsum()`` thousands of times
-more.
+more. The presets use the cheap ones, with ``anon.dummy_words('[4,9)')`` for free text. The one exception is
+``anon.fake_iban()`` in ``finance``, which has no ``dummy`` version.
 
 Troubleshooting
 ---------------

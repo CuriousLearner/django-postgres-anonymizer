@@ -31,7 +31,7 @@ Defines anonymization rules for database columns.
 
 * ``table_name`` - Database table name
 * ``column_name`` - Column to anonymize
-* ``function_expr`` - PostgreSQL Anonymizer function (e.g., ``anon.fake_email()``)
+* ``function_expr`` - PostgreSQL Anonymizer function (e.g., ``anon.dummy_safe_email()``)
 * ``enabled`` - Whether rule is active
 
 Disabling or deleting a rule removes its mask from the column, and ``MaskingLog`` records the removal as a

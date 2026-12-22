@@ -107,7 +107,7 @@ Step 5: Create Anonymization Rules
    MaskingRule.objects.create(
        table_name='auth_user',
        column_name='email',
-       function_expr='anon.fake_email()',
+       function_expr='anon.dummy_safe_email()',
        enabled=True
    )
 
