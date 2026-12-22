@@ -23,7 +23,7 @@ This example project demonstrates how to integrate and use django-postgres-anony
 
    ```bash
    # Install PostgreSQL and the anonymizer extension
-   # See https://postgresql-anonymizer.readthedocs.io/en/latest/installation/
+   # See https://postgresql-anonymizer.readthedocs.io/en/latest/INSTALL/
    ```
 
 2. **Python Dependencies**

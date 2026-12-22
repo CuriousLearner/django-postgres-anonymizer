@@ -123,7 +123,7 @@ Check if PostgreSQL Anonymizer extension is installed and available.
 
 Returns ``True`` if extension is installed, ``False`` otherwise.
 
-Commonly used in health checks and validation scripts.
+It does not say whether your rules are applied. ``python manage.py anon_validate`` checks that.
 
 Management Commands
 -------------------

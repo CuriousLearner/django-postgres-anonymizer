@@ -72,6 +72,9 @@ and its admin use these names, and the middleware also knows the ones of django-
 django-rest-knox. If you write such a view yourself, give its URL one of the two names. A login page that comes
 back after a wrong password is not masked either, so keep customer data out of the template it extends.
 
+With django-allauth and dj-rest-auth, masked users can log out only with a ``POST``. Leave ``ACCOUNT_LOGOUT_ON_GET``
+off, which both read. If a masked user logs out through a link there, the page fails and they stay logged in.
+
 **Example:**
 
 .. code-block:: python
@@ -372,13 +375,9 @@ Troubleshooting
 
 **Issue: Anonymization not working**
 
-.. code-block:: python
-
-   # Check if extension is installed
-   from django_postgres_anon.utils import validate_anon_extension
-
-   if not validate_anon_extension():
-       print("PostgreSQL Anonymizer extension not installed!")
+Run ``python manage.py anon_validate``. It names, for example, the rules that are not applied and the groups that do not
+exist. It does not see that ``ENABLED`` is off, that the user is in none of the groups, or that a query runs after the
+block. See :doc:`../reference/settings` and `Queries outside the block`_.
 
 **Issue: AnonymizationError "Dynamic masking is not active for this database"**
 
@@ -390,13 +389,7 @@ the old setting.
 
 **Issue: Permission errors**
 
-.. code-block:: bash
-
-   # As a database superuser
-   python manage.py anon_fix_permissions --role masked_reader
-
-This lets the masked role read every table. The application's database user also has to be allowed to switch to the
-role, see :doc:`../deployment/production`.
+See *Permission Errors* in the production guide's :ref:`common-issues`.
 
 **Issue: Role not found**
 

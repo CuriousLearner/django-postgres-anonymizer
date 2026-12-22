@@ -202,13 +202,10 @@ Production:
 Cloud Platform Notes
 --------------------
 
-⚠️ **Managed PostgreSQL services (AWS RDS, Azure, GCP, Heroku) do not support the Anonymizer extension.**
-
-**Alternatives:**
-
-* Docker containers with self-managed PostgreSQL
-* Virtual machines (EC2, Compute Engine, Azure VMs)
-* Self-hosted PostgreSQL
+A managed PostgreSQL service must offer the Anonymizer extension. The extension's
+`install page <https://postgresql-anonymizer.readthedocs.io/en/latest/INSTALL/#install-in-the-cloud>`__ lists the services that do.
+Check that yours has release 3.3.1 or later and that ``python manage.py anon_init`` and ``python manage.py anon_validate``
+pass there. Otherwise run PostgreSQL yourself, for example on a virtual machine or in Docker.
 
 Next Steps
 ----------

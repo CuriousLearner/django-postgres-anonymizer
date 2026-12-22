@@ -350,15 +350,7 @@ Issue: Permission Errors
 
 **Problem:** Database permission errors when switching roles.
 
-**Solution:**
-
-.. code-block:: bash
-
-   # As a database superuser
-   python manage.py anon_init
-   python manage.py anon_fix_permissions --role masked_reader
-
-If the error is ``permission denied to set role``, see :doc:`../deployment/production` for the missing ``GRANT``.
+**Solution:** See *Permission Errors* in the production guide's :ref:`common-issues`.
 
 Issue: Environment Variables Not Working
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
