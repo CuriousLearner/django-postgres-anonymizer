@@ -264,6 +264,15 @@ consequences:
   inside ``anonymized_data()`` but evaluated after the block exits returns **real** data, so evaluate it
   inside the block (``list(...)``, ``render(...)``). Template and streaming responses returned by views
   using the decorator, the mixin or the middleware are rendered and streamed as the masked role.
+- **The masked role ends with the transaction.** Don't commit or roll back inside a masked block, with SQL or
+  through the driver, and don't give Django's connection to a library that does, such as SQLAlchemy. What it
+  reads after that is real. The block then raises ``AnonymizationError``, but not always after a failed query
+  or ``connection.close()``, and a streaming response has already sent those rows. A connection that the library
+  opens itself is not masked at all. Read with Django's cursor or a queryset, and hand over the rows.
+- **A generator keeps the masked role until it ends.** When a generator has its own ``anonymized_data()`` block,
+  the code that runs between its rows also uses the masked role, which can't write. Don't read its first rows in
+  a view and stream the rest, because Django then can't save a changed session. Put ``@use_anonymized_data`` on
+  the view instead.
 - **Only the default database is masked.** A query on another database alias inside a masked block,
   for example a read replica picked by a database router, raises ``AnonymizationError``.
 - **Views are not masked through their tables.** A view or a materialized view over a masked table returns

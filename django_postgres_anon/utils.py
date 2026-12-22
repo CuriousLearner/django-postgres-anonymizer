@@ -248,14 +248,21 @@ def switch_to_role(role_name: str, auto_create: bool = True) -> str:
     return previous_role
 
 
-def restore_role(role_name: str) -> None:
-    """Switch the transaction back to ``role_name``, for nested masked blocks."""
+def restore_role(role_name: str, masked_role: str) -> bool:
+    """Switch the transaction back to ``role_name``, for nested masked blocks. False if it had lost ``masked_role``"""
     try:
         with connection.cursor() as cursor:
-            cursor.execute(f"SET LOCAL ROLE {quote_ident(role_name)}")
+            cursor.execute("SELECT current_user = %s, set_config('role', %s, true)", [masked_role, role_name])
+            return cursor.fetchone()[0]
     except DatabaseError:
-        # The transaction is aborted; rolling it back resets the role
+        # The transaction is aborted. Rolling it back resets the role. Django would try to commit a nested block instead
+        # and raise an error, although the code in the block has handled the query that failed. As plain SQL, because
+        # Django's own functions also drop the on_commit() callbacks
+        if connection.savepoint_ids and not connection.needs_rollback:
+            with connection.cursor() as cursor:
+                cursor.execute(connection.ops.savepoint_rollback_sql(connection.savepoint_ids[-1]))
         logger.debug("Could not restore database role %s; the transaction rollback resets it", role_name)
+        return True
 
 
 def _table_ref(table_name: str) -> str:
