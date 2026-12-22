@@ -30,6 +30,7 @@ from django.template.response import TemplateResponse
 from django.test import AsyncClient, Client, RequestFactory
 from django.test.utils import CaptureQueriesContext
 from django.urls import include, path
+from django.utils import timezone
 from django.views import View
 from django.views.generic import ListView
 from rest_framework.views import APIView
@@ -987,9 +988,12 @@ def test_failed_rule_does_not_undo_other_rules_in_admin(email_rule, request_from
     assert error.endswith("; and 1 more")
 
 
-def test_disabling_an_applied_rule_removes_its_label(email_rule):
+@pytest.mark.parametrize("edited", [False, True])
+def test_disabling_an_applied_rule_removes_its_label(email_rule, edited):
     assert column_label("people", "email") is not None
 
+    if edited:  # in the same save, as the admin form allows
+        email_rule.function_expr = "anon.fake_iban()"
     email_rule.enabled = False
     email_rule.save()
 
@@ -997,6 +1001,23 @@ def test_disabling_an_applied_rule_removes_its_label(email_rule):
     assert MaskingRule.objects.get().applied_at is None
     log = MaskingLog.objects.get(operation="drop")
     assert log.details == {"table": "people", "column": "email", "source": "rule_disabled"}
+
+
+def test_disabling_a_rule_whose_column_was_renamed_removes_its_label(email_rule):
+    with connection.cursor() as cursor:
+        cursor.execute("ALTER TABLE people RENAME COLUMN email TO mail")
+    email_rule.column_name = "mail"
+    email_rule.enabled = False
+    email_rule.save()
+
+    assert column_label("people", "mail") is None
+
+
+def test_saving_a_disabled_rule_again_removes_no_mask(email_rule):
+    MaskingRule.objects.update(enabled=False)  # sends no signal, so the mask is still there
+    MaskingRule.objects.get().save()
+
+    assert column_label("people", "email") is not None
 
 
 def test_enabling_a_disabled_rule_again_does_not_mark_it_applied(email_rule):
@@ -1019,12 +1040,15 @@ def test_saving_an_older_copy_keeps_the_mask_of_an_enabled_rule(email_rule):
     assert MaskingRule.objects.get().applied_at is not None
 
 
+@pytest.mark.django_db(databases=["default", "other"])
 def test_saving_and_deleting_a_copy_in_another_database_keeps_the_mask(email_rule):
     """Sends the signals by hand: in the tests, the other database is a second connection to the same one"""
     email_rule.enabled = False
-    pre_save.send(MaskingRule, instance=email_rule)
+    email_rule.function_expr = "anon.fake_iban()"
+    pre_save.send(MaskingRule, instance=email_rule, using="other", update_fields=["function_expr", "enabled"])
     post_save.send(MaskingRule, instance=email_rule, using="other")
     assert column_label("people", "email") is not None
+    assert MaskingRule.objects.get().applied_at is not None
 
     email_rule.enabled = True
     post_delete.send(MaskingRule, instance=email_rule, using="other")
@@ -1049,16 +1073,55 @@ def test_deleting_a_rule_that_is_kept_in_another_database_removes_its_mask(email
     assert column_label("people", "email") is None
 
 
-@pytest.mark.parametrize("edited", [False, True])
-def test_deleting_an_applied_rule_removes_its_label(email_rule, edited):
-    if edited:  # it has to be applied again, but its old label is still there
-        email_rule.function_expr = "anon.fake_iban()"
-        email_rule.save()
+def test_deleting_an_applied_rule_removes_its_label(email_rule):
     email_rule.delete()
 
     assert column_label("people", "email") is None
     log = MaskingLog.objects.get(operation="drop")
     assert log.details == {"table": "people", "column": "email", "source": "rule_deleted"}
+
+
+@pytest.mark.parametrize("action", ["disable_selected_rules", "delete_selected"])
+def test_removing_a_rule_keeps_a_mask_that_it_did_not_set(email_rule, admin_client, caplog, action):
+    """Masked users would see real data because of a rule that never masked anything"""
+    with connection.cursor() as cursor:
+        cursor.execute("SECURITY LABEL FOR anon ON COLUMN people.card IS 'MASKED WITH VALUE NULL'")
+    rule = MaskingRule.objects.create(table_name="people", column_name="card", function_expr="anon.fake_iban()")
+
+    data = {"action": action, "_selected_action": rule.pk, "post": "yes"}
+    response = admin_client.post("/admin/django_postgres_anon/maskingrule/", data, follow=True)
+
+    assert column_label("people", "card") == "MASKED WITH VALUE NULL"
+    assert not MaskingLog.objects.filter(operation="drop").exists()
+    for message in (response.content.decode(), caplog.text):
+        assert "people.card: the mask with another function stays" in message
+        assert "anon_drop --table people --column card" in message  # without the names it would unmask everything
+
+
+def test_removing_a_rule_does_not_report_a_not_masked_label_as_a_mask(email_rule, caplog):
+    with connection.cursor() as cursor:
+        cursor.execute("SECURITY LABEL FOR anon ON COLUMN people.card IS 'NOT MASKED'")
+    MaskingRule.objects.create(table_name="people", column_name="card", function_expr="anon.fake_iban()").delete()
+
+    assert column_label("people", "card") == "NOT MASKED"
+    assert "stays" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "applied"),
+    [
+        ("function_expr", "anon.random_string(9)", False),
+        ("notes", "Reviewed", True),
+        ("applied_at", timezone.now(), False),  # anon_apply read the rule before somebody edited it
+    ],
+)
+def test_saving_some_fields_of_a_rule_clears_applied_at_when_its_mask_changes(email_rule, field, value, applied):
+    """Monitoring looks for rules without applied_at"""
+    MaskingRule.objects.update(function_expr="anon.fake_iban()")  # the rule here is an older copy
+    setattr(email_rule, field, value)
+    email_rule.save(update_fields=[field])
+
+    assert (MaskingRule.objects.get().applied_at is not None) == applied
 
 
 class ReplicaRouter:
@@ -1299,6 +1362,17 @@ def test_disabling_a_rule_removes_the_labels_of_child_tables(child_table_rule):
 
     assert column_label("visits", "ssn") is None
     assert column_label(child_table_rule.leaf, "ssn") is None
+
+
+def test_deleting_a_rule_keeps_another_mask_of_a_child_table(child_table_rule):
+    leaf = child_table_rule.leaf
+    with connection.cursor() as cursor:
+        cursor.execute(f"SECURITY LABEL FOR anon ON COLUMN {leaf}.ssn IS 'MASKED WITH VALUE NULL'")
+
+    child_table_rule.delete()
+
+    assert column_label("visits", "ssn") is None
+    assert column_label(leaf, "ssn") == "MASKED WITH VALUE NULL"
 
 
 @pytest.mark.parametrize("column_option", [[], ["--column", "ssn"]])

@@ -338,16 +338,16 @@ def label_targets(cursor, table_name: str, column_name: str) -> list[str]:
     return [table, *(row[0] for row in cursor.fetchall())]
 
 
-def column_labels(table_name: str, column_name: str) -> list[str | None]:
+def column_labels(table_name: str, column_name: str) -> dict[str, str | None]:
     """The column's anon label in each table that a rule on ``table_name`` labels, None where it has none"""
     if not _is_local_name(table_name):
         # No table can be looked up under such a name, so nothing is masked
-        return [None]
+        return {table_name: None}
     with connection.cursor() as cursor:
         targets = label_targets(cursor, table_name, column_name)
         cursor.execute(
             """
-            SELECT l.label
+            SELECT name, l.label
             FROM unnest(%s::text[]) AS name
             LEFT JOIN pg_attribute a ON a.attrelid = to_regclass(name) AND a.attname = %s
             LEFT JOIN pg_seclabel l ON l.objoid = a.attrelid AND l.objsubid = a.attnum
@@ -355,7 +355,7 @@ def column_labels(table_name: str, column_name: str) -> list[str | None]:
             """,
             [targets, column_name],
         )
-        return [row[0] for row in cursor.fetchall()]
+        return dict(cursor.fetchall())
 
 
 # The masks that read the data anon.init() loads. Without it the fake and pseudo ones return NULL and

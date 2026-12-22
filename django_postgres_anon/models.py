@@ -80,7 +80,7 @@ class MaskingRule(models.Model):
         recreated, a partition added since has none, and a label can be removed or replaced outside
         this app.
         """
-        return all(label == mask_label(self) for label in column_labels(self.table_name, self.column_name))
+        return set(column_labels(self.table_name, self.column_name).values()) == {mask_label(self)}
 
 
 class MaskedRole(models.Model):
@@ -145,24 +145,28 @@ logger = logging.getLogger(__name__)
 
 
 @receiver(pre_save, sender=MaskingRule)
-def track_rule_changes(sender, instance, update_fields=None, **kwargs):
-    """Remember whether the rule was enabled, and clear applied_at if its target or function changes"""
-    old = MaskingRule.objects.filter(pk=instance.pk).first() if instance.pk else None
-    instance._was_enabled = old is not None and old.enabled
+def track_rule_changes(sender, instance, using, update_fields=None, **kwargs):
+    """Remember the rule as it was before the save, and clear applied_at if its target or function changes"""
+    old = instance._before_save = MaskingRule.objects.filter(pk=instance.pk).first() if instance.pk else None
     if old and not update_fields:
         instance.applied_at = old.applied_at  # the rule can have been applied or disabled since it was read
     # The database keeps the old label until the rule is applied again
-    label_fields = ("table_name", "column_name", "function_expr")
+    label_fields = {"table_name", "column_name", "function_expr"}
+    if update_fields and "applied_at" not in update_fields:  # a rule can be edited while anon_apply applies it
+        label_fields.intersection_update(update_fields)
     if old and any(getattr(old, field) != getattr(instance, field) for field in label_fields):
         instance.applied_at = None
+        if update_fields:  # this save can leave applied_at out
+            MaskingRule.objects.using(using).filter(pk=instance.pk).update(applied_at=None)
 
 
 @receiver(post_save, sender=MaskingRule)
 def handle_rule_disabled(sender, instance, **kwargs):
     """Remove the security label of a rule that has just been disabled. Enabling a rule only stages it"""
+    old = instance._before_save  # its label is on the column. The same save can edit the rule
     # Ask the database: the object can be an older copy that saves other fields, or be saved in another database
-    if instance._was_enabled and MaskingRule.objects.filter(pk=instance.pk, enabled=False).update(applied_at=None):
-        _remove_mask(instance, "rule_disabled")
+    if old and old.enabled and MaskingRule.objects.filter(pk=instance.pk, enabled=False).update(applied_at=None):
+        _remove_mask(old, "rule_disabled", instance)
 
 
 @receiver(post_delete, sender=MaskingRule)
@@ -170,34 +174,45 @@ def handle_rule_deleted(sender, instance, using, **kwargs):
     """Remove the security label of a deleted rule, as disabling it does"""
     # A disabled rule's label was removed when it was disabled, and a copy in another database has none
     if instance.enabled and using == router.db_for_write(MaskingRule):
-        _remove_mask(instance, "rule_deleted")
+        _remove_mask(instance, "rule_deleted", instance)
 
 
-def _remove_mask(rule, source):
-    """Remove the rule's label from its column, where it has one, and log it.
+def _remove_mask(rule, source, instance):
+    """Remove the rule's label from its column and log it. A mask with another function stays, such as one set in SQL.
 
     Another applied rule can cover a table that loses its label: a rule on a table above it, or one that
     names the same table in another way. That rule's label is put there instead, so the column keeps a mask.
+    MaskingRuleAdmin reads from ``instance``, the object that is saved or deleted, why a mask stays.
     """
     error, covered_by = "", []
     try:
         # Savepoint: a failed statement must not abort the transaction the rule is saved or deleted in
         with transaction.atomic(), connection.cursor() as cursor:
-            if not any(column_labels(rule.table_name, rule.column_name)):
+            labels = column_labels(rule.table_name, rule.column_name)
+            if not any(labels.values()):  # a column that was renamed has its mask under the new name
+                rule = instance
+                labels = column_labels(rule.table_name, rule.column_name)
+            unlabeled = [table_ref for table_ref, label in labels.items() if label == mask_label(rule)]
+            if set(labels.values()) - {None, "NOT MASKED", mask_label(rule)}:
+                instance._unmask_error = (
+                    "the mask with another function stays. If no other rule needs it, remove it with "
+                    f"anon_drop --table {rule.table_name} --column {rule.column_name}"
+                )
+                logger.warning("%s: %s", rule, instance._unmask_error)
+            if not unlabeled:
                 return
-            unlabeled = label_targets(cursor, rule.table_name, rule.column_name)
             for table_ref in unlabeled:
                 cursor.execute(generate_remove_anonymization_sql(rule.table_name, rule.column_name, table_ref))
             covered_by = _relabel(cursor, unlabeled, rule)
     except DatabaseError as e:
         # Don't break the save or the delete. The savepoint undid the removal: the column keeps its mask
-        error = rule._unmask_error = str(e)  # MaskingRuleAdmin shows it
+        error = instance._unmask_error = str(e)
         logger.error("Failed to remove security label for %s: %s", rule, e)
     details = {"table": rule.table_name, "column": rule.column_name, "source": source}
     if covered_by:
         details["covered_by"] = covered_by
     create_operation_log(
-        "drop", user=getattr(rule, "_unmasked_by", None), details=details, success=not error, error_message=error
+        "drop", user=getattr(instance, "_unmasked_by", None), details=details, success=not error, error_message=error
     )
 
 
@@ -228,7 +243,7 @@ def _relabel(cursor, unlabeled, removed_rule) -> list[str]:
     covered_by = []
     for (name,) in cursor.fetchall():
         other = others[name]
-        if not (other.applied_at or any(column_labels(other.table_name, other.column_name))):
+        if not (other.applied_at or any(column_labels(other.table_name, other.column_name).values())):
             continue  # never applied. An edited rule counts as not applied too, but its old label is still there
         cursor.execute(
             """
