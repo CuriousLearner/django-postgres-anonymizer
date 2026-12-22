@@ -9,6 +9,7 @@ from django_postgres_anon.utils import (
     get_table_columns,
     installed_anon_version,
     uninitialized_mask_messages,
+    unmasked_views,
     validate_anon_extension,
     validate_function_syntax,
 )
@@ -61,6 +62,14 @@ class Command(BaseCommand):
 
             if extension_installed:
                 validation_errors.extend(uninitialized_mask_messages(rules.filter(enabled=True)))
+                # The views belong to no rule's table, so --table leaves them out
+                if not options["table"]:
+                    validation_warnings.extend(
+                        f"The view {view} can show the masked column {column} unmasked: the extension does not mask "
+                        "a table through a view. Add a rule for each column of the view that shows masked data. If "
+                        "this stays, label the view's other columns NOT MASKED"
+                        for view, column in unmasked_views()
+                    )
 
             # 4. Summary
             self._print_summary(validation_errors, validation_warnings, fixes_applied)

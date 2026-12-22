@@ -18,6 +18,7 @@ Unreleased
   extension
 * Run ``python manage.py migrate``: migration ``0004`` shortens preset descriptions that hold the path of the
   file they were loaded from to the file's name, because ``anon_dump`` copies them
+* ``anon_validate --strict`` fails when a view can show a masked column unmasked. The warning says what to do
 * Run ``python manage.py check`` after upgrading. The new system checks stop ``migrate``, ``runserver`` and the
   ``anon_*`` commands for settings that passed before: an unknown key in ``POSTGRES_ANON`` such as a leftover
   ``ANONYMIZED_DATA_ROLE``, a value of the wrong type such as ``None`` or ``1``, and ``ENABLED`` without
@@ -35,6 +36,9 @@ Unreleased
   ``MIDDLEWARE`` and an invalid value in a ``POSTGRES_ANON_*`` environment variable, and warns about a
   ``POSTGRES_ANON_*`` variable that is not a setting. These passed without an error, and several left masking
   off
+* ``anon_validate`` warns about views and materialized views that can show a masked column unmasked. The
+  extension does not mask a table through a view, so masked users read real values there until the view's own
+  columns have rules. Rules on materialized views now pass validation
 
 **Changed**
 
