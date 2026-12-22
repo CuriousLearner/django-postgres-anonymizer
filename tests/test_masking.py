@@ -1040,6 +1040,7 @@ def test_disabling_an_applied_rule_removes_its_label(email_rule, edited):
 
     if edited:  # in the same save, as the admin form allows
         email_rule.function_expr = "anon.fake_iban()"
+        email_rule.column_name = "card"
     email_rule.enabled = False
     email_rule.save()
 
@@ -1144,13 +1145,13 @@ def test_deleting_an_applied_rule_removes_its_label(email_rule):
 def test_removing_a_rule_keeps_a_mask_that_it_did_not_set(email_rule, admin_client, caplog, action):
     """Masked users would see real data because of a rule that never masked anything"""
     with connection.cursor() as cursor:
-        cursor.execute("SECURITY LABEL FOR anon ON COLUMN people.card IS 'MASKED WITH VALUE NULL'")
+        cursor.execute("SECURITY LABEL FOR anon ON COLUMN people.card IS 'masked with value null'")
     rule = MaskingRule.objects.create(table_name="people", column_name="card", function_expr="anon.fake_iban()")
 
     data = {"action": action, "_selected_action": rule.pk, "post": "yes"}
     response = admin_client.post("/admin/django_postgres_anon/maskingrule/", data, follow=True)
 
-    assert column_label("people", "card") == "MASKED WITH VALUE NULL"
+    assert column_label("people", "card") == "masked with value null"
     assert not MaskingLog.objects.filter(operation="drop").exists()
     for message in (response.content.decode(), caplog.text):
         assert "people.card: the mask with another function stays" in message
@@ -1158,11 +1159,12 @@ def test_removing_a_rule_keeps_a_mask_that_it_did_not_set(email_rule, admin_clie
 
 
 def test_removing_a_rule_does_not_report_a_not_masked_label_as_a_mask(email_rule, caplog):
+    label = "not  masked "  # the extension accepts any case and extra spaces
     with connection.cursor() as cursor:
-        cursor.execute("SECURITY LABEL FOR anon ON COLUMN people.card IS 'NOT MASKED'")
+        cursor.execute(f"SECURITY LABEL FOR anon ON COLUMN people.card IS '{label}'")
     MaskingRule.objects.create(table_name="people", column_name="card", function_expr="anon.fake_iban()").delete()
 
-    assert column_label("people", "card") == "NOT MASKED"
+    assert column_label("people", "card") == label
     assert "stays" not in caplog.text
 
 
@@ -1207,9 +1209,11 @@ def test_removing_a_child_table_rule_leaves_the_parent_rule_mask(child_table_rul
     settings.DATABASE_ROUTERS = routers
     leaf = child_table_rule.leaf
     own_rule = MaskingRule.objects.create(table_name=leaf, column_name="ssn", function_expr="anon.random_string(5)")
+    MaskingRule.objects.create(table_name="visits", column_name="zip", function_expr="anon.fake_iban()")
     assert apply_rules([own_rule]) == ([own_rule], [])
 
     if remove == "disable":
+        own_rule.column_name = "region"  # in the same save, as the admin form allows
         own_rule.enabled = False
         own_rule.save()
     else:
@@ -1219,15 +1223,16 @@ def test_removing_a_child_table_rule_leaves_the_parent_rule_mask(child_table_rul
     assert MaskingLog.objects.get(operation="drop").details["covered_by"] == ["visits.ssn"]
 
 
-def test_removing_a_rule_leaves_the_mask_of_a_rule_that_spells_the_table_differently(email_rule):
+def test_removing_a_rule_brings_back_the_mask_of_a_rule_that_spells_the_table_differently(child_table_rule):
     other = MaskingRule.objects.create(
-        table_name="public.people", column_name="email", function_expr="anon.random_string(5)"
+        table_name="public.visits", column_name="ssn", function_expr="anon.random_string(5)"
     )
     assert apply_rules([other]) == ([other], [])
 
-    email_rule.delete()
+    other.delete()
 
-    assert column_label("people", "email") == "MASKED WITH FUNCTION anon.random_string(5)"
+    for table in ("visits", child_table_rule.leaf):
+        assert column_label(table, "ssn") == "MASKED WITH FUNCTION anon.random_string(8)"
 
 
 def test_removing_a_child_table_rule_leaves_the_mask_of_an_edited_parent_rule(child_table_rule):
@@ -1271,12 +1276,12 @@ def test_child_table_keeps_its_mask_when_the_parent_rule_cannot_take_over(child_
 
 def test_table_with_two_parents_keeps_the_mask_of_the_other_parent_rule(db):
     with connection.cursor() as cursor:
-        cursor.execute("CREATE TABLE staff (ssn text)")
+        cursor.execute('CREATE TABLE "Staff" (ssn text)')
         cursor.execute("CREATE TABLE members (ssn text)")
-        cursor.execute("CREATE TABLE staff_members () INHERITS (staff, members)")
+        cursor.execute('CREATE TABLE staff_members () INHERITS ("Staff", members)')
     rules = [
         MaskingRule.objects.create(table_name=table, column_name="ssn", function_expr=function)
-        for table, function in (("staff", "anon.random_string(5)"), ("members", "anon.random_string(8)"))
+        for table, function in (("Staff", "anon.random_string(5)"), ("members", "anon.random_string(8)"))
     ]
     assert apply_rules(rules) == (rules, [])
 
@@ -1285,10 +1290,19 @@ def test_table_with_two_parents_keeps_the_mask_of_the_other_parent_rule(db):
     assert column_label("staff_members", "ssn") == "MASKED WITH FUNCTION anon.random_string(5)"
 
 
+def test_child_table_with_a_rule_that_is_not_applied_yet_keeps_the_parent_rule_mask(child_table_rule):
+    leaf = child_table_rule.leaf
+    MaskingRule.objects.create(table_name=leaf, column_name="ssn", function_expr="anon.random_string(5)")
+
+    child_table_rule.delete()
+
+    assert column_label(leaf, "ssn") == "MASKED WITH FUNCTION anon.random_string(8)"
+
+
 def test_deleting_a_disabled_child_table_rule_keeps_the_parent_rule_mask(child_table_rule):
     """A disabled rule has no label of its own: the one on its column belongs to the parent's rule"""
     disabled = MaskingRule.objects.create(
-        table_name=child_table_rule.leaf, column_name="ssn", function_expr="anon.random_string(5)", enabled=False
+        table_name=child_table_rule.leaf, column_name="ssn", function_expr="anon.random_string(8)", enabled=False
     )
 
     disabled.delete()

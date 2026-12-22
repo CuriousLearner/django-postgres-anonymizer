@@ -192,8 +192,8 @@ Unreleased
   ``--fix`` it could disable some
 * ``anon_drop`` keeps ``NOT MASKED`` labels unless it also drops the extension. No rule could put them back, so
   ``anon_validate --strict`` failed after ``anon_drop`` and ``anon_apply``
-* Labels that are written in lower case count, as they do for the extension: ``anon_status`` counts such masks, and a
-  role with the label ``masked`` is accepted as a masked role
+* Labels that are written in lower case count, as they do for the extension: ``anon_status`` counts such masks, a role
+  with the label ``masked`` is accepted as a masked role, and ``not masked`` does not count as a mask
 * ``anon_validate`` goes on after a rule whose table name has another database in it. It stopped with
   ``cross-database references are not implemented`` and named no other problem
 * ``anon_fix_permissions --role`` says when it creates the role. A misspelt name printed "Fixed permissions", and the
