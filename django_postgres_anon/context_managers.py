@@ -28,7 +28,8 @@ def anonymized_data(role_name: str | None = None, auto_create: bool = True) -> G
 
     When auth_user.password is masked, read request.user before entering the block: Django
     checks the session against the password hash, so the check fails for a user first loaded
-    inside it.
+    inside it. Django loads request.auser() separately: if async code in the block calls it,
+    await it before the block too.
 
     Args:
         role_name: Name of the masked role to use. Defaults to the DEFAULT_MASKED_ROLE setting.

@@ -173,6 +173,10 @@ Unreleased
   It removed them, and masked users could then read the real values that PostgreSQL samples from each column.
   Run as a database user that is not a superuser, it failed on them. ``anon_status`` no longer counts them
 * ``anon_load_yaml`` keeps the ``description`` of a YAML file that has no ``name``
+* In masked requests and views, ``request.auser()`` returns the user of ``request.user``, which is loaded before
+  the masking starts. It loaded the user again, for example for ``@login_required`` on an async view. While
+  ``auth_user.password`` is masked, which the ``django_auth`` preset does, the request then failed or the user
+  was logged out
 * ``@use_anonymized_data`` below ``@api_view``, or on a REST framework handler, says where to put it instead of
   failing with ``.accepted_renderer not set on Response``
 * Users in ``MASKED_GROUPS`` who have a session can sign in as another user, and can log out through

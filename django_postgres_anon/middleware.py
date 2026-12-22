@@ -5,7 +5,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpRequest, HttpResponse
 
 from django_postgres_anon.config import get_anon_setting
-from django_postgres_anon.context_managers import anonymized_data, mask_lazy_response
+from django_postgres_anon.decorators import use_anonymized_data
 from django_postgres_anon.exceptions import AnonymizationError
 from django_postgres_anon.utils import should_mask
 
@@ -35,9 +35,7 @@ class AnonRoleMiddleware:
                 "'django.contrib.auth.middleware.AuthenticationMiddleware' in MIDDLEWARE."
             )
         if should_mask(request):
-            role_name = get_anon_setting("DEFAULT_MASKED_ROLE")
-            with anonymized_data(role_name):
-                return mask_lazy_response(self.get_response(request), role_name)
+            return use_anonymized_data(self.get_response)(request)
 
         checked_user_id = getattr(request.user, "pk", None)
         response = self.get_response(request)
