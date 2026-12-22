@@ -1,11 +1,11 @@
 # Makefile for Django PostgreSQL Anonymizer
 # Provides common development tasks and automation
 
-.PHONY: help install clean test test-all test-commands lint format format-check check security docs build publish-test publish dev-install venv example-setup example-run db-init db-apply db-status db-load-preset docker-build docker-test docker-shell docker-lint docker-example docker-clean version list-presets validate-presets pre-release dev test-workflow info pre-commit-install pre-commit-run pre-commit-all
+.PHONY: help install clean test test-all test-commands lint format format-check check security docs build publish-test publish dev-install venv example-run db-init db-apply db-status db-load-preset docker-build docker-test docker-shell docker-lint docker-example docker-clean version list-presets validate-presets pre-release dev test-workflow info pre-commit-install pre-commit-run pre-commit-all
 
 # Default Python and pip executables
-PYTHON := python3
-PIP := pip3
+PYTHON ?= python3
+PIP ?= pip3
 VENV_DIR := venv
 
 # Package information
@@ -117,13 +117,6 @@ publish: build ## Publish to PyPI
 	twine upload dist/*
 
 # Example project
-example-setup: ## Set up example project environment
-	@echo "$(BLUE)Setting up example project...$(RESET)"
-	$(PYTHON) -m pip install -e .
-	cd example_project && $(PYTHON) manage.py migrate
-	@echo "$(GREEN)Example project ready!$(RESET)"
-	@echo "$(YELLOW)Run: cd example_project && python manage.py runserver$(RESET)"
-
 example-run: ## Run example project server
 	@echo "$(BLUE)Starting example project server...$(RESET)"
 	cd example_project && $(PYTHON) manage.py runserver
@@ -148,29 +141,29 @@ db-load-preset: ## Load a preset (usage: make db-load-preset PRESET=django_auth)
 # Docker operations
 docker-build: ## Build Docker image for testing
 	@echo "$(BLUE)Building Docker image...$(RESET)"
-	docker-compose -f docker/docker-compose.yml build
+	docker compose -f docker/docker-compose.yml build
 
 docker-test: ## Run tests in Docker container
 	@echo "$(BLUE)Running tests in Docker...$(RESET)"
-	docker-compose -f docker/docker-compose.yml down -v --remove-orphans 2>/dev/null || true
-	docker-compose -f docker/docker-compose.yml run --rm test pytest tests/ -v --tb=short --override-ini="addopts="
-	docker-compose -f docker/docker-compose.yml down
+	docker compose -f docker/docker-compose.yml down -v --remove-orphans 2>/dev/null || true
+	docker compose -f docker/docker-compose.yml run --rm test pytest tests/ -v --tb=short --override-ini="addopts="
+	docker compose -f docker/docker-compose.yml down
 
 docker-shell: ## Open interactive shell in Docker container
 	@echo "$(BLUE)Opening Docker shell...$(RESET)"
-	docker-compose -f docker/docker-compose.yml run --rm shell
+	docker compose -f docker/docker-compose.yml run --rm shell
 
 docker-lint: ## Run linting in Docker container
 	@echo "$(BLUE)Running linting in Docker...$(RESET)"
-	docker-compose -f docker/docker-compose.yml run --rm lint
+	docker compose -f docker/docker-compose.yml run --rm lint
 
 docker-example: ## Run example project in Docker
 	@echo "$(BLUE)Running example project in Docker...$(RESET)"
-	docker-compose -f docker/docker-compose.yml up example db
+	docker compose -f docker/docker-compose.yml up example db
 
 docker-clean: ## Clean up Docker containers and images
 	@echo "$(BLUE)Cleaning up Docker resources...$(RESET)"
-	docker-compose -f docker/docker-compose.yml down -v
+	docker compose -f docker/docker-compose.yml down -v
 
 # Utility targets
 version: ## Show package version
@@ -194,14 +187,17 @@ pre-release: clean test-all lint security ## Run all pre-release checks
 	@echo "$(BLUE)Ready for release v$(VERSION)$(RESET)"
 
 # Development workflow
-dev: dev-install example-setup ## Complete development setup
+dev: dev-install ## Complete development setup (create the database postgres_anon_example first)
+	$(VENV_DIR)/bin/python example_project/manage.py migrate
 	@echo "$(GREEN)Development environment fully set up!$(RESET)"
 	@echo ""
 	@echo "$(BLUE)Next steps:$(RESET)"
-	@echo "  1. $(YELLOW)make example-run$(RESET)     - Start the example server"
+	@echo "  1. $(YELLOW)source $(VENV_DIR)/bin/activate$(RESET)"
 	@echo "  2. $(YELLOW)make db-init$(RESET)        - Initialize anonymizer extension"
-	@echo "  3. Log in as a superuser and open $(YELLOW)/sample/demo-data/$(RESET) to create sample data"
-	@echo "  4. $(YELLOW)make db-status$(RESET)      - Check status"
+	@echo "  3. $(YELLOW)python example_project/manage.py createsuperuser$(RESET)"
+	@echo "  4. $(YELLOW)make example-run$(RESET)    - Start the example server"
+	@echo "  5. Log in and open $(YELLOW)/sample/demo-data/$(RESET) to create sample data"
+	@echo "  6. $(YELLOW)make db-status$(RESET)      - Check status"
 
 # Testing workflow
 test-workflow: install test-all lint security ## Complete testing workflow

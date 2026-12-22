@@ -156,6 +156,7 @@ Unreleased
 * ``anon_init --force``, which did nothing once the extension was initialized
 * ``get_setting()`` and ``ENV_VAR_MAPPING`` from ``django_postgres_anon.config``. Use ``get_anon_setting()``
 * ``make test-integration``. ``make test`` runs those tests
+* ``make example-setup``. ``make dev`` sets up the example project
 
 **Fixed**
 
@@ -178,6 +179,9 @@ Unreleased
 * The ``django_auth`` and ``social_media`` presets mask the column ``username`` with ``anon.random_string(20)``. The
   column is unique, and ``anon.dummy_username()`` repeats its values, so with the rule on, a dump with 1,000 users
   could rarely be restored. The reference says how to restore a dump and how to dump tables with row-level security
+* ``make dev`` sets up the example project in the virtual environment that it creates. It used the Python outside it,
+  where ``pip install`` fails with Homebrew and Debian. The README and the contributing guides create the example
+  project's database first, and the Docker targets call ``docker compose`` instead of the retired ``docker-compose``
 * ``AnonymizedDataMixin`` masks everything that a view reads. What ``setup()``, the view's own ``dispatch()`` or a
   mixin listed before it read was real data
 * A masked request or ``anonymized_data()`` block fails when it loses the masked role on the way. A raw ``COMMIT``

@@ -9,7 +9,10 @@ This guide covers development setup, code quality standards, and contribution gu
    ```bash
    git clone https://github.com/CuriousLearner/django-postgres-anonymizer.git
    cd django-postgres-anonymizer
-   make install
+   createdb postgres_anon_example  # for the example project
+   export DB_USER=your_username DB_PASSWORD=your_password  # a PostgreSQL superuser
+   make dev
+   source venv/bin/activate
    ```
 
 2. **Install pre-commit hooks:**
@@ -180,14 +183,13 @@ export DB_PORT=5432
 export DB_NAME=postgres_anon_example
 export DB_USER=your_username
 export DB_PASSWORD=your_password
-
-# Testing
-export DJANGO_SETTINGS_MODULE=tests.settings
 ```
 
 ## Debugging
 
 ### Using the example project
+
+`make dev` creates its tables.
 
 ```bash
 cd example_project
@@ -209,7 +211,7 @@ make docker-shell
 psql -h localhost -U your_username -d postgres_anon_example
 
 # Docker PostgreSQL
-docker-compose -f docker/docker-compose.yml exec db psql -U postgres test_anon_db
+docker compose -f docker/docker-compose.yml exec db psql -U postgres test_anon_db
 ```
 
 ## Release Process

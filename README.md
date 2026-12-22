@@ -191,8 +191,11 @@ graph LR
 git clone https://github.com/CuriousLearner/django-postgres-anonymizer.git
 cd django-postgres-anonymizer/example_project
 pip install -e .. "psycopg[binary]"
+createdb postgres_anon_example
+export DB_USER=your_username DB_PASSWORD=your_password  # a PostgreSQL superuser
 python manage.py migrate
 python manage.py anon_init
+python manage.py createsuperuser
 python manage.py runserver
 ```
 
