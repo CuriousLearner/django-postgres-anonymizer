@@ -10,7 +10,7 @@ import pytest
 import yaml
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import connection
+from django.db import connection, connections
 from model_bakery import baker
 
 from django_postgres_anon.models import MaskedRole, MaskingLog, MaskingPreset, MaskingRule
@@ -904,20 +904,36 @@ def test_anon_load_yaml_follows_validate_functions_setting(tmp_path, settings):
     assert MaskingRule.objects.filter(function_expr="custom_mask(email)").exists()
 
 
-@pytest.mark.django_db
-def test_migration_shortens_preset_descriptions_that_hold_a_server_path():
+@pytest.mark.django_db(transaction=True, databases=["default", "other"])
+def test_migration_shortens_preset_descriptions_that_hold_a_server_path(settings, django_assert_num_queries):
     """Earlier releases stored the path of the loaded file, and anon_dump copies preset descriptions"""
     from importlib import import_module
 
     from django.apps import apps
+    from django.db.migrations.state import ProjectState
 
-    migration = import_module("django_postgres_anon.migrations.0004_shorten_preset_descriptions")
+    class Router:
+        """Picks the tables of a database by name, and writes to the default database"""
+
+        def allow_migrate(self, db, app_label, model_name=None, **hints):
+            return model_name == "maskingpreset"
+
+        def db_for_write(self, model, **hints):
+            return "default"
+
+    migration = import_module("django_postgres_anon.migrations.0004_shorten_preset_descriptions").Migration
     with_path = MaskingPreset.objects.create(name="old", description="Loaded from /srv/app/presets/django_auth.yaml")
-    own_text = MaskingPreset.objects.create(name="own", description="Loaded from the vendor's sheet")
+    own_text = MaskingPreset.objects.create(name="own", description="Loaded from sheet 1/2 of the vendor")
 
-    migration.shorten_preset_descriptions(apps, None)
+    # As `migrate --database other` runs it. In the tests, that is a second connection to the same database
+    settings.DATABASE_ROUTERS = [Router()]
+    state = ProjectState.from_apps(apps)
+    with django_assert_num_queries(0):  # on the default connection
+        migration.operations[0].database_forwards(
+            "django_postgres_anon", connections["other"].schema_editor(), state, state
+        )
 
     with_path.refresh_from_db()
     own_text.refresh_from_db()
     assert with_path.description == "Loaded from django_auth.yaml"
-    assert own_text.description == "Loaded from the vendor's sheet"
+    assert own_text.description == "Loaded from sheet 1/2 of the vendor"

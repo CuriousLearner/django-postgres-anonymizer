@@ -16,8 +16,9 @@ Unreleased
   superuser: the extension has no ``ALTER EXTENSION ... UPDATE`` path, and the masking rules and masked
   roles survive the drop. Masked requests, ``anonymized_data()`` blocks and ``anon_dump`` fail on an older
   extension
-* Run ``python manage.py migrate``. Migration ``0004`` shortens preset descriptions that hold the path of the
-  file they were loaded from to the file's name, because ``anon_dump`` copies them. Migration ``0005`` drops
+* Run ``python manage.py migrate``, and again with ``--database`` for each other database that has this
+  package's tables. Migration ``0004`` shortens preset descriptions that hold the path of the file they were
+  loaded from to the file's name, because ``anon_dump`` copies them. Migration ``0005`` drops
   ``MaskingPreset.preset_type``, and ``0006`` adds an operation type to ``MaskingLog``
 * Remove ``--force`` from ``anon_init`` and ``--preset-type`` from ``anon_load_yaml`` in your scripts
 * Make ``MaskedGroupsMixin`` the first base class of the Django REST framework views that users in

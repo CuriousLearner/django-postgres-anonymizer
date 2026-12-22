@@ -8,9 +8,10 @@ PREFIX = "Loaded from "
 def shorten_preset_descriptions(apps, schema_editor):
     """anon_load_yaml stored the path of the file it loaded, which anon_dump copies: keep the file's name"""
     MaskingPreset = apps.get_model("django_postgres_anon", "MaskingPreset")
-    for preset in MaskingPreset.objects.filter(description__startswith=PREFIX + "/"):
-        preset.description = PREFIX + PurePosixPath(preset.description[len(PREFIX) :]).name
-        preset.save(update_fields=["description"])
+    presets = MaskingPreset.objects.using(schema_editor.connection.alias)
+    for preset in presets.filter(description__startswith=PREFIX + "/"):
+        name = PurePosixPath(preset.description[len(PREFIX) :]).name
+        presets.filter(pk=preset.pk).update(description=PREFIX + name)
 
 
 class Migration(migrations.Migration):
@@ -19,5 +20,9 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunPython(shorten_preset_descriptions, migrations.RunPython.noop),
+        migrations.RunPython(
+            shorten_preset_descriptions,
+            migrations.RunPython.noop,
+            hints={"model_name": "maskingpreset"},  # tells a database router which table this is about
+        ),
     ]
