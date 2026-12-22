@@ -8,22 +8,8 @@ from django_postgres_anon.utils import (
     create_operation_log,
     generate_remove_anonymization_sql,
     label_targets,
+    labeled_columns,
 )
-
-# Masked columns as (quoted table reference, table name, column). The column and the list of tables are optional
-# filters. The extension's own labels are left out: they are on schemas, on functions and, before release 3.4,
-# on columns of pg_catalog. Those keep masked roles from reading real values in pg_stats
-LABELED_COLUMNS_SQL = """
-    SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relname), n.nspname || '.' || c.relname, a.attname
-    FROM pg_seclabel l
-    JOIN pg_class c ON c.oid = l.objoid
-    JOIN pg_namespace n ON n.oid = c.relnamespace
-    JOIN pg_attribute a ON a.attrelid = l.objoid AND a.attnum = l.objsubid
-    WHERE l.provider = 'anon' AND l.classoid = 'pg_class'::regclass AND l.objsubid > 0
-      AND n.nspname <> 'pg_catalog'
-      AND (%s::text IS NULL OR a.attname = %s)
-      AND (%s::text[] IS NULL OR l.objoid IN (SELECT to_regclass(name)::oid FROM unnest(%s::text[]) AS name))
-"""
 
 
 class Command(BaseCommand):
@@ -76,8 +62,13 @@ class Command(BaseCommand):
                 # A rule can outlive its table, and --remove-data still removes it
                 if table and not (MaskingRule.objects.filter(table_name=table).exists() or check_table_exists(table)):
                     raise CommandError(f"no table and no rule has the name {table!r}")
-                masked = [rule for rule in MaskingRule.objects.exclude(applied_at=None) if rule.is_masked()]
-                labels, errors = self._remove_labels(table, column, dry_run)
+                applied = MaskingRule.objects.exclude(applied_at=None)
+                if column:
+                    applied = applied.filter(column_name=column)
+                masked = [rule for rule in applied if rule.is_masked()]
+                # A NOT MASKED label stays, because no rule could put it back. Without the extension it would make
+                # pg_restore fail
+                labels, errors = self._remove_labels(table, column, dry_run, not options["remove_extension"])
                 # applied_at would otherwise keep reporting the rules this run unmasked as applied
                 unmasked = [rule.pk for rule in masked if not rule.is_masked()]
                 MaskingRule.objects.filter(pk__in=unmasked).update(applied_at=None)
@@ -122,25 +113,21 @@ class Command(BaseCommand):
                 )
             )
 
-    def _remove_labels(self, table, column, dry_run):
-        """Remove the masks of the table, or of every table. Returns the unmasked columns and the errors"""
+    def _remove_labels(self, table, column, dry_run, masks_only):
+        """Remove the labels of the table, or of every table. Returns the columns that lost one and the errors"""
         removed, errors = [], []
         with connection.cursor() as cursor:
-
-            def labeled(tables=None, column=None):
-                cursor.execute(LABELED_COLUMNS_SQL, [column, column, tables, tables])
-                return cursor.fetchall()
-
             if table:
+                table_ref = _table_ref(table)
                 # A column named on the command line is tried even without a label, so a typo fails
-                own = [(_table_ref(table), table, column)] if column else labeled([_table_ref(table)])
-                labels = []
-                for table_ref, table_name, column_name in own:
+                own = [(table_ref, table, column)] if column else labeled_columns(cursor, masks_only, [table_ref])
+                labels = own.copy()
+                for _ref, _name, column_name in own:
                     # Plus the tables below it that applying or disabling a rule on this table labels
                     _table, *children = label_targets(cursor, table, column_name)
-                    labels += [(table_ref, table_name, column_name), *labeled(children, column_name)]
+                    labels += labeled_columns(cursor, masks_only, children, column_name)
             else:
-                labels = labeled()
+                labels = labeled_columns(cursor, masks_only)
 
             for table_ref, table_name, column_name in labels:
                 name = f"{table_name}.{column_name}"

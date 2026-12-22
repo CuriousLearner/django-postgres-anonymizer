@@ -183,7 +183,17 @@ Unreleased
 * ``anon_apply``, ``anon_drop`` and ``anon_validate`` fail when the name in ``--table`` is misspelt, and
   ``anon_fix_permissions --all`` when it knows no role. They did nothing and exited with 0
 * ``anon_drop`` refuses an empty ``--table`` or ``--column``, as from a variable that a script did not set. It removed
-  the masks of every table or column
+  the masks of every table or column. ``anon_validate`` refuses an empty ``--table``. It checked every rule, and with
+  ``--fix`` it could disable some
+* ``anon_drop`` keeps ``NOT MASKED`` labels unless it also drops the extension. No rule could put them back, so
+  ``anon_validate --strict`` failed after ``anon_drop`` and ``anon_apply``
+* Labels that are written in lower case count, as they do for the extension: ``anon_status`` counts such masks, and a
+  role with the label ``masked`` is accepted as a masked role
+* ``anon_validate`` goes on after a rule whose table name has another database in it. It stopped with
+  ``cross-database references are not implemented`` and named no other problem
+* ``anon_fix_permissions --role`` says when it creates the role. A misspelt name printed "Fixed permissions", and the
+  new role can read every table through the masks
+* ``anon_load_yaml`` lists the presets when it does not find the one you name
 * ``anon_dump -`` fails. It reported a success, but the dump was lost
 * ``anon_apply`` and ``anon_dump`` show the real error when they cannot connect to the database, for example because
   of a wrong password. They said that the extension is not installed
