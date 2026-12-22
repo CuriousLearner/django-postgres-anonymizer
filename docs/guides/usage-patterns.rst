@@ -38,10 +38,10 @@ Pattern 1: Middleware (Automatic)
 
    # settings.py
    MIDDLEWARE = [
-       # ... other middleware, including
+       # ...
        'django.contrib.auth.middleware.AuthenticationMiddleware',
-       # Must come after AuthenticationMiddleware, which sets request.user
-       'django_postgres_anon.middleware.AnonRoleMiddleware',
+       'django_postgres_anon.middleware.AnonRoleMiddleware',  # directly after the last middleware that sets request.user
+       # ...
    ]
 
    POSTGRES_ANON = {
@@ -54,7 +54,17 @@ Pattern 1: Middleware (Automatic)
 1. User logs in
 2. Middleware checks if user is in ``MASKED_GROUPS``
 3. If yes, switches to anonymized role for the entire request
-4. All queries automatically return anonymized data
+4. All queries automatically return anonymized data. `How Masked Access Works`_ lists the exceptions
+
+The order in ``MIDDLEWARE`` matters. List ``AnonRoleMiddleware``
+
+- after every middleware that sets ``request.user``, such as ``RemoteUserMiddleware``. The requests of masked users
+  fail otherwise. Under ASGI with Django 5.2 or 6.0, use a subclass of ``RemoteUserMiddleware`` that has
+  ``header = 'HTTP_REMOTE_USER'``, because it finds no user in this order otherwise.
+- after every middleware that writes to the database, because masked roles can't write. With a cache in the database,
+  ``FetchFromCacheMiddleware`` is one.
+- before all others. What an earlier middleware reads is real, for example an object that it puts into
+  ``request.account``, or a page from ``FlatpageFallbackMiddleware``.
 
 Masked roles can't write, so views that save data fail for users in ``MASKED_GROUPS``. Logging in and out
 still works. The middleware doesn't mask a URL named ``logout``, or a ``POST`` to one named ``login``. Django
@@ -215,8 +225,8 @@ You can use multiple patterns together:
            return HttpResponseForbidden()
 
        with anonymized_data():
-           users = User.objects.all()
-           return export_csv(users)
+           users = list(User.objects.values())  # Read inside the block
+       return export_csv(users)
 
 Common Patterns
 ---------------
@@ -249,27 +259,28 @@ Common Patterns
 
    def tiered_access(request):
        if request.user.groups.filter(name='full_access').exists():
-           data = SensitiveModel.objects.all()  # Real data
-       elif request.user.groups.filter(name='limited_access').exists():
+           return render(request, 'data.html', {'data': SensitiveModel.objects.all()})  # Real data
+       if request.user.groups.filter(name='limited_access').exists():
            with anonymized_data():
-               data = list(SensitiveModel.objects.all())  # Anonymized: evaluated inside the block
-       else:
-           data = SensitiveModel.objects.none()  # No access
-
-       return render(request, 'data.html', {'data': data})
+               # Render inside the block: the template can read related objects
+               return render(request, 'data.html', {'data': SensitiveModel.objects.all()})
+       return HttpResponseForbidden()
 
 How Masked Access Works
 -----------------------
 
 Each masked block runs in a transaction on the ``default`` database and switches it to the masked role
 with ``SET LOCAL ROLE``. The role ends with the transaction, so this is safe with connection poolers such
-as PgBouncer in transaction mode. Only ``anon_dump`` needs a direct connection to the database server. Some
-consequences:
+as PgBouncer in transaction mode. Only ``anon_dump`` needs a direct connection to the database server.
+
+Queries outside the block
+~~~~~~~~~~~~~~~~~~~~~~~~~
 
 - **Querysets are lazy.** A queryset runs its query when it's evaluated, not when it's built. One built
   inside ``anonymized_data()`` but evaluated after the block exits returns **real** data, so evaluate it
   inside the block (``list(...)``, ``render(...)``). The rows are lazy too: after the block, ``order.customer``
-  and a field that ``only()`` left out are real. ``@use_anonymized_data`` raises an ``AnonymizationError`` when a
+  and a field that ``only()`` left out are real. An object that you read before the block stays real inside it.
+  ``@use_anonymized_data`` raises an ``AnonymizationError`` when a
   function returns a queryset, for example a decorated ``get_queryset()``. Mask the view that uses it instead, or
   return ``list(queryset.values())``. Template and streaming responses returned by views using the decorator, the
   mixin or the middleware are rendered and streamed as the masked role.
@@ -282,25 +293,64 @@ consequences:
   the code that runs between its rows also uses the masked role, which can't write. Don't read its first rows in
   a view and stream the rest, because Django then can't save a changed session. Put ``@use_anonymized_data`` on
   the view instead.
+- **Only the current thread's connection is masked.** Threads, Celery tasks and other processes started
+  inside a masked block use their own connections and read real data. Open a block of their own in them.
+  ``asyncio.run()``, ``asyncio.to_thread()`` and ``sync_to_async(..., thread_sensitive=False)`` run queries in
+  another thread too. ``async_to_sync()`` and a plain ``sync_to_async()`` stay masked.
+- **Functions for on_commit() run after the block.** What they read is real. Mask such a function with
+  ``transaction.on_commit(use_anonymized_data(send_report))``.
 - **Only the default database is masked.** A query on another database alias inside a masked block,
   for example a read replica picked by a database router, raises ``AnonymizationError``.
-- **Views are not masked through their tables.** A view or a materialized view over a masked table returns
-  the real values to masked users, also when a model with ``managed = False`` reads it. Add a rule for each
-  column of the view that shows masked data, with the view's name as the rule's table. A view built on
-  another view needs its own rules too. ``anon_validate`` lists the views that need rules.
-- **The middleware only sees users set by AuthenticationMiddleware.** When a view authenticates the user
-  itself, the middleware refuses the response to a user in ``MASKED_GROUPS`` unless the view masks its data.
-  See `Django REST framework views`_.
-- **Caches are not masked.** A cached page, template fragment or value is served as it was stored, so
-  data cached during an unmasked request is shown to masked users. Keep masked requests out of shared
-  caches, or vary the cache key.
-- **Only the current thread's connection is masked.** Threads, Celery tasks and other processes started
-  inside a masked block use their own connections and read real data.
 - **The decorator and the mixins refuse async views and generators**, because their code would run after
   the masked block exits. The middleware masks async views. Async streaming responses are refused
   everywhere.
+
+Values that a rule does not protect
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- **Views are not masked through their tables.** A view or a materialized view over a masked table returns
+  the real values to masked users, also when a model with ``managed = False`` reads it. Add a rule for each
+  column of the view that shows masked data, with the view's name as the rule's table. A view built on
+  another view needs its own rules too. ``anon_validate`` lists the views that need rules. Masked users cannot
+  read a view with ``security_invoker`` over a masked table: the extension raises an error.
+- **Functions with SECURITY DEFINER return real values.** They run with the rights of their owner, like a view, and
+  no command finds them. A function with ``SECURITY INVOKER``, the default, returns masked values.
+- **Copies need their own rules.** A value that is stored twice, for example in a search or history table, is
+  masked only where a rule names the column. Django's admin copies the names of changed objects into
+  ``django_admin_log``, and masked staff read them under "Recent actions" and on the history pages. Add rules for its
+  columns ``object_repr`` and ``change_message``, for example ``anon.partial({col}, 0, '***', 0)``.
+- **Files are not masked.** The column of a ``FileField`` holds only the path. A link to the file, or a view that opens
+  it, gives masked users the real one until a rule masks the path. Neither finds the file then.
+- **A rule masks the table of one schema.** If your project has a schema for each tenant, see
+  :doc:`../deployment/production`.
+- **Noise averages out.** ``anon.noise()`` and ``anon.dnoise()`` return a new value near the real one on every read. The
+  average of many reads is the real value. Use them only in a project that makes dumps and has no masked users. For
+  masked users, take a function that ignores the real value, such as ``anon.random_in_numrange('[0,1000]')``.
+- **Hashes can be guessed.** Whoever hashes every phone number finds the one behind ``anon.hash()``, unless the database
+  has a secret salt: ``ALTER DATABASE mydb SET anon.salt = '...'``.
+- **Caches are not masked.** A cached page, template fragment or value is served as it was stored, so
+  data cached during an unmasked request is shown to masked users. Keep masked requests out of shared
+  caches, or vary the cache key.
+
+Requests of masked users
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+- **Error pages can show real data.** Django often builds them outside the masked block, for example under ASGI, after
+  a failed query, or when the error leaves a decorated view. Keep customer data out of your error templates and the
+  templates that they extend.
+- **WebSocket consumers do not pass through the middleware.** With Django Channels, read the data for masked users in an
+  ``anonymized_data()`` block.
+- **Masked users must not run SQL of their own.** In a SQL explorer, for example, ``RESET ROLE`` ends the masking.
+  ``SECURITY.md`` in the repository shows a safe way to give them SQL.
+
+Writes
+~~~~~~
+
 - Masked roles cannot write, and ``transaction.atomic(durable=True)`` cannot be used inside a masked
   block.
+- **Saving an object after the block writes its fake values.** An object that you read in a masked block keeps
+  them, and ``customer.save()`` then replaces the real name and email in the database. Save only the fields that
+  you changed: ``customer.save(update_fields=['exported_at'])``.
 
 Performance
 -----------

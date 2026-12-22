@@ -24,8 +24,10 @@ Setup
 
    # settings.py
    MIDDLEWARE = [
-       # ... other middleware, including AuthenticationMiddleware
-       'django_postgres_anon.middleware.AnonRoleMiddleware',  # after AuthenticationMiddleware
+       # ...
+       'django.contrib.auth.middleware.AuthenticationMiddleware',
+       'django_postgres_anon.middleware.AnonRoleMiddleware',  # directly after the last middleware that sets request.user
+       # ...
    ]
    POSTGRES_ANON = {
        'ENABLED': True,
@@ -63,8 +65,8 @@ Usage Examples
 
    def export_users(request):
        with anonymized_data():
-           users = User.objects.all()
-           return export_to_csv(users)  # Anonymized data exported
+           users = list(User.objects.values('username', 'email'))  # Read inside the block
+       return export_to_csv(users)
 
 **Decorator (View-Level):**
 

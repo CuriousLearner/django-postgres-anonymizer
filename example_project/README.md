@@ -153,7 +153,7 @@ The sample app includes models with various types of sensitive data:
 2. **SSN Anonymization**: Generate fake SSNs
 3. **Address Scrambling**: Use fake addresses
 4. **Text Replacement**: Replace notes with random words
-5. **Numeric Noise**: Add statistical noise to financial data
+5. **Random Numbers**: Replace amounts with random numbers
 6. **Partial Masking**: Show only first/last characters
 
 ### Management Commands

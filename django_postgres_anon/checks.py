@@ -71,7 +71,8 @@ def check_settings(app_configs, **kwargs):
             checks.Error(
                 "ENABLED is on but AnonRoleMiddleware is not in MIDDLEWARE, so users in MASKED_GROUPS see real data.",
                 hint=(
-                    "Add 'django_postgres_anon.middleware.AnonRoleMiddleware' after AuthenticationMiddleware. "
+                    "Add 'django_postgres_anon.middleware.AnonRoleMiddleware' directly after AuthenticationMiddleware, or "
+                    "after the last other middleware that sets request.user. "
                     "If the project masks with anonymized_data(), @use_anonymized_data, AnonymizedDataMixin or "
                     "anon_dump alone, turn ENABLED off instead. MaskedGroupsMixin masks nobody while it is off."
                 ),

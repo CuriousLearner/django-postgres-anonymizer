@@ -337,9 +337,10 @@ Issue: Anonymization Not Working
 
    # Verify middleware is installed
    MIDDLEWARE = [
-       # ... other middleware, including
+       # ...
        'django.contrib.auth.middleware.AuthenticationMiddleware',
-       'django_postgres_anon.middleware.AnonRoleMiddleware',  # after AuthenticationMiddleware
+       'django_postgres_anon.middleware.AnonRoleMiddleware',  # directly after the last middleware that sets request.user
+       # ...
    ]
 
 Then run ``python manage.py anon_validate``. It names the rules that are not applied and the groups that do not exist.

@@ -53,8 +53,10 @@ sharing, and reducing privacy risks.
    # settings.py
    INSTALLED_APPS = ["django_postgres_anon"]
    MIDDLEWARE = [
-       # ... other middleware, including AuthenticationMiddleware
-       "django_postgres_anon.middleware.AnonRoleMiddleware",  # after AuthenticationMiddleware
+       # ...
+       "django.contrib.auth.middleware.AuthenticationMiddleware",
+       "django_postgres_anon.middleware.AnonRoleMiddleware",  # directly after the last middleware that sets request.user
+       # ...
    ]
    POSTGRES_ANON = {
        "ENABLED": True,
