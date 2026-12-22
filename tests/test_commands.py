@@ -1,13 +1,14 @@
 """Behavior-focused tests for all management commands"""
 
 from io import StringIO
+from unittest.mock import patch
 
 import pytest
 import yaml
 from django.contrib.auth.models import Group, User
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import connection
+from django.db import OperationalError, connection
 from django.db.models.signals import post_save
 from model_bakery import baker
 
@@ -92,6 +93,22 @@ def test_commands_report_a_missing_extension(tmp_path):
     assert "Extension: ❌ Not installed" in call_command_with_output("anon_status")
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("command", ["anon_apply", "anon_dump", "anon_status", "anon_validate"])
+def test_commands_report_a_database_they_cannot_reach(command, tmp_path):
+    """It must not look like a missing extension, or like a successful run"""
+    args = [str(tmp_path / "dump.sql")] if command == "anon_dump" else []
+    out = StringIO()
+
+    with patch(
+        "django_postgres_anon.utils.connection.cursor", side_effect=OperationalError("password authentication failed")
+    ):
+        with pytest.raises((CommandError, OperationalError), match="password authentication failed"):
+            call_command(command, *args, stdout=out)
+
+    assert "Extension not found" not in out.getvalue()
+
+
 # anon_init command tests
 @pytest.mark.django_db
 def test_anon_init_behavior():
@@ -152,6 +169,9 @@ def test_anon_apply_for_one_table():
     assert "Applied 1 masking rules" in call_command_with_output("anon_apply", "--table", "auth_user")
 
     assert masked_columns() == [("public.auth_user", "email")]
+    for name in ("auth_usr", ""):  # an empty name comes from a variable that a script did not set
+        with pytest.raises(CommandError, match=f"No enabled rule has the table name '{name}'"):
+            call_command("anon_apply", "--table", name, stdout=StringIO())
 
 
 @pytest.mark.django_db
@@ -174,11 +194,15 @@ def test_anon_status_command():
 
     assert "=== PostgreSQL Anonymizer Status ===" in output
     assert "Extension: ✅ Installed" in output
+    assert "Dynamic masking: ✅ On" in output
     assert "Total rules: 3" in output
     assert "Enabled rules: 2" in output
     assert "auth_user: 1 rules" in output
     assert "auth_user.email: anon." not in output
     assert "auth_user.email: anon." in call_command_with_output("anon_status", verbosity=2)
+    with connection.cursor() as cursor:
+        cursor.execute("SET LOCAL anon.transparent_dynamic_masking TO off")
+    assert "Dynamic masking: ❌ Off" in call_command_with_output("anon_status")
 
 
 @pytest.mark.django_db
@@ -195,11 +219,13 @@ def test_anon_status_lists_a_table_once_however_many_rules_it_has():
 # anon_validate command tests
 @pytest.mark.django_db
 def test_anon_validate_no_rules():
-    """Validation with no rules warns but succeeds"""
+    """Validation with no rules warns but succeeds, unless a name was given"""
     output = call_command_with_output("anon_validate")
 
     assert "No rules found" in output
     assert "VALIDATION SUMMARY" in output
+    with pytest.raises(CommandError, match="^Validation failed with errors$"):
+        call_command("anon_validate", "--table", "auth_usr", stdout=StringIO())
 
 
 @pytest.mark.django_db
@@ -559,12 +585,35 @@ def test_anon_drop_with_errors():
     out = StringIO()
 
     with pytest.raises(CommandError, match="1 labels could not be removed"):
-        call_command("anon_drop", "--table", "no_such_table", "--column", "x", stdout=out)
+        call_command("anon_drop", "--table", "auth_user", "--column", "no_such_column", stdout=out)
 
-    assert "Failed to remove label no_such_table.x" in out.getvalue()
+    assert "Failed to remove label auth_user.no_such_column" in out.getvalue()
     log = MaskingLog.objects.get(operation="drop")
     assert not log.success
     assert log.details["errors"] == 1
+
+
+@pytest.mark.django_db
+def test_anon_drop_fails_for_a_misspelled_table():
+    """Otherwise the run looks like a success while the table keeps its masks"""
+    for options in ([], ["--column", "email"], ["--dry-run"]):
+        with pytest.raises(CommandError, match="no table and no rule has the name 'auth_usr'"):
+            call_command("anon_drop", "--table", "auth_usr", *options, stdout=StringIO())
+
+    logs = MaskingLog.objects.filter(operation="drop", success=False)
+    assert [log.details["table_filter"] for log in logs] == ["auth_usr"] * 2  # the dry run is not logged
+
+    baker.make(MaskingRule, table_name="auth_usr", column_name="email")  # the table of this rule was dropped or renamed
+    call_command("anon_drop", "--table", "auth_usr", "--remove-data", "--confirm", stdout=StringIO())
+    assert not MaskingRule.objects.exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("options", [["--table", "", "--confirm"], ["--table", "auth_user", "--column", ""]])
+def test_anon_drop_refuses_an_empty_name(options):
+    """It comes from a variable that a script did not set, and the command would unmask every table or column"""
+    with pytest.raises(CommandError, match="need a name"):
+        call_command("anon_drop", *options, stdout=StringIO())
 
 
 @pytest.mark.django_db
@@ -607,19 +656,24 @@ def test_anon_dump_refuses_without_enabled_rules(tmp_path):
         call_command("anon_dump", str(tmp_path / "dump.sql"), stdout=StringIO())
 
     assert not (tmp_path / "dump.sql").exists()
+    assert "No enabled masking rules" in MaskingLog.objects.get(operation="dump").error_message
 
 
 @pytest.mark.django_db
-def test_anon_dump_invalid_format(tmp_path):
-    """Test anon_dump fails with unsupported format"""
-    with pytest.raises(CommandError, match="only support 'plain' format"):
-        call_command("anon_dump", str(tmp_path / "dump.sql"), "--format=custom")
+@pytest.mark.parametrize(
+    ("arguments", "error"),
+    [(["dump.sql", "--format=custom"], "only support 'plain' format"), (["-"], "cannot write to standard output")],
+)
+def test_anon_dump_refuses_a_format_or_file_it_cannot_write(arguments, error):
+    with pytest.raises(CommandError, match=error):
+        call_command("anon_dump", *arguments)
 
 
 # anon_fix_permissions command tests
 @pytest.mark.django_db
 def test_anon_fix_permissions_sets_up_every_recorded_role():
-    assert "No roles found" in call_command_with_output("anon_fix_permissions", "--all")
+    with pytest.raises(CommandError, match="No masked role is recorded in Django"):
+        call_command("anon_fix_permissions", "--all", stdout=StringIO())
     for name in ("test_role_1", "test_role_2"):
         MaskedRole.objects.create(role_name=name)
     # Without a role, or with an empty one from an unset variable, it must not set up every role
@@ -700,6 +754,7 @@ def test_anon_dump_stops_and_logs_a_failure_when_a_rule_cannot_be_applied(tmp_pa
     log = MaskingLog.objects.get(operation="dump")
     assert not log.success
     assert "missing_table" in log.error_message
+    assert log.details["output_file"] == str(tmp_path / "dump.sql")
 
 
 @pytest.mark.django_db(transaction=True)

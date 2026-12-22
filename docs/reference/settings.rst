@@ -353,9 +353,11 @@ Issue: Permission Errors
 
 .. code-block:: bash
 
-   # Ensure PostgreSQL anonymizer extension is installed and configured
+   # As a database superuser
    python manage.py anon_init
-   python manage.py anon_fix_permissions --all
+   python manage.py anon_fix_permissions --role masked_reader
+
+If the error is ``permission denied to set role``, see :doc:`../deployment/production` for the missing ``GRANT``.
 
 Issue: Environment Variables Not Working
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

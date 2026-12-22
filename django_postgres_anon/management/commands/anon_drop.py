@@ -4,6 +4,7 @@ from django.db import DatabaseError, connection, transaction
 from django_postgres_anon.models import MaskedRole, MaskingPreset, MaskingRule
 from django_postgres_anon.utils import (
     _table_ref,
+    check_table_exists,
     create_operation_log,
     generate_remove_anonymization_sql,
     label_targets,
@@ -48,6 +49,9 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         table, column, dry_run = options["table"], options["column"], options["dry_run"]
+        # As from a variable that a script did not set. Without a name, the command unmasks every table or column
+        if "" in (table, column):
+            raise CommandError("--table and --column need a name")
         if column and not table:
             raise CommandError("--column requires --table to be specified")
 
@@ -59,10 +63,19 @@ class Command(BaseCommand):
         self.stdout.write("🗑️ Starting anonymization removal...")
 
         labels, rules, presets, roles, errors = [], [], [], [], []
+        details = {
+            "table_filter": table,
+            "column_filter": column,
+            "remove_extension": options["remove_extension"],
+            "remove_data": options["remove_data"],
+        }
         try:
             # One transaction: if the extension cannot be dropped, the labels and rules removed before it
             # come back, instead of leaving every column unmasked behind an error
             with transaction.atomic():
+                # A rule can outlive its table, and --remove-data still removes it
+                if table and not (MaskingRule.objects.filter(table_name=table).exists() or check_table_exists(table)):
+                    raise CommandError(f"no table and no rule has the name {table!r}")
                 masked = [rule for rule in MaskingRule.objects.exclude(applied_at=None) if rule.is_masked()]
                 labels, errors = self._remove_labels(table, column, dry_run)
                 # applied_at would otherwise keep reporting the rules this run unmasked as applied
@@ -79,22 +92,19 @@ class Command(BaseCommand):
                     create_operation_log(
                         operation="drop",
                         details={
-                            "table_filter": table,
-                            "column_filter": column,
+                            **details,
                             "labels_removed": len(labels),
                             "rules_removed": len(rules),
                             "presets_removed": len(presets),
                             "roles_removed": len(roles),
                             "errors": len(errors),
-                            "remove_extension": options["remove_extension"],
-                            "remove_data": options["remove_data"],
                         },
                         success=not errors,
                     )
 
         except Exception as e:
             if not dry_run:
-                create_operation_log(operation="drop", success=False, error_message=str(e))
+                create_operation_log(operation="drop", success=False, error_message=str(e), details=details)
             raise CommandError(f"Failed to remove anonymization, nothing was changed: {e}")
 
         if errors:

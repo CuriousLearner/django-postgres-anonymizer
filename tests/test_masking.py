@@ -255,6 +255,25 @@ def test_application_user_without_superuser_cannot_set_the_role_up(email_rule):
     assert read() == REAL_EMAIL  # the failed setup left the transaction usable
 
 
+@pytest.mark.parametrize(
+    ("role", "error"), [("test_unprepared_role", "is not set up for masking"), (ROLE, "permission denied to set role")]
+)
+def test_anon_dump_logs_a_run_that_cannot_use_the_role(role, error, email_rule, tmp_path):
+    assert create_masked_role(ROLE)
+    become_application_user(
+        "GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA public TO test_app_user",
+        "GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO test_app_user",
+    )
+    dump = str(tmp_path / "dump.sql")
+
+    with pytest.raises(CommandError, match=error):
+        call_command("anon_dump", dump, "--masked-role", role, stdout=StringIO())
+
+    log = MaskingLog.objects.get(operation="dump")
+    assert not log.success
+    assert (log.details["masked_role"], log.details["output_file"]) == (role, dump)
+
+
 def test_decorator_and_mixin_return_masked_data(email_rule):
     @use_anonymized_data
     def report():
@@ -1815,6 +1834,9 @@ def test_nothing_runs_masked_on_a_server_without_the_anon_library(db):
     assert MaskingLog.objects.get(operation="init").success is False
     with pytest.raises(AnonymizationError, match="Dynamic masking is not active"), anonymized_data(ROLE):
         pass
+    out = StringIO()
+    call_command("anon_status", stdout=out)
+    assert "Dynamic masking: ❌ Off. Run anon_init\nPrivacy by default: unknown\n" in out.getvalue()
 
 
 def test_anon_init_initializes_an_installed_extension(email_rule):

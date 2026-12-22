@@ -263,10 +263,15 @@ Common Issues
 
 2. **Permission Errors**:
 
+   ``permission denied to set role`` means that the application's database user cannot switch to the masked role. Run
+   the ``GRANT masked_reader`` statement in `Application Database User Without Superuser`_.
+
+   When masked users cannot read a table and you gave the role its own grants instead of ``pg_read_all_data``, repeat
+   those grants. Otherwise run this as a database superuser:
+
    .. code-block:: bash
 
-      # Fix database permissions
-      python manage.py anon_fix_permissions --all
+      python manage.py anon_fix_permissions --role masked_reader
 
 3. **Configuration Issues**:
 
