@@ -162,6 +162,9 @@ Unreleased
   their examples no longer query log operations and a ``duration`` field that do not exist. The usage guide
   says which masked queries slow down with table size and that a view over a masked table needs rules of
   its own
+* ``SECURITY.md`` says that masked users who can send SQL of their own can leave the masked role, and which
+  database user to give them instead. The production guide shows grants for the masked role that open less than
+  ``pg_read_all_data``, which includes the password hashes of all database users
 * The audit report example in the production guide counts operations per type. It ordered by timestamp
   first, which put every log entry in its own group
 * The error for a role that is not set up for masking suggests a ``GRANT`` that the server accepts.

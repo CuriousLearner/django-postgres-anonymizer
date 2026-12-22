@@ -62,6 +62,23 @@ user, run this once per database as a superuser instead:
 
 Without the last grant, switching to the masked role fails with ``permission denied to set role``.
 
+``pg_read_all_data`` also opens PostgreSQL's own catalogs to the application user, such as the password hashes of
+all database users in ``pg_authid``. To open only your own tables, use these grants in place of that line:
+
+.. code-block:: sql
+
+   -- The anon schema holds the data behind anon.fake_*(). Repeat this line after upgrading the extension
+   GRANT SELECT ON ALL TABLES IN SCHEMA public, anon TO masked_reader;
+   -- anon_dump reads the sequences too
+   GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO masked_reader;
+   -- For the tables of later migrations, which run as myapp_user
+   ALTER DEFAULT PRIVILEGES FOR ROLE myapp_user IN SCHEMA public GRANT SELECT ON TABLES TO masked_reader;
+   ALTER DEFAULT PRIVILEGES FOR ROLE myapp_user IN SCHEMA public GRANT SELECT ON SEQUENCES TO masked_reader;
+
+If your project has tables in other schemas, repeat these grants for each schema and add
+``GRANT USAGE ON SCHEMA name TO masked_reader``. Masked users get an error for the tables of a schema without
+these grants. Do not run ``anon_fix_permissions`` for such a role, because it grants ``pg_read_all_data``.
+
 Then restart the application and any connection pooler such as PgBouncer. Masked requests fail on connections
 that were open before ``ALTER DATABASE``.
 

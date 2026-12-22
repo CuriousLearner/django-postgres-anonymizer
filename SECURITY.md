@@ -68,6 +68,34 @@ view over a masked table returns the real values to the masked role,
 which can read every view. Mask the view's own columns with rules that
 name the view as their table.
 
+**Large objects are not masked.** From PostgreSQL 19 on,
+`pg_read_all_data` includes them, and masked users read their real
+contents. Before that, opening one fails.
+
+**The role does not stop SQL that users write.** A masked user who can
+send SQL, for example in a SQL explorer or a report builder, leaves the
+role with `RESET ROLE` or `SELECT set_config('role', 'none', true)` and
+reads the real data. Keep such pages away from masked users. If they
+need SQL, let them connect with a SQL client as a database user of their
+own:
+
+``` sql
+CREATE ROLE analyst LOGIN PASSWORD '...';
+SECURITY LABEL FOR anon ON ROLE analyst IS 'MASKED';
+GRANT SELECT ON customers, orders TO analyst;
+-- The data behind anon.fake_*(). Repeat this line after upgrading the extension
+GRANT SELECT ON ALL TABLES IN SCHEMA anon TO analyst;
+```
+
+Use extension 3.4.0 or newer for this. Earlier releases have ways around
+the masks for users who write SQL, such as `CREATE TEMP TABLE ... AS
+SELECT`.
+
+Do not grant `pg_read_all_data` to such a user. It also opens
+PostgreSQL's own catalogs, with samples of the real values in
+`pg_statistic` and the password hashes of all database users in
+`pg_authid`.
+
 ### Audit Logging
 
 The commands that initialize the extension and that apply, drop, dump,
@@ -276,7 +304,8 @@ GRANT ALL PRIVILEGES ON ALL TABLES TO masked_reader;
 
 **Solution:** Let `anon_fix_permissions` or the automatic setup create
 the role. It grants `pg_read_all_data` and nothing else, so the role
-reads through the masking rules and cannot write.
+reads through the masking rules and cannot write. The production guide
+shows grants that open only your own tables.
 
 ### Data Leakage
 
