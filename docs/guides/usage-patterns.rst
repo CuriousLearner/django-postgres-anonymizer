@@ -253,7 +253,8 @@ How Masked Access Works
 
 Each masked block runs in a transaction on the ``default`` database and switches it to the masked role
 with ``SET LOCAL ROLE``. The role ends with the transaction, so this is safe with connection poolers such
-as PgBouncer in transaction mode. Some consequences:
+as PgBouncer in transaction mode. Only ``anon_dump`` needs a direct connection to the database server. Some
+consequences:
 
 - **Querysets are lazy.** A queryset runs its query when it's evaluated, not when it's built. One built
   inside ``anonymized_data()`` but evaluated after the block exits returns **real** data, so evaluate it

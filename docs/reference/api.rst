@@ -253,7 +253,9 @@ Options:
 
 Creates a PostgreSQL dump with anonymized data using ``pg_dump`` with anonymizer.
 
-The dump keeps the ``django_session``, ``django_admin_log`` and ``MaskingLog`` tables but leaves out their rows: session keys are live logins on the source database, admin log entries name the real objects they changed, and the masking log holds staff usernames and server paths.
+The command needs ``pg_dump`` and ``psql``. Never run it through a connection pooler: use the ``HOST`` and ``PORT`` of the database server itself. A pooler can run ``pg_dump``'s queries on a connection that does not have the masked role, or give a connection that has it to your application. The command stops when it sees that its connection is not masked, as with PgBouncer, but it cannot recognize every pooler. It also stops in a transaction that has not committed its masks, because ``pg_dump`` does not see them.
+
+The dump keeps the ``django_session``, ``django_admin_log`` and ``MaskingLog`` tables of every schema but leaves out their rows: session keys are live logins on the source database, admin log entries name the real objects they changed, and the masking log holds staff usernames and server paths.
 
 Rows of a partitioned table are written to load through the parent table, because a masked partition key may no longer fit the partition the row came from. A dump of a single partition therefore needs the parent table when it is restored.
 

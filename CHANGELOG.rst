@@ -46,6 +46,13 @@ Unreleased
   ``AnonymizedDataMixin`` or ``anon_dump`` alone turns ``ENABLED`` off
 * Run ``python manage.py anon_apply`` after upgrading. Rules applied by an earlier release labeled only their
   own table, so partitions and child tables stay unmasked until the rules are applied again
+* ``anon_dump`` needs ``psql`` as well as ``pg_dump``. Run it with the ``HOST`` and ``PORT`` of the database
+  server, never through a connection pooler. It stops with an error behind PgBouncer, but it cannot recognize
+  every pooler
+* Check or delete the dumps that an earlier release made. They can hold real data when Django connected through a
+  pooler in transaction mode, when dynamic masking is on only in Django's ``OPTIONS``, or when the command ran in
+  an open transaction, for example with ``AUTOCOMMIT: False``. A dump of a database with a ``django_session``
+  table outside the default ``search_path``, for example in a schema for each tenant, holds live session keys
 * ``anon_dump`` writes the rows of a partition to load through its parent table. A dump of a single partition
   therefore restores only into a database that has the parent table
 
@@ -93,6 +100,16 @@ Unreleased
 
 **Fixed**
 
+* ``anon_dump`` no longer writes real data when Django connects through a pooler in transaction mode, such as
+  PgBouncer. ``pg_dump`` could switch to the masked role on one server connection and read the tables on
+  another, and the role stayed on a connection that other clients then used. The role is now also one of the
+  connection's startup options, and the command stops unless a new connection has it and sees the masks
+* ``anon_dump`` passes the ``options`` from the database's ``OPTIONS`` to ``pg_dump``. When dynamic masking was
+  switched on only there, the dump held real data
+* ``anon_dump`` leaves out the rows of ``django_session``, ``django_admin_log`` and ``MaskingLog`` in every schema.
+  It dumped the rows of a table outside the default ``search_path``
+* ``anon_dump`` stops in a transaction that has not committed its masks. ``pg_dump`` does not see such masks and
+  wrote real data
 * ``MaskingLog`` records when a masked role gets its read access to every table, every run of ``anon_init``,
   which switches dynamic masking on, and a dump that stops because a rule cannot be applied. It no longer
   records ``anon_drop --dry-run``, which looked like a real removal, or a failed ``anon_load_yaml --dry-run``
