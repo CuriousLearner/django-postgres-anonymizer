@@ -197,7 +197,7 @@ def _remove_mask(rule, source, instance):
                 rule = instance
                 labels = column_labels(rule.table_name, rule.column_name)
             unlabeled = [table_ref for table_ref, label in labels.items() if label == mask_label(rule)]
-            if set(labels.values()) - {None, "NOT MASKED", mask_label(rule)}:
+            if any(label and " WITH " in label.upper() and label != mask_label(rule) for label in labels.values()):
                 instance._unmask_error = (
                     "the mask with another function stays. If no other rule needs it, remove it with "
                     f"anon_drop --table {rule.table_name} --column {rule.column_name}"
