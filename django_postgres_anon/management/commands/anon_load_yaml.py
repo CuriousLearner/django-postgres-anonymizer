@@ -23,8 +23,6 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         file_path = options["file_path"]
-
-        # Check if it's a preset name or file path
         if not os.path.exists(file_path):
             try:
                 file_path = get_preset_path(file_path)
@@ -34,42 +32,34 @@ class Command(BaseCommand):
         self.stdout.write(f"📥 Loading rules from: {file_path}")
 
         try:
-            # Load and parse YAML
-            rules_data = self._load_yaml_file(file_path)
-
-            # Validate structure
-            validated_rules = self._validate_yaml_structure(rules_data, options)
+            metadata, rules_data = self._read_yaml(file_path)
+            rules_data = self._validate_rules(rules_data)
+            rules_to_disable = self._rules_to_disable(rules_data) if options["disable_existing"] else []
 
             if options["dry_run"]:
-                self._print_dry_run_summary(validated_rules, options)
+                self._print_dry_run(rules_data, rules_to_disable)
                 return
 
             # One transaction, so a failed load cannot leave rules disabled and their columns unmasked
             with transaction.atomic():
-                # Handle existing rules
-                if options["disable_existing"]:
-                    self._disable_existing_rules(validated_rules)
+                for rule in rules_to_disable:
+                    rule.enabled = False
+                    rule.save()  # Triggers the signal that removes the rule's security label
+                if rules_to_disable:
+                    self.stdout.write(f"🔄 Disabled {len(rules_to_disable)} existing rules")
 
-                # Create preset
-                preset = self._create_preset(options, file_path)
+                preset = self._get_preset(options["preset_name"], metadata, file_path)
+                rules = self._save_rules(rules_data, preset, options["overwrite"])
 
-                # Create rules
-                created_rules = self._create_rules(validated_rules, preset, options)
-
-            # Summary
-            self._print_summary(created_rules, preset, options)
-
-            # Log the operation
             create_operation_log(
                 operation="load_yaml",
                 details={
                     "file_path": file_path,
-                    "preset_name": preset.name if preset else None,
-                    "rules_loaded": len(created_rules),
+                    "preset_name": preset.name,
+                    "rules_loaded": len(rules),
                     "overwrite": options["overwrite"],
                     "disable_existing": options["disable_existing"],
                 },
-                success=True,
             )
 
         except Exception as e:
@@ -79,81 +69,50 @@ class Command(BaseCommand):
                 )
             raise CommandError(f"Failed to load YAML: {e}")
 
-    def _load_yaml_file(self, file_path):
-        """Load and parse YAML file"""
-        try:
-            with open(file_path, encoding="utf-8") as f:
-                data = yaml.safe_load(f)
+        enabled = sum(rule.enabled for rule in rules)
+        self.stdout.write(
+            self.style.SUCCESS(f"🎉 Loaded {len(rules)} rules: {enabled} enabled, {len(rules) - enabled} disabled")
+        )
 
-            if not data:
-                raise CommandError("YAML file is empty")
-
-            return data
-
-        except yaml.YAMLError as e:
-            raise CommandError(f"Invalid YAML syntax: {e}")
-        except FileNotFoundError:
-            raise CommandError(f"File not found: {file_path}")
-        except Exception as e:
-            raise CommandError(f"Error reading file: {e}")
-
-    def _validate_yaml_structure(self, rules_data, options):
-        """Validate YAML structure and rule syntax"""
-        # Handle both simple list format and full preset format
-        if isinstance(rules_data, dict):
-            # Full preset format with metadata
-            if "rules" not in rules_data:
-                raise CommandError("YAML preset format must contain 'rules' key")
-
-            # Extract rules from preset format
-            rules_list = rules_data["rules"]
-
-            # Store preset metadata for later use
-            options["_preset_metadata"] = {
-                "name": rules_data.get("name"),
-                "description": rules_data.get("description", ""),
-            }
-        elif isinstance(rules_data, list):
-            # Simple list format
-            rules_list = rules_data
-        else:
-            raise CommandError("YAML must contain either a list of rules or a preset dictionary")
-
-        validated_rules = []
-        errors = []
-
-        for i, rule_data in enumerate(rules_list):
+    def _read_yaml(self, file_path):
+        """Return the preset's name and description, when the file has them, and its list of rules"""
+        with open(file_path, encoding="utf-8") as f:
             try:
-                # Handle both simplified format (table, column, function) and model format (table_name, column_name, function_expr)
-                table_name = rule_data.get("table_name") or rule_data.get("table")
-                column_name = rule_data.get("column_name") or rule_data.get("column")
-                function_expr = rule_data.get("function_expr") or rule_data.get("function")
+                data = yaml.safe_load(f)
+            except yaml.YAMLError as e:
+                raise CommandError(f"Invalid YAML syntax: {e}")
 
-                if not all([table_name, column_name, function_expr]):
-                    errors.append(
-                        f"Rule {i + 1}: Missing required fields (table/table_name, column/column_name, function/function_expr)"
-                    )
-                    continue
+        if not data:
+            raise CommandError("YAML file is empty")
+        metadata, rules_data = (data, data.get("rules")) if isinstance(data, dict) else ({}, data)
+        if not isinstance(rules_data, list):
+            raise CommandError("YAML must contain either a list of rules or a preset with a list of 'rules'")
+        return metadata, rules_data
 
-                # Validate function syntax if enabled
-                if get_anon_setting("VALIDATE_FUNCTIONS"):
-                    if not validate_function_syntax(function_expr):
-                        errors.append(f"Rule {i + 1}: Invalid function syntax: {function_expr}")
-                        continue
-
-                # Set defaults
-                validated_rule = {
-                    "table_name": table_name,
-                    "column_name": column_name,
-                    "function_expr": function_expr,
-                    "enabled": rule_data.get("enabled", True),
-                    "notes": rule_data.get("notes", ""),
-                }
-
-                validated_rules.append(validated_rule)
-
-            except Exception as e:
-                errors.append(f"Rule {i + 1}: {e}")
+    def _validate_rules(self, rules_data):
+        """Return the rules with the names of the model's fields, or fail with a list of what is wrong"""
+        validated, errors = [], []
+        for number, data in enumerate(rules_data, 1):
+            if not isinstance(data, dict):
+                errors.append(f"Rule {number}: Not a rule: {data!r}")
+                continue
+            rule = {
+                "table_name": data.get("table_name") or data.get("table"),
+                "column_name": data.get("column_name") or data.get("column"),
+                "function_expr": data.get("function_expr") or data.get("function"),
+                "enabled": MaskingRule._meta.get_field("enabled").to_python(data.get("enabled", True)),
+                "notes": data.get("notes", ""),
+            }
+            function_expr = rule["function_expr"]
+            if not (rule["table_name"] and rule["column_name"] and function_expr):
+                errors.append(
+                    f"Rule {number}: Missing required fields "
+                    "(table/table_name, column/column_name, function/function_expr)"
+                )
+            elif get_anon_setting("VALIDATE_FUNCTIONS") and not validate_function_syntax(str(function_expr)):
+                errors.append(f"Rule {number}: Invalid function syntax: {function_expr}")
+            else:
+                validated.append(rule)
 
         if errors:
             self.stdout.write(self.style.ERROR("Validation errors:"))
@@ -161,119 +120,60 @@ class Command(BaseCommand):
                 self.stdout.write(f"  ❌ {error}")
             raise CommandError(f"Found {len(errors)} validation errors")
 
-        self.stdout.write(self.style.SUCCESS(f"✅ Validated {len(validated_rules)} rules"))
-        return validated_rules
+        self.stdout.write(self.style.SUCCESS(f"✅ Validated {len(validated)} rules"))
+        return validated
 
     def _rules_to_disable(self, rules_data):
         """Enabled rules for the tables being loaded, except the columns being loaded"""
-        table_names = {rule["table_name"] for rule in rules_data}
         loaded_columns = {(rule["table_name"], rule["column_name"]) for rule in rules_data}
+        table_names = {table_name for table_name, _column_name in loaded_columns}
         return [
             rule
             for rule in MaskingRule.objects.filter(table_name__in=table_names, enabled=True)
             if (rule.table_name, rule.column_name) not in loaded_columns
         ]
 
-    def _disable_existing_rules(self, rules_data):
-        """Disable existing rules for the same tables, except the columns being loaded"""
-        table_names = {rule["table_name"] for rule in rules_data}
-        rules = self._rules_to_disable(rules_data)
-        for rule in rules:
-            rule.enabled = False
-            rule.save()  # Triggers the signal that removes the rule's security label
-
-        if rules:
-            self.stdout.write(f"🔄 Disabled {len(rules)} existing rules for {len(table_names)} tables")
-
-    def _create_preset(self, options, file_path):
+    def _get_preset(self, name, metadata, file_path):
         """Create the preset, or reuse the one with the same name"""
-        metadata = options.get("_preset_metadata") or {}
         # --preset-name wins over the name in the file, and the file's own name is the last resort
-        name = options.get("preset_name") or metadata.get("name") or Path(file_path).stem
+        name = name or metadata.get("name") or Path(file_path).stem
         # The file's name only: the description is copied into dumps, and a path shows the server's layout
         description = metadata.get("description") or f"Loaded from {Path(file_path).name}"
-
         preset, created = MaskingPreset.objects.get_or_create(name=name, defaults={"description": description})
-
-        action = "Created" if created else "Using existing"
-        self.stdout.write(f"📋 {action} preset: {preset.name}")
-
+        self.stdout.write(f"📋 {'Created' if created else 'Using existing'} preset: {preset.name}")
         return preset
 
-    def _create_rules(self, rules_data, preset, options):
-        """Create masking rules"""
-        created_rules = []
-        updated_rules = []
-        skipped_rules = []
-
-        for rule_data in rules_data:
-            # Check if rule already exists
-            existing_rule = MaskingRule.objects.filter(
-                table_name=rule_data["table_name"], column_name=rule_data["column_name"]
-            ).first()
-
-            if existing_rule and not options["overwrite"]:
-                skipped_rules.append(existing_rule)
-                continue
-
-            if existing_rule and options["overwrite"]:
-                # Update existing rule
-                for key, value in rule_data.items():
-                    setattr(existing_rule, key, value)
-                existing_rule.save()
-
-                if preset:
-                    preset.rules.add(existing_rule)
-
-                updated_rules.append(existing_rule)
+    def _save_rules(self, rules_data, preset, overwrite):
+        """Create the rules, or update those that exist when ``overwrite`` is on, and add them to the preset"""
+        created, updated, skipped = [], [], 0
+        for data in rules_data:
+            rule = MaskingRule.objects.filter(table_name=data["table_name"], column_name=data["column_name"]).first()
+            if rule is None:
+                rule = MaskingRule(**data)
+                created.append(rule)
+            elif overwrite:
+                for field, value in data.items():
+                    setattr(rule, field, value)
+                updated.append(rule)
             else:
-                # Create new rule
-                rule = MaskingRule.objects.create(**rule_data)
+                skipped += 1
+                continue
+            rule.save()
+            preset.rules.add(rule)
 
-                if preset:
-                    preset.rules.add(rule)
+        if created:
+            self.stdout.write(f"✅ Created {len(created)} new rules")
+        if updated:
+            self.stdout.write(f"🔄 Updated {len(updated)} existing rules")
+        if skipped:
+            self.stdout.write(f"⏭️ Skipped {skipped} existing rules (use --overwrite to update)")
+        return created + updated
 
-                created_rules.append(rule)
-
-        # Print progress
-        if created_rules:
-            self.stdout.write(f"✅ Created {len(created_rules)} new rules")
-
-        if updated_rules:
-            self.stdout.write(f"🔄 Updated {len(updated_rules)} existing rules")
-
-        if skipped_rules:
-            self.stdout.write(f"⏭️ Skipped {len(skipped_rules)} existing rules (use --overwrite to update)")
-
-        return created_rules + updated_rules
-
-    def _print_dry_run_summary(self, rules_data, options):
-        """Print what would be done in dry run mode"""
+    def _print_dry_run(self, rules_data, rules_to_disable):
         self.stdout.write(self.style.SUCCESS("\n🔍 DRY RUN SUMMARY"))
         self.stdout.write(f"Would load {len(rules_data)} rules:")
-
         for rule in rules_data:
             status = "✅" if rule["enabled"] else "⏸️"
             self.stdout.write(f"  {status} {rule['table_name']}.{rule['column_name']} -> {rule['function_expr']}")
-
-        if options["disable_existing"]:
-            existing_count = len(self._rules_to_disable(rules_data))
-            self.stdout.write(f"\nWould disable {existing_count} existing rules")
-
-    def _print_summary(self, created_rules, preset, options):
-        """Print operation summary"""
-        self.stdout.write("\n" + "=" * 50)
-        self.stdout.write("LOAD SUMMARY")
-        self.stdout.write("=" * 50)
-
-        self.stdout.write(f"📋 Preset: {preset.name}")
-        self.stdout.write(f"📊 Rules loaded: {len(created_rules)}")
-
-        enabled_count = sum(1 for rule in created_rules if rule.enabled)
-        disabled_count = len(created_rules) - enabled_count
-
-        self.stdout.write(f"✅ Enabled: {enabled_count}")
-        if disabled_count > 0:
-            self.stdout.write(f"⏸️ Disabled: {disabled_count}")
-
-        self.stdout.write(self.style.SUCCESS("\n🎉 YAML preset loaded successfully!"))
+        if rules_to_disable:
+            self.stdout.write(f"\nWould disable {len(rules_to_disable)} existing rules")

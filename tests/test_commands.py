@@ -271,31 +271,32 @@ def test_anon_load_yaml_preset_name():
 
 
 @pytest.mark.django_db
-def test_anon_load_yaml_empty_file():
-    """Test loading from empty YAML file"""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        yaml_file = f.name
-        f.write("")  # Empty file
+@pytest.mark.parametrize(
+    ("content", "error"),
+    [
+        ("", "YAML file is empty"),
+        ("invalid: yaml: syntax: [", "Invalid YAML syntax"),
+        ("just text", "a list of rules or a preset"),
+        ("name: A preset without rules", "a list of rules or a preset"),
+        ("rules: auth_user.email", "a list of rules or a preset"),
+        ("- auth_user.email", "Rule 1: Not a rule: 'auth_user.email'"),
+        ("- {table: auth_user, column: email}", "Rule 1: Missing required fields"),
+        ("- {table: '', column: email, function: anon.fake_email()}", "Rule 1: Missing required fields"),
+        ("- {table: auth_user, column: email, function: 5}", "Rule 1: Invalid function syntax: 5"),
+        ("- {table: auth_user, column: email, function: anon.fake_email(), enabled: maybe}", "“maybe” value must be"),
+    ],
+)
+def test_anon_load_yaml_refuses_a_file_it_cannot_load(tmp_path, content, error):
+    yaml_file = tmp_path / "rules.yaml"
+    yaml_file.write_text(content)
+    out = StringIO()
 
-    try:
-        with pytest.raises(CommandError, match="YAML file is empty"):
-            call_command("anon_load_yaml", yaml_file)
-    finally:
-        Path(yaml_file).unlink()
+    with pytest.raises(CommandError, match="Failed to load YAML") as raised:
+        call_command("anon_load_yaml", str(yaml_file), stdout=out)
 
-
-@pytest.mark.django_db
-def test_anon_load_yaml_invalid_syntax():
-    """Test loading YAML with invalid syntax"""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        yaml_file = f.name
-        f.write("invalid: yaml: syntax: [")  # Invalid YAML
-
-    try:
-        with pytest.raises(CommandError, match="Invalid YAML syntax"):
-            call_command("anon_load_yaml", yaml_file)
-    finally:
-        Path(yaml_file).unlink()
+    assert error in out.getvalue() + str(raised.value)
+    assert not MaskingRule.objects.exists()
+    assert not MaskingLog.objects.get(operation="load_yaml").success
 
 
 @pytest.mark.django_db
@@ -318,6 +319,27 @@ def test_anon_load_yaml_dry_run():
         assert MaskingRule.objects.count() == 0
     finally:
         Path(yaml_file).unlink()
+
+
+@pytest.mark.django_db
+def test_anon_load_yaml_without_options_changes_no_existing_rule(tmp_path):
+    rules = [baker.make(MaskingRule, table_name="auth_user", column_name=name) for name in ("email", "last_name")]
+    path = tmp_path / "rules.yaml"
+    path.write_text("- {table: auth_user, column: email, function: anon.dummy_email(), enabled: false}")
+
+    call_command_with_output("anon_load_yaml", str(path))
+
+    for rule in rules:
+        assert MaskingRule.objects.filter(pk=rule.pk, function_expr=rule.function_expr, enabled=True).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("enabled", "counts"), [("'True'", "1 enabled, 0 disabled"), ("'0'", "0 enabled, 1 disabled")])
+def test_anon_load_yaml_reads_a_quoted_boolean(tmp_path, enabled, counts):
+    path = tmp_path / "rules.yaml"
+    path.write_text(f"- {{table: auth_user, column: email, function: anon.fake_email(), enabled: {enabled}}}")
+
+    assert f"Loaded 1 rules: {counts}" in call_command_with_output("anon_load_yaml", str(path))
 
 
 @pytest.mark.django_db
@@ -392,45 +414,6 @@ def test_anon_load_yaml_with_preset_name_option():
         Path(yaml_file).unlink()
 
 
-@pytest.mark.django_db
-def test_anon_load_yaml_validation_error():
-    """Test loading YAML with validation errors"""
-    yaml_data = [
-        {"table": "", "column": "email", "function": "anon.fake_email()", "enabled": True},  # Invalid empty table
-    ]
-
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        yaml_file = f.name
-        yaml.dump(yaml_data, f)
-
-    try:
-        with pytest.raises(CommandError, match="Failed to load YAML"):
-            call_command("anon_load_yaml", yaml_file)
-    finally:
-        Path(yaml_file).unlink()
-
-
-@pytest.mark.django_db
-@patch("django_postgres_anon.management.commands.anon_load_yaml.yaml.safe_load")
-def test_anon_load_yaml_general_error(mock_safe_load):
-    """Test loading YAML with general error during processing"""
-    mock_safe_load.side_effect = Exception("General processing error")
-
-    yaml_data = [
-        {"table": "auth_user", "column": "email", "function": "anon.fake_email()", "enabled": True},
-    ]
-
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        yaml_file = f.name
-        yaml.dump(yaml_data, f)
-
-    try:
-        with pytest.raises(CommandError, match="Failed to load YAML"):
-            call_command("anon_load_yaml", yaml_file)
-    finally:
-        Path(yaml_file).unlink()
-
-
 # anon_drop command tests
 @pytest.mark.django_db
 def test_anon_drop_success():
@@ -465,7 +448,7 @@ def test_anon_drop_no_rules():
     """Dropping everything leaves no masked columns behind"""
     output = call_command_with_output("anon_drop", "--confirm")
 
-    assert "REMOVAL SUMMARY" in output
+    assert "Nothing to remove" in output
     assert masked_columns() == []
 
 
@@ -478,30 +461,43 @@ def test_anon_drop_column_requires_table():
 
 @pytest.mark.django_db
 def test_anon_drop_remove_data():
-    """Test drop command with --remove-data flag"""
-    rule = baker.make(MaskingRule, table_name="auth_user", column_name="email")
-    preset = baker.make(MaskingPreset, name="test_preset")
-    role = baker.make(MaskedRole, role_name="test_role")
+    """The dry run lists what the real run removes"""
+    baker.make(MaskingPreset, name="test_preset").rules.add(
+        baker.make(MaskingRule, table_name="auth_user", column_name="email")
+    )
+    baker.make(MaskedRole, role_name="test_role")
+
+    dry_run = call_command_with_output("anon_drop", "--remove-data", "--dry-run")
+
+    for expected in (
+        "1 masking rules\n  - auth_user.email",
+        "1 presets\n  - test_preset",
+        "1 masked roles\n  - test_role",
+    ):
+        assert f"Would remove {expected}" in dry_run
+    assert MaskingRule.objects.exists() and MaskingPreset.objects.exists() and MaskedRole.objects.exists()
 
     call_command_with_output("anon_drop", "--remove-data", "--confirm")
 
-    assert not MaskingRule.objects.filter(id=rule.id).exists()
-    assert not MaskingPreset.objects.filter(id=preset.id).exists()
-    assert not MaskedRole.objects.filter(id=role.id).exists()
+    assert not (MaskingRule.objects.exists() or MaskingPreset.objects.exists() or MaskedRole.objects.exists())
+    details = MaskingLog.objects.get(operation="drop").details
+    assert (details["rules_removed"], details["presets_removed"], details["roles_removed"]) == (1, 1, 1)
 
 
 @pytest.mark.django_db
 def test_anon_drop_remove_data_for_one_table_keeps_other_data():
     """With --table, --remove-data removes that table's rules and leaves roles and presets alone"""
     baker.make(MaskingRule, table_name="auth_user", column_name="email")
+    other_column = baker.make(MaskingRule, table_name="auth_user", column_name="last_name")
     other_rule = baker.make(MaskingRule, table_name="auth_group", column_name="name")
     preset = baker.make(MaskingPreset, name="empty_preset")
     role = baker.make(MaskedRole, role_name="test_role")
 
-    call_command_with_output("anon_drop", "--table", "auth_user", "--remove-data", "--confirm")
+    call_command_with_output("anon_drop", "--table", "auth_user", "--column", "email", "--remove-data", "--confirm")
+    assert set(MaskingRule.objects.all()) == {other_column, other_rule}
 
-    assert not MaskingRule.objects.filter(table_name="auth_user").exists()
-    assert MaskingRule.objects.filter(id=other_rule.id).exists()
+    call_command_with_output("anon_drop", "--table", "auth_user", "--remove-data", "--confirm")
+    assert MaskingRule.objects.get() == other_rule
     assert MaskingPreset.objects.filter(id=preset.id).exists()
     assert MaskedRole.objects.filter(id=role.id).exists()
 
@@ -509,6 +505,9 @@ def test_anon_drop_remove_data_for_one_table_keeps_other_data():
 @pytest.mark.django_db
 def test_anon_drop_remove_extension():
     """--remove-extension drops the extension (rolled back with the test transaction)"""
+    call_command_with_output("anon_drop", "--remove-extension", "--dry-run")
+    assert validate_anon_extension()
+
     output = call_command_with_output("anon_drop", "--remove-extension", "--confirm")
 
     assert "Removed PostgreSQL Anonymizer extension" in output
@@ -539,7 +538,7 @@ def test_anon_drop_specific_table():
 
     output = call_command_with_output("anon_drop", "--table", "auth_user", "--confirm")
 
-    assert "Security labels removed: 1" in output
+    assert "Removed 1 labels, 0 rules, 0 presets, 0 roles" in output
     assert ("public.auth_user", "email") not in masked_columns()
 
 
@@ -570,7 +569,7 @@ def test_anon_drop_dry_run():
 
     output = call_command_with_output("anon_drop", "--table", "auth_user", "--dry-run")
 
-    assert "DRY RUN SUMMARY" in output
+    assert "Dry run: nothing was changed" in output
     assert "Would remove: public.auth_user.email" in output
     assert "Nothing to remove" not in output
     assert ("public.auth_user", "email") in masked_columns()
@@ -579,29 +578,38 @@ def test_anon_drop_dry_run():
 
 @pytest.mark.django_db
 def test_anon_drop_with_errors():
-    """A label that can't be removed is reported and logged as a failure"""
-    output = call_command_with_output("anon_drop", "--table", "no_such_table", "--column", "x", "--confirm")
+    """A label that can't be removed fails the command, so a script notices"""
+    out = StringIO()
 
-    assert "Errors: 1" in output
-    assert MaskingLog.objects.get(operation="drop").success is False
+    with pytest.raises(CommandError, match="1 labels could not be removed"):
+        call_command("anon_drop", "--table", "no_such_table", "--column", "x", stdout=out)
+
+    assert "Failed to remove label no_such_table.x" in out.getvalue()
+    log = MaskingLog.objects.get(operation="drop")
+    assert not log.success
+    assert log.details["errors"] == 1
 
 
 @pytest.mark.django_db
-def test_anon_drop_requires_confirmation_for_dangerous_ops():
-    """Test drop command requires confirmation for dangerous operations"""
-    baker.make(MaskingRule, table_name="auth_user", column_name="email")
-
-    # Test that --remove-extension requires confirmation
+@pytest.mark.parametrize("table", [[], ["--table", "auth_user"]])
+@pytest.mark.parametrize("option", ["--remove-extension", "--remove-data"])
+def test_anon_drop_requires_confirmation_for_dangerous_ops(table, option):
     with pytest.raises(CommandError, match="This action requires confirmation"):
-        call_command("anon_drop", "--remove-extension")
+        call_command("anon_drop", *table, option, stdout=StringIO())
 
-    # Test that --remove-data requires confirmation
-    with pytest.raises(CommandError, match="This action requires confirmation"):
-        call_command("anon_drop", "--remove-data")
 
-    # Test that no table (remove all) requires confirmation
-    with pytest.raises(CommandError, match="This action requires confirmation"):
-        call_command("anon_drop")
+@pytest.mark.django_db
+def test_anon_drop_removes_masks_that_outlived_the_extension():
+    """DROP EXTENSION keeps the labels, and they mask again once the extension is back"""
+    apply_rules(
+        [MaskingRule.objects.create(table_name="auth_user", column_name="email", function_expr="anon.fake_email()")]
+    )
+    with connection.cursor() as cursor:
+        cursor.execute("DROP EXTENSION anon")
+
+    call_command_with_output("anon_drop", "--confirm")
+
+    assert masked_columns() == []
 
 
 @pytest.mark.django_db
@@ -609,7 +617,7 @@ def test_anon_drop_single_table_needs_no_confirmation():
     """Removing one table's labels is limited in scope, so it runs without --confirm"""
     output = call_command_with_output("anon_drop", "--table", "auth_user")
 
-    assert "REMOVAL SUMMARY" in output
+    assert "Nothing to remove" in output
 
 
 # anon_dump command tests
@@ -675,9 +683,10 @@ def test_anon_fix_permissions_command():
 
     from django_postgres_anon.models import MaskedRole
 
-    # Test with no arguments (should fail)
-    with pytest.raises(CommandError, match="--role"):
-        call_command("anon_fix_permissions")
+    # Without a role, or with an empty one from an unset variable, it must not set up every role
+    for options in ([], ["--role", ""]):
+        with pytest.raises(CommandError, match="Please specify --role <name> or --all"):
+            call_command("anon_fix_permissions", *options)
 
     # Test with --role option
     with patch("django_postgres_anon.management.commands.anon_fix_permissions.create_masked_role") as mock_create:
