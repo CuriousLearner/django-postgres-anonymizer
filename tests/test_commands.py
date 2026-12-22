@@ -497,6 +497,20 @@ def test_anon_drop_remove_extension():
 
 
 @pytest.mark.django_db
+def test_anon_drop_remove_extension_keeps_objects_that_depend_on_it():
+    """CASCADE would drop a view built on an anon function without saying so"""
+    with connection.cursor() as cursor:
+        cursor.execute("CREATE VIEW masked_emails AS SELECT anon.partial_email(email) AS email FROM auth_user")
+
+    with pytest.raises(CommandError, match="view masked_emails depends on"):
+        call_command("anon_drop", "--remove-extension", "--confirm", stdout=StringIO())
+
+    assert validate_anon_extension()
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT count(*) FROM masked_emails")
+
+
+@pytest.mark.django_db
 def test_anon_drop_specific_table():
     """Test drop command with specific table"""
     apply_rules(

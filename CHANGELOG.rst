@@ -33,6 +33,10 @@ Unreleased
 
 **Fixed**
 
+* ``anon_drop --remove-extension`` no longer drops the extension with ``CASCADE``, which silently dropped
+  views and materialized views built on ``anon`` functions. It now fails, names the objects that depend on
+  the extension and changes nothing: the command runs in one transaction, so the labels and rules it
+  removed before the drop come back
 * Deleting a rule removes its mask, as disabling it does. The column stayed masked with no rule left to
   show why. When another applied rule covers the column, such as a rule on the parent of a partition, the
   column takes that rule's mask instead of losing its mask

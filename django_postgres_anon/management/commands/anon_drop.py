@@ -64,51 +64,54 @@ class Command(BaseCommand):
         errors = []
 
         try:
-            # 1. Check if anon extension exists
-            if not validate_anon_extension():
-                self.stdout.write(self.style.WARNING("⚠️ PostgreSQL Anonymizer extension not found"))
-            else:
-                # 2. Remove security labels from database
-                masked = [rule for rule in MaskingRule.objects.exclude(applied_at=None) if rule.is_masked()]
-                removed_labels = self._remove_security_labels(options, errors)
-                # applied_at would otherwise keep reporting the rules this run unmasked as applied
-                unmasked = [rule.pk for rule in masked if not rule.is_masked()]
-                MaskingRule.objects.filter(pk__in=unmasked).update(applied_at=None)
+            # One transaction: if the extension cannot be dropped, the labels and rules removed before it
+            # come back, instead of leaving every column unmasked behind an error
+            with transaction.atomic():
+                # 1. Check if anon extension exists
+                if not validate_anon_extension():
+                    self.stdout.write(self.style.WARNING("⚠️ PostgreSQL Anonymizer extension not found"))
+                else:
+                    # 2. Remove security labels from database
+                    masked = [rule for rule in MaskingRule.objects.exclude(applied_at=None) if rule.is_masked()]
+                    removed_labels = self._remove_security_labels(options, errors)
+                    # applied_at would otherwise keep reporting the rules this run unmasked as applied
+                    unmasked = [rule.pk for rule in masked if not rule.is_masked()]
+                    MaskingRule.objects.filter(pk__in=unmasked).update(applied_at=None)
 
-            # 3. Remove Django model data if requested
-            if options["remove_data"]:
-                removed_rules = self._remove_masking_rules(options)
-                removed_presets = self._remove_masking_presets(options)
-                removed_roles = self._remove_masked_roles(options)
+                # 3. Remove Django model data if requested
+                if options["remove_data"]:
+                    removed_rules = self._remove_masking_rules(options)
+                    removed_presets = self._remove_masking_presets(options)
+                    removed_roles = self._remove_masked_roles(options)
 
-            # 4. Remove extension if requested (DANGEROUS)
-            if options["remove_extension"]:
-                self._remove_extension(options)
+                # 4. Remove extension if requested (DANGEROUS)
+                if options["remove_extension"]:
+                    self._remove_extension(options)
 
-            # 5. Summary
-            self._print_summary(removed_labels, removed_rules, removed_presets, removed_roles, errors, options)
+                # 5. Summary
+                self._print_summary(removed_labels, removed_rules, removed_presets, removed_roles, errors, options)
 
-            # Log the operation
-            create_operation_log(
-                operation="drop",
-                details={
-                    "table_filter": options.get("table"),
-                    "column_filter": options.get("column"),
-                    "labels_removed": len(removed_labels),
-                    "rules_removed": len(removed_rules),
-                    "presets_removed": len(removed_presets),
-                    "roles_removed": len(removed_roles),
-                    "errors": len(errors),
-                    "remove_extension": options["remove_extension"],
-                    "remove_data": options["remove_data"],
-                    "dry_run": options["dry_run"],
-                },
-                success=len(errors) == 0,
-            )
+                # Log the operation
+                create_operation_log(
+                    operation="drop",
+                    details={
+                        "table_filter": options.get("table"),
+                        "column_filter": options.get("column"),
+                        "labels_removed": len(removed_labels),
+                        "rules_removed": len(removed_rules),
+                        "presets_removed": len(removed_presets),
+                        "roles_removed": len(removed_roles),
+                        "errors": len(errors),
+                        "remove_extension": options["remove_extension"],
+                        "remove_data": options["remove_data"],
+                        "dry_run": options["dry_run"],
+                    },
+                    success=len(errors) == 0,
+                )
 
         except Exception as e:
             create_operation_log(operation="drop", success=False, error_message=str(e))
-            raise CommandError(f"Failed to remove anonymization: {e}")
+            raise CommandError(f"Failed to remove anonymization, nothing was changed: {e}")
 
     def _remove_security_labels(self, options, errors):
         """Remove SECURITY LABEL statements from database columns"""
@@ -233,13 +236,17 @@ class Command(BaseCommand):
     def _remove_extension(self, options):
         """Remove the anon extension (DANGEROUS)"""
         if options["dry_run"]:
-            self.stdout.write("Would remove PostgreSQL Anonymizer extension")
+            self.stdout.write(
+                "Would remove PostgreSQL Anonymizer extension (this fails while views or other objects depend on it)"
+            )
             return
 
         try:
-            with connection.cursor() as cursor:
-                cursor.execute("DROP EXTENSION IF EXISTS anon CASCADE;")
-                self.stdout.write(self.style.ERROR("⚠️ Removed PostgreSQL Anonymizer extension"))
+            # No CASCADE: it would silently drop views and other objects built on anon functions.
+            # Savepoint: a refused drop must not abort the caller's transaction
+            with transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute("DROP EXTENSION IF EXISTS anon")
+            self.stdout.write(self.style.ERROR("⚠️ Removed PostgreSQL Anonymizer extension"))
 
         except Exception as e:
             raise CommandError(f"Failed to remove extension: {e}")

@@ -240,7 +240,8 @@ Options:
 * ``--table``, ``--column`` - Remove anonymization only for this table, or this column of it. This includes the
   labels that the table's rules put on its partitions and child tables
 * ``--remove-data`` - Also delete masking rules, empty presets and masked roles from Django
-* ``--remove-extension`` - Also drop the ``anon`` extension
+* ``--remove-extension`` - Also drop the ``anon`` extension. When views or other objects of yours depend on
+  the extension, the command fails, names them and changes nothing; drop those first
 * ``--dry-run`` - Show what would be removed without removing it
 * ``--confirm`` - Required for a database-wide run, ``--remove-data`` or ``--remove-extension``
 
