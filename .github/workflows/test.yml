@@ -22,6 +22,10 @@ jobs:
         include:
           - python-version: '3.15'
             django-version: '6.1'
+          # The oldest supported versions. The extension has no image for 3.3.1
+          - python-version: '3.11'
+            django-version: '5.2'
+            anonymizer: '3.3.2'
 
     steps:
     - uses: actions/checkout@v7
@@ -34,9 +38,11 @@ jobs:
         cache-dependency-path: pyproject.toml
 
     - name: Setup PostgreSQL with Anonymizer Extension
+      env:
+        IMAGE: registry.gitlab.com/dalibo/postgresql_anonymizer:${{ matrix.anonymizer || 'stable' }}
       run: |
         # Pull the official PostgreSQL Anonymizer Docker image
-        docker pull registry.gitlab.com/dalibo/postgresql_anonymizer:stable
+        docker pull "$IMAGE"
 
         # Run the PostgreSQL container with anonymizer extension
         docker run -d \
@@ -45,7 +51,7 @@ jobs:
           -e POSTGRES_USER=postgres \
           -e POSTGRES_DB=test_db \
           -p 5432:5432 \
-          registry.gitlab.com/dalibo/postgresql_anonymizer:stable
+          "$IMAGE"
 
         # Wait for PostgreSQL to be ready (with timeout). Check over TCP: the image's temporary
         # init server only listens on the unix socket and is restarted after initialization.

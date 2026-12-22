@@ -9,8 +9,9 @@ from django_postgres_anon.utils import (
     label_targets,
 )
 
-# Masked columns as (quoted table reference, table name, column). The extension also labels its own
-# schemas and functions, so only table columns count. The column and the list of tables are optional filters
+# Masked columns as (quoted table reference, table name, column). The column and the list of tables are optional
+# filters. The extension's own labels are left out: they are on schemas, on functions and, before release 3.4,
+# on columns of pg_catalog. Those keep masked roles from reading real values in pg_stats
 LABELED_COLUMNS_SQL = """
     SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relname), n.nspname || '.' || c.relname, a.attname
     FROM pg_seclabel l
@@ -18,6 +19,7 @@ LABELED_COLUMNS_SQL = """
     JOIN pg_namespace n ON n.oid = c.relnamespace
     JOIN pg_attribute a ON a.attrelid = l.objoid AND a.attnum = l.objsubid
     WHERE l.provider = 'anon' AND l.classoid = 'pg_class'::regclass AND l.objsubid > 0
+      AND n.nspname <> 'pg_catalog'
       AND (%s::text IS NULL OR a.attname = %s)
       AND (%s::text[] IS NULL OR l.objoid IN (SELECT to_regclass(name)::oid FROM unnest(%s::text[]) AS name))
 """

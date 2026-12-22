@@ -16,6 +16,9 @@ Unreleased
   superuser: the extension has no ``ALTER EXTENSION ... UPDATE`` path, and the masking rules and masked
   roles survive the drop. Masked requests, ``anonymized_data()`` blocks and ``anon_dump`` fail on an older
   extension
+* If you stay on a 3.3 release of the extension, run the same two commands in each database where
+  ``anon_drop --confirm`` ran. It also removed the extension's own labels. Without them masked users can read
+  real values in ``pg_stats`` and the secret ``anon.salt`` in ``pg_db_role_setting``
 * Run ``python manage.py migrate``, and again with ``--database`` for each other database that has this
   package's tables. Migration ``0004`` shortens preset descriptions that hold the path of the file they were
   loaded from to the file's name, because ``anon_dump`` copies them. Migration ``0005`` drops
@@ -92,7 +95,7 @@ Unreleased
 * CI builds the wheel, installs it alone and runs ``migrate``, ``makemigrations --check`` and the commands
   from it, so a wheel without its commands, migrations or presets, or a model change without a migration,
   fails the build. The test suite also runs masked queries as a database user that is not a superuser, and
-  covers ``anon_validate --fix``
+  covers ``anon_validate --fix``. One CI job runs on a 3.3 release of the extension
 
 **Removed**
 
@@ -126,6 +129,9 @@ Unreleased
 * ``anon_drop`` fails when it cannot remove a mask. It printed the error and exited with 0. It also removes the
   masks that are left after ``DROP EXTENSION anon``, and the dry run of ``--remove-data`` lists every preset that
   the real run deletes, not only those that are empty already
+* ``anon_drop`` keeps the labels that the 3.3 releases of the extension put on ``pg_stats`` and similar views.
+  It removed them, and masked users could then read the real values that PostgreSQL samples from each column.
+  Run as a database user that is not a superuser, it failed on them. ``anon_status`` no longer counts them
 * ``anon_load_yaml`` keeps the ``description`` of a YAML file that has no ``name``
 * ``@use_anonymized_data`` below ``@api_view``, or on a REST framework handler, says where to put it instead of
   failing with ``.accepted_renderer not set on Response``

@@ -33,13 +33,13 @@ class Command(BaseCommand):
                 privacy_default = cursor.fetchone()[0]
                 self.stdout.write(f"Privacy by default: {privacy_default}")
 
-                # Count masked columns; the extension also labels its own schemas and functions
+                # Count masked columns; the extension also labels schemas, functions and columns of pg_catalog
                 cursor.execute(
                     """
                     SELECT COUNT(*)
-                    FROM pg_seclabel
-                    WHERE provider = 'anon' AND classoid = 'pg_class'::regclass AND objsubid > 0
-                      AND label LIKE 'MASKED%'
+                    FROM pg_seclabel l JOIN pg_class c ON c.oid = l.objoid
+                    WHERE l.provider = 'anon' AND l.classoid = 'pg_class'::regclass AND l.objsubid > 0
+                      AND l.label LIKE 'MASKED%' AND c.relnamespace <> 'pg_catalog'::regnamespace
                 """
                 )
                 labels_count = cursor.fetchone()[0]
