@@ -1821,6 +1821,17 @@ def test_preset_functions_exist_in_the_extension(db, preset):
             assert not re.search(r"anon\.(lorem_ipsum|fake_(?!iban))", rule["function"]), rule
 
 
+@pytest.mark.parametrize("preset", ["django_auth", "social_media"])
+def test_presets_do_not_repeat_usernames(db, preset):
+    """The column is unique, so a dump with the same name twice cannot be restored"""
+    with open(get_preset_path(preset)) as f:
+        function = next(rule["function"] for rule in yaml.safe_load(f) if rule["column"] == "username")
+
+    with connection.cursor() as cursor:
+        cursor.execute(f"SELECT count(DISTINCT {function}) FROM generate_series(1, 10000)")
+        assert cursor.fetchone()[0] == 10000
+
+
 # Commands
 
 

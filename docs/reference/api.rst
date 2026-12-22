@@ -261,9 +261,19 @@ Options:
 
 Write table names as they are in the database, with capital letters and without quotes. In a name, ``*`` stands for any characters and ``?`` for one. A name without a schema finds only tables on the ``search_path``. Write ``acme.billing_card`` for a table in another schema, or ``'*.billing_card'`` for that table in every schema. The command stops when a name matches no table.
 
-Creates a PostgreSQL dump with anonymized data using ``pg_dump`` with anonymizer.
+Applies every enabled rule, as ``anon_apply`` does, and then creates a PostgreSQL dump with the masked data. The masks stay in the database.
 
 The command needs ``pg_dump`` and ``psql``. Never run it through a connection pooler: use the ``HOST`` and ``PORT`` of the database server itself. A pooler can run ``pg_dump``'s queries on a connection that does not have the masked role, or give a connection that has it to your application. The command stops when it sees that its connection is not masked, as with PgBouncer, but it cannot recognize every pooler. It also stops in a transaction that has not committed its masks, because ``pg_dump`` does not see them.
+
+A table with row-level security stops the dump with ``query would be affected by row-level security policy``, because the policies would hide rows from the masked role. Create a second masked role that bypasses the policies, only for dumps. Run all three commands as a database superuser:
+
+.. code-block:: bash
+
+   python manage.py anon_fix_permissions --role masked_dumper
+   psql -c "ALTER ROLE masked_dumper BYPASSRLS"
+   python manage.py anon_dump anonymized.sql --masked-role masked_dumper
+
+Do not give ``BYPASSRLS`` to the ``DEFAULT_MASKED_ROLE``, because your masked users could then read every row.
 
 The dump keeps these tables of every schema but leaves out their rows:
 
@@ -288,6 +298,27 @@ Other secrets are in the dump until you add rules for them, for example those th
 The source of your own functions is in the dump too. Pass a salt to a masking function from the rule, as in ``masks.hash_email({col}, 'salt')``, and do not write it into the function.
 
 Rows of a partitioned table are written to load through the parent table, because a masked partition key may no longer fit the partition the row came from. A dump of a single partition therefore needs the parent table when it is restored.
+
+When the command fails, delete its file. The file can be incomplete, and ``psql`` restores such a file without an error.
+
+Restore the dump into an empty database, on a server that has the same database users and roles. The dump names the owners of your tables and everyone who has rights on them, such as ``masked_reader``:
+
+.. code-block:: bash
+
+   psql --set ON_ERROR_STOP=1 --single-transaction --dbname staging --file anonymized.sql
+
+With these options ``psql`` stops at the first error and restores nothing. Without them it goes on after an error and exits with 0, and then a unique constraint can be missing. These make a restore fail:
+
+* A masked column is unique, but its mask returns the same value twice. ``anon.dummy_safe_email()`` picks from about
+  9,000 values, so a few hundred rows already repeat one. Use ``anon.random_string(20)`` for a unique text column, and
+  ``anon.concat(anon.random_string(20), '@example.com')`` for a unique email address
+* A mask returns NULL for a column that is ``NOT NULL``. For a required ``BinaryField`` use
+  ``anon.ternary(true, ''::bytea, photo)``
+* The dump leaves something out. With ``--tables`` it does not create the schemas, and with ``--tables`` or
+  ``--exclude-tables`` it can miss a table that a foreign key points to
+* The versions of PostgreSQL differ. ``pg_dump`` 17 and newer write ``SET transaction_timeout = 0;``, which
+  PostgreSQL 14 to 16 do not know. Older ones write lines about the ``anon`` extension, which fail on a server
+  without it. Delete the lines that your server refuses
 
 anon_drop
 ~~~~~~~~~
