@@ -47,6 +47,10 @@ Unreleased
 
 **Fixed**
 
+* The error for a role that is not set up for masking suggests a ``GRANT`` that the server accepts.
+  PostgreSQL 14 and 15 reject ``WITH INHERIT FALSE``. There the error and the production guide say that the
+  plain grant also gives the application user the role's read access to every table unless that user is
+  ``NOINHERIT``
 * A masking function with ``--`` inside a single-quoted string argument, such as
   ``anon.partial({col}, 2, '--', 2)``, is accepted. Validation rejected it as a comment
 * The preset export in the admin escapes the preset name in the download's file name. A quote or a
