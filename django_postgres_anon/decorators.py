@@ -52,6 +52,7 @@ def use_anonymized_data(role_name: str | None = None, auto_create: bool = True):
             if args and isinstance(args[0], HttpRequest) and hasattr(args[0], "user"):
                 # Load the user as the real role: Django's session check compares the unmasked password hash
                 _ = args[0].user.is_authenticated
+                args[0].view_masks_data = True  # for AnonRoleMiddleware
             with anonymized_data(role_name=role_name, auto_create=auto_create):
                 return mask_lazy_response(func(*args, **kwargs), role_name, auto_create)
 

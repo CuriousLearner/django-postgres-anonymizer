@@ -15,6 +15,7 @@ from django.contrib import admin
 from django.contrib.admin.models import ADDITION, LogEntry
 from django.contrib.auth import SESSION_KEY
 from django.contrib.auth.models import Group, User
+from django.contrib.auth.views import LogoutView
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.models import Session
 from django.core.management import call_command
@@ -411,6 +412,8 @@ urlpatterns = [
     path("decorated/", decorated_username_view),
     path("mixin/", MixinUsernameView.as_view()),
     path("accounts/", include("django.contrib.auth.urls")),
+    path("allauth/login/", lambda request: HttpResponse(read()), name="account_login"),
+    path("allauth/logout/", LogoutView.as_view(), name="account_logout"),
     path("admin/", admin.site.urls),
 ]
 
@@ -436,7 +439,9 @@ def test_requests_through_django_handlers_are_masked(settings):
     assert all(is_fake_email(body.decode()) for body in bodies), bodies
 
 
-@pytest.mark.parametrize("url, is_staff", [("/accounts/logout/", False), ("/admin/logout/", True)])
+@pytest.mark.parametrize(
+    "url, is_staff", [("/accounts/logout/", False), ("/admin/logout/", True), ("/allauth/logout/", False)]
+)
 def test_masked_users_can_log_out(email_rule, settings, url, is_staff):
     """Logging out deletes the session row, which the masked role cannot do"""
     settings.ROOT_URLCONF = __name__
@@ -450,6 +455,22 @@ def test_masked_users_can_log_out(email_rule, settings, url, is_staff):
     assert is_fake_email(client.get("/sync/").content.decode())
     assert client.post(url).status_code == 200
     assert not session_row.exists()
+
+
+def test_masked_users_can_sign_in_as_another_user(email_rule, settings):
+    """Signing in replaces the session row, which the masked role cannot do"""
+    settings.ROOT_URLCONF = __name__
+    settings.LOGIN_REDIRECT_URL = "/sync/"
+    user = User.objects.create_user("first_user")
+    user.groups.add(Group.objects.create(name="view_masked_data"))
+    second_user = User.objects.create_user("second_user", password="pw")
+    client = Client()
+    client.force_login(user)
+
+    assert is_fake_email(client.get("/allauth/login/").content.decode())  # only signing in needs to write
+    client.post("/accounts/login/", {"username": "second_user", "password": "pw"})
+
+    assert client.session[SESSION_KEY] == str(second_user.pk)
 
 
 @pytest.mark.parametrize("url", ["/decorated/", "/mixin/"])

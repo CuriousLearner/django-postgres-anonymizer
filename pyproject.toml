@@ -53,6 +53,7 @@ test = [
     "pytest-django>=4.9",
     "pytest-cov>=6.0",
     "model-bakery>=1.20.0",
+    "djangorestframework>=3.16",
 ]
 dev = [
     "django-postgres-anonymizer[test]",

@@ -90,9 +90,9 @@ def sensitive_report(request):
     )
 ```
 
-Users in masked groups can't write, so views that save data fail for them. Logout still works: the middleware doesn't mask URLs named `logout`, such as Django's and the admin's logout views.
+Users in masked groups can't write, so views that save data fail for them. Logging in and out still works, at URLs named `login` or `logout`, such as those of Django and its admin.
 
-The middleware masks the users that `AuthenticationMiddleware` sets. A view that authenticates the user itself, such as a Django REST framework view with token, JWT or basic authentication, is not masked by it. See [how masked access works](https://django-postgres-anonymizer.readthedocs.io/en/latest/guides/usage-patterns.html#how-masked-access-works).
+The middleware masks the users that `AuthenticationMiddleware` sets. Django REST framework authenticates inside the view, so make `MaskedGroupsMixin` the first base class of your API views. Without it, the middleware refuses the response to a masked user instead of sending real data. See [Django REST framework views](https://django-postgres-anonymizer.readthedocs.io/en/latest/guides/usage-patterns.html#django-rest-framework-views).
 
 ## 📚 Documentation
 

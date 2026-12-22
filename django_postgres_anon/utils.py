@@ -1,7 +1,9 @@
 import logging
 import re
 
+from django.contrib.auth import get_user_model
 from django.db import DatabaseError, connection, transaction
+from django.urls import Resolver404, resolve
 
 from django_postgres_anon.config import get_anon_setting
 from django_postgres_anon.exceptions import AnonymizationError
@@ -12,6 +14,19 @@ logger = logging.getLogger(__name__)
 # cached for another role on the same connection. 3.3.0 has the fix but reports itself as 3.3.0-dev,
 # like the builds from before the fix, so the first release that cannot be one of those is required
 MIN_ANON_VERSION = (3, 3, 1)
+
+# A POST to these URLs signs a user in or out. That writes a session or a token, which the masked role can't
+# do. The names are those of Django, its admin, REST framework, django-allauth, dj-rest-auth and django-rest-knox
+SIGN_IN_AND_OUT_URL_NAMES = {
+    "login",
+    "account_login",
+    "account_logout",
+    "rest_login",
+    "rest_logout",
+    "knox_login",
+    "knox_logout",
+    "knox_logoutall",
+}
 
 
 def quote_ident(name: str) -> str:
@@ -44,6 +59,31 @@ def anon_version_error(extversion: str | None) -> str | None:
         "releases return real data to masked roles in some queries. Upgrade the extension on the database "
         "server, then run `DROP EXTENSION anon` and `python manage.py anon_init` in this database as a superuser."
     )
+
+
+def is_masked_user(user) -> bool:
+    """Whether masking by group is on and the user is in one of the MASKED_GROUPS"""
+    from django.contrib.auth.models import Group
+
+    if not get_anon_setting("ENABLED") or not getattr(user, "is_authenticated", False):
+        return False
+    if not isinstance(user, get_user_model()) and getattr(getattr(user, "groups", None), "model", None) is not Group:
+        return False  # an API can have callers that are not Django users, and those can't be in a Django group
+    return user.groups.filter(name__in=get_anon_setting("MASKED_GROUPS")).exists()
+
+
+def should_mask(request) -> bool:
+    """Whether the request's user must see masked data at this URL"""
+    if not is_masked_user(request.user):
+        return False
+    try:
+        match = request.resolver_match or resolve(request.path_info, getattr(request, "urlconf", None))
+    except Resolver404:
+        return True
+    if match.url_name == "logout":
+        return False  # whatever the method, since a project's own logout view can be a link
+    # Opening a login page writes nothing, and the page can show data to a user who is already logged in
+    return request.method != "POST" or match.url_name not in SIGN_IN_AND_OUT_URL_NAMES
 
 
 def validate_anon_extension():
