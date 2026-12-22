@@ -26,6 +26,12 @@ class AnonRoleMiddleware:
         self.get_response = get_response
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
+        try:
+            return self._get_checked_response(request)
+        finally:
+            request.view_error = None  # The last query has run, see process_exception()
+
+    def _get_checked_response(self, request: HttpRequest) -> HttpResponse:
         if not get_anon_setting("ENABLED"):
             return self.get_response(request)
         if not hasattr(request, "user"):
@@ -35,6 +41,7 @@ class AnonRoleMiddleware:
                 "'django.contrib.auth.middleware.AuthenticationMiddleware' in MIDDLEWARE."
             )
         if should_mask(request):
+            request.view_error = None  # process_exception() may keep one
             return use_anonymized_data(self.get_response)(request)
 
         request.checked_user_id = getattr(request.user, "pk", None)  # MaskedGroupsMixin checks the user again
@@ -65,6 +72,13 @@ class AnonRoleMiddleware:
         # Django calls this when an error leaves the view, and then builds the error page
         if hasattr(exception, "is_masked"):
             request.error_is_masked = True
+        # The error can hold an open cursor, such as the one behind a select box whose label failed. If the garbage
+        # collector closed it during a query, psycopg 3 would wait for itself forever (Django ticket 37000). So the error
+        # stays until the last query of this middleware, which is usually the last one on the connection. Without such a
+        # query it goes at once, because a transaction that the view left open would swallow what later middlewares write
+        signed_in = hasattr(request, "checked_user_id") and request.checked_user_id != getattr(request.user, "pk", None)
+        if signed_in or hasattr(request, "view_error"):
+            request.view_error = exception
 
     @staticmethod
     def _holds_real_data(request: HttpRequest, response: HttpResponse) -> bool:

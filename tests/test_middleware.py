@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from django.contrib.auth.models import Group, User
+from django.contrib.auth.models import AnonymousUser, Group, User
 from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpResponse
 from django.test import RequestFactory
@@ -40,6 +40,25 @@ def test_middleware_requires_authentication_middleware(get_response):
     with pytest.raises(ImproperlyConfigured, match="AuthenticationMiddleware"):
         AnonRoleMiddleware(get_response)(request)
     get_response.assert_not_called()
+
+
+def test_middleware_keeps_the_error_of_the_view_only_for_its_own_last_query():
+    """The error can hold an open cursor or transaction of the view, and the request would keep it alive"""
+    kept = []
+
+    def get_response(request):
+        for user in (request.user, User(pk=1)):  # the second one as REST framework sets it for a token
+            request.user = user
+            middleware.process_exception(request, ValueError("the view"))
+            kept.append(hasattr(request, "view_error"))
+        raise RuntimeError("the error page fails too")
+
+    middleware, request = AnonRoleMiddleware(get_response), request_from(AnonymousUser())
+    with pytest.raises(RuntimeError):
+        middleware(request)
+
+    assert kept == [False, True]
+    assert request.view_error is None
 
 
 @pytest.mark.django_db
