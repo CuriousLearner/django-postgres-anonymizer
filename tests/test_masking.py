@@ -1169,6 +1169,8 @@ def test_preset_functions_exist_in_the_extension(db, preset):
             # noise() takes a number; every other {col} argument is text
             column = "NULL::numeric" if rule["function"].startswith("anon.noise") else "NULL::text"
             cursor.execute(f"SELECT {rule['function'].replace('{col}', column)}")
+            # These take far longer per row than their anon.dummy_*() versions, and fake_iban() has none
+            assert not re.search(r"anon\.(lorem_ipsum|fake_(?!iban))", rule["function"]), rule
 
 
 # Commands

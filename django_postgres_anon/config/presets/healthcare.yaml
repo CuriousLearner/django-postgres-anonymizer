@@ -16,17 +16,17 @@
 
 - table: patients
   column: first_name
-  function: anon.fake_first_name()
+  function: anon.dummy_first_name()
   enabled: true
 
 - table: patients
   column: last_name
-  function: anon.fake_last_name()
+  function: anon.dummy_last_name()
   enabled: true
 
 - table: patients
   column: email
-  function: anon.fake_email()
+  function: anon.dummy_safe_email()
   enabled: true
 
 - table: patients
@@ -41,12 +41,12 @@
 
 - table: patients
   column: address
-  function: anon.fake_address()
+  function: anon.dummy_street_name()
   enabled: true
 
 - table: patients
   column: city
-  function: anon.fake_city()
+  function: anon.dummy_city_name()
   enabled: true
 
 - table: patients
@@ -84,13 +84,13 @@
 
 - table: medical_records
   column: notes
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
   notes: "Replace sensitive notes with lorem ipsum"
 
 - table: medical_records
   column: chief_complaint
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
 
 # Prescriptions
@@ -101,7 +101,7 @@
 
 - table: prescriptions
   column: pharmacy_notes
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
 
 # Lab Results
@@ -120,12 +120,12 @@
 # Appointments
 - table: appointments
   column: appointment_notes
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
 
 - table: appointments
   column: reason_for_visit
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
 
 # Provider Information (if needed)
@@ -154,7 +154,7 @@
 
 - table: billing
   column: billing_address
-  function: anon.fake_address()
+  function: anon.dummy_street_name()
   enabled: true
 
 - table: billing

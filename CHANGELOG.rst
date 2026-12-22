@@ -21,6 +21,12 @@ Unreleased
   ``MaskingPreset.preset_type``
 * Remove ``--force`` from ``anon_init`` and ``--preset-type`` from ``anon_load_yaml`` in your scripts
 * ``anon_validate --strict`` fails when a view can show a masked column unmasked. The warning says what to do
+* Rules loaded from a preset by an earlier release keep their slower functions. To replace
+  ``anon.lorem_ipsum()``, by far the slowest, run
+  ``MaskingRule.objects.filter(function_expr="anon.lorem_ipsum()").update(function_expr="anon.dummy_words('[4,9)')")``
+  in ``manage.py shell``, then ``python manage.py anon_apply``. Do not load the preset again with
+  ``--overwrite`` for this: it also disables the rules that are off in the preset, such as the one for
+  ``auth_user.username``, and that unmasks their columns
 * Run ``python manage.py check`` after upgrading. The new system checks stop ``migrate``, ``runserver`` and the
   ``anon_*`` commands for settings that passed before: an unknown key in ``POSTGRES_ANON`` such as a leftover
   ``ANONYMIZED_DATA_ROLE``, a value of the wrong type such as ``None`` or ``1``, and ``ENABLED`` without
@@ -44,6 +50,9 @@ Unreleased
 
 **Changed**
 
+* The presets use faster masking functions. ``anon.dummy_*()`` functions replace ``anon.fake_*()``, and a few
+  random words from ``anon.dummy_words()`` replace ``anon.lorem_ipsum()``, which took over 100 times longer
+  per row. Address columns now hold a street name only, not a full address
 * PostgreSQL Anonymizer 3.3.1 or newer is required. On an earlier release, masked requests,
   ``anonymized_data()`` blocks and ``anon_dump`` raise an error, and ``anon_validate``, ``anon_status`` and
   ``anon_init`` report it. Before 3.3, a query plan cached for an unmasked user is reused for a masked user

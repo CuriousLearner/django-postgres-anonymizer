@@ -16,7 +16,7 @@
 
 - table: customers
   column: email
-  function: anon.fake_email()
+  function: anon.dummy_safe_email()
   enabled: true
 
 - table: customers
@@ -26,12 +26,12 @@
 
 - table: customers
   column: first_name
-  function: anon.fake_first_name()
+  function: anon.dummy_first_name()
   enabled: true
 
 - table: customers
   column: last_name
-  function: anon.fake_last_name()
+  function: anon.dummy_last_name()
   enabled: true
 
 - table: customers
@@ -64,7 +64,7 @@
 
 - table: transactions
   column: description
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
 
 - table: transactions

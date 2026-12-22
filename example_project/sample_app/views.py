@@ -228,7 +228,7 @@ def anonymization_demo(request: HttpRequest) -> HttpResponse:
                 rule, created = MaskingRule.objects.get_or_create(
                     table_name="auth_user",
                     column_name="email",
-                    defaults={"function_expr": "anon.fake_email()", "notes": "Anonymize user email addresses"},
+                    defaults={"function_expr": "anon.dummy_safe_email()", "notes": "Anonymize user email addresses"},
                 )
                 if created:
                     rules_created.append(str(rule))
@@ -261,7 +261,10 @@ def anonymization_demo(request: HttpRequest) -> HttpResponse:
                 rule, created = MaskingRule.objects.get_or_create(
                     table_name="sample_app_order",
                     column_name="notes",
-                    defaults={"function_expr": "anon.lorem_ipsum()", "notes": "Replace order notes with lorem ipsum"},
+                    defaults={
+                        "function_expr": "anon.dummy_words('[4,9)')",
+                        "notes": "Replace order notes with random words",
+                    },
                 )
                 if created:
                     rules_created.append(str(rule))

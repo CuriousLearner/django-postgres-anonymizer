@@ -16,17 +16,17 @@
 
 - table: students
   column: first_name
-  function: anon.fake_first_name()
+  function: anon.dummy_first_name()
   enabled: true
 
 - table: students
   column: last_name
-  function: anon.fake_last_name()
+  function: anon.dummy_last_name()
   enabled: true
 
 - table: students
   column: email
-  function: anon.fake_email()
+  function: anon.dummy_safe_email()
   enabled: true
 
 - table: students
@@ -41,12 +41,12 @@
 
 - table: students
   column: address
-  function: anon.fake_address()
+  function: anon.dummy_street_name()
   enabled: true
 
 - table: students
   column: city
-  function: anon.fake_city()
+  function: anon.dummy_city_name()
   enabled: true
 
 - table: students
@@ -71,7 +71,7 @@
 
 - table: students
   column: parent_guardian_email
-  function: anon.fake_email()
+  function: anon.dummy_safe_email()
   enabled: true
 
 - table: students
@@ -97,17 +97,17 @@
 
 - table: faculty
   column: first_name
-  function: anon.fake_first_name()
+  function: anon.dummy_first_name()
   enabled: true
 
 - table: faculty
   column: last_name
-  function: anon.fake_last_name()
+  function: anon.dummy_last_name()
   enabled: true
 
 - table: faculty
   column: email
-  function: anon.fake_email()
+  function: anon.dummy_safe_email()
   enabled: true
 
 - table: faculty
@@ -122,19 +122,19 @@
 
 - table: faculty
   column: home_address
-  function: anon.fake_address()
+  function: anon.dummy_street_name()
   enabled: true
 
 # Courses
 - table: courses
   column: course_description
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: false
   notes: "Disabled - may need to preserve course content"
 
 - table: courses
   column: instructor_notes
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
 
 # Enrollments (be careful with grades)
@@ -146,19 +146,19 @@
 
 - table: enrollments
   column: comments
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
 
 # Assignments
 - table: assignments
   column: student_response
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
   notes: "Student assignment responses"
 
 - table: assignments
   column: instructor_feedback
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
 
 - table: assignments
@@ -176,23 +176,23 @@
 
 - table: exam_results
   column: essay_response
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
 
 - table: exam_results
   column: proctor_notes
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
 
 # Library System
 - table: library_checkouts
   column: checkout_notes
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
 
 - table: library_fines
   column: notes
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
 
 # Financial Aid
@@ -215,50 +215,50 @@
 # Disciplinary Records
 - table: disciplinary_records
   column: incident_description
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
 
 - table: disciplinary_records
   column: action_taken
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
 
 - table: disciplinary_records
   column: witness_statement
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
 
 # Counseling/Support Services
 - table: counseling_sessions
   column: session_notes
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
   notes: "Sensitive counseling notes"
 
 - table: counseling_sessions
   column: student_concerns
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
 
 - table: counseling_sessions
   column: counselor_observations
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
 
 # Health Records (if maintained by school)
 - table: health_records
   column: medical_notes
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
 
 - table: health_records
   column: medications
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
 
 - table: health_records
   column: allergies
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: false
   notes: "Disabled - may be needed for safety"
 
@@ -275,7 +275,7 @@
 # Alumni Records
 - table: alumni
   column: current_employer
-  function: anon.fake_company()
+  function: anon.dummy_company_name()
   enabled: true
 
 - table: alumni
@@ -285,7 +285,7 @@
 
 - table: alumni
   column: current_address
-  function: anon.fake_address()
+  function: anon.dummy_street_name()
   enabled: true
 
 - table: alumni
@@ -295,7 +295,7 @@
 
 - table: alumni
   column: current_email
-  function: anon.fake_email()
+  function: anon.dummy_safe_email()
   enabled: true
 
 # Research Data (if applicable)
@@ -311,5 +311,5 @@
 
 - table: research_participants
   column: interview_notes
-  function: anon.lorem_ipsum()
+  function: anon.dummy_words('[4,9)')
   enabled: true
