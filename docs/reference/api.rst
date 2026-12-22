@@ -327,6 +327,7 @@ With these options ``psql`` stops at the first error and restores nothing. Witho
   ``anon.concat(anon.random_string(20), '@example.com')`` for a unique email address
 * A mask returns NULL for a column that is ``NOT NULL``. For a required ``BinaryField`` use
   ``anon.ternary(true, ''::bytea, photo)``
+* A masked column is a foreign key, or has a check constraint that the masked value does not meet
 * The dump leaves something out. With ``--tables`` it does not create the schemas, and with ``--tables`` or
   ``--exclude-tables`` it can miss a table that a foreign key points to
 * The versions of PostgreSQL differ. ``pg_dump`` 17 and newer write ``SET transaction_timeout = 0;``, which

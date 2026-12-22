@@ -52,6 +52,7 @@ user, run this once per database as a superuser instead:
    -- Loads the data behind anon.fake_*(); without it those masks return NULL
    SELECT anon.init();
    ALTER DATABASE myapp SET anon.transparent_dynamic_masking = on;
+   -- Roles belong to the whole server, so leave this line out for a second database
    CREATE ROLE masked_reader;
    SECURITY LABEL FOR anon ON ROLE masked_reader IS 'MASKED';
    GRANT pg_read_all_data TO masked_reader;
@@ -126,7 +127,8 @@ Upgrading the Extension
 ~~~~~~~~~~~~~~~~~~~~~~~
 
 The extension cannot be updated in place: ``ALTER EXTENSION anon UPDATE`` fails, because it ships no update
-scripts. After installing the new release on the database server, run this in each database as a superuser:
+scripts. Install the new release on the database server and restart PostgreSQL, because the running server keeps the
+old library. Then run this in each database as a superuser:
 
 .. code-block:: bash
 
