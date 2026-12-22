@@ -25,7 +25,7 @@ make docker-clean
 
 ### `db` - PostgreSQL Database
 
-- PostgreSQL 16 database server
+- PostgreSQL with the `anon` extension, from the official PostgreSQL Anonymizer image
 - Automatically configured for testing
 - Health checks enabled
 
@@ -37,7 +37,7 @@ make docker-clean
 
 ### `lint` - Code Quality Checks
 
-- Runs flake8, black, and isort
+- Runs `ruff check` and `ruff format --check`
 - Validates code formatting and style
 
 ### `shell` - Development Shell
@@ -62,7 +62,7 @@ make docker-clean
 ### Running Specific Tests
 
 ```bash
-docker-compose -f docker/docker-compose.yml run --rm test pytest tests/test_models.py -v
+docker-compose -f docker/docker-compose.yml run --rm test pytest tests/test_core.py -v
 ```
 
 ### Interactive Python Shell

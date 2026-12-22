@@ -16,20 +16,20 @@
 
 **Professional-grade data anonymization for Django applications using PostgreSQL's native anonymizer extension.**
 
-Anonymize sensitive data in development, testing, and analytics environments. Django PostgreSQL Anonymizer provides seamless integration with the PostgreSQL Anonymizer extension, enabling you to anonymize data at the database level with zero performance overhead. Ideal for development workflows, safe data sharing, and reducing privacy risks.
+Anonymize sensitive data in development, testing, and analytics environments. Django PostgreSQL Anonymizer provides seamless integration with the PostgreSQL Anonymizer extension, enabling you to anonymize data at the database level. Ideal for development workflows, safe data sharing, and reducing privacy risks.
 
 > **⚠️ Beta Status:** This package is currently in beta. Core features are stable, but APIs may still change before 1.0. Test thoroughly before production use.
 
 ## ✨ Why Choose This Library?
 
-- **🚀 Zero Performance Overhead** - Database-level anonymization means no application slowdown
+- **🚀 Database-Level Masking** - PostgreSQL masks the values before they reach your application code
 - **🔒 Role-Based Access** - Database role switching with audit logging
 - **🎯 Effortless Django Integration** - Middleware, context managers, decorators, and admin interface
 - **📋 Industry Presets** - Pre-built anonymization rules for healthcare, finance, e-commerce domains
 - **⚡ Real-time Data Switching** - Toggle between real and anonymized data instantly, no downtime
 - **🛡️ Security-First Design** - Built-in SQL injection prevention and function validation
 - **🔄 Multiple Access Patterns** - Choose automatic (middleware), manual (context managers), or decorator-based approaches
-- **🧪 Well-Tested** - Comprehensive test coverage with type safety
+- **🧪 Well-Tested** - Tested against PostgreSQL with the anon extension on every supported Python and Django version
 
 ## 🚀 Quick Start
 
@@ -92,6 +92,8 @@ def sensitive_report(request):
 
 Users in masked groups can't write, so views that save data fail for them. Logout still works: the middleware doesn't mask URLs named `logout`, such as Django's and the admin's logout views.
 
+The middleware masks the users that `AuthenticationMiddleware` sets. A view that authenticates the user itself, such as a Django REST framework view with token, JWT or basic authentication, is not masked by it. See [how masked access works](https://django-postgres-anonymizer.readthedocs.io/en/latest/guides/usage-patterns.html#how-masked-access-works).
+
 ## 📚 Documentation
 
 **📖 [Full Documentation](https://django-postgres-anonymizer.readthedocs.io/)**
@@ -126,7 +128,7 @@ Users in masked groups can't write, so views that save data fail for them. Logou
 ## 🤔 Why Not Just...?
 
 **"Why not use fake data generators like Faker?"**
-Application-level anonymization is slow and risky. Database-level anonymization is instant, secure, and happens before data ever reaches your application code.
+Application-level anonymization is slow and risky. Database-level anonymization happens before data ever reaches your application code.
 
 **"Why not just delete sensitive data?"**
 You lose referential integrity and realistic data patterns needed for proper testing and debugging. Anonymization preserves data structure and relationships.
@@ -143,7 +145,7 @@ Manual anonymization is error-prone and easy to forget. This library provides au
 graph LR
     A[Django App] --> B[Middleware/Context Manager]
     B --> C[PostgreSQL Role Switch]
-    C --> D[Anonymized Views]
+    C --> D[Masking Rules]
     D --> E[Masked Data]
 ```
 
@@ -159,9 +161,9 @@ graph LR
 
 - **SQL Injection Prevention** - Rule fields are quoted in generated SQL and the extension validates each masking rule. Editing rules is a privileged action.
 - **Role-based Access Control** - Database-level security isolation
-- **Audit Logging** - Complete operation tracking
-- **Zero Data Leakage** - Original data never leaves the database
-- **Validated Functions** - Whitelist-based anonymization function validation
+- **Audit Logging** - Commands and admin actions that apply or remove masks are recorded in `MaskingLog`
+- **Fails Closed** - A request that should be masked fails when masking cannot be set up, instead of returning real data
+- **Validated Functions** - Masking functions must come from the `anon` schema unless you allow custom ones, and the extension validates every rule
 
 ## 📦 Requirements
 
