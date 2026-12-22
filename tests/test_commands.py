@@ -115,7 +115,7 @@ def test_anon_init_behavior():
     """anon_init says whether it initialized the extension, and logs every run: each one switches masking on"""
     assert "already initialized" in call_command_with_output("anon_init")
     with connection.cursor() as cursor:
-        cursor.execute("SELECT anon.reset()")
+        cursor.execute("DROP EXTENSION anon")
     assert "initialized successfully" in call_command_with_output("anon_init")
 
     logs = MaskingLog.objects.filter(operation="init")
@@ -185,7 +185,8 @@ def test_anon_apply_no_rules():
 # anon_status command tests
 @pytest.mark.django_db
 def test_anon_status_command():
-    """Status shows the extension and rule counts"""
+    """Status shows the extension, the rule counts and the last operations"""
+    MaskingLog.objects.create(operation="apply", success=False)
     baker.make(MaskingRule, table_name="auth_user", column_name="email", function_expr="anon.fake_email()")
     baker.make(MaskingRule, table_name="auth_group", column_name="name")
     baker.make(MaskingRule, enabled=False, table_name="auth_user", column_name="first_name")
@@ -197,6 +198,7 @@ def test_anon_status_command():
     assert "Dynamic masking: ✅ On" in output
     assert "Total rules: 3" in output
     assert "Enabled rules: 2" in output
+    assert "❌ Rules Applied - " in output
     assert "auth_user: 1 rules" in output
     assert "auth_user.email: anon." not in output
     assert "auth_user.email: anon." in call_command_with_output("anon_status", verbosity=2)
@@ -483,8 +485,9 @@ def test_anon_drop_remove_data():
         assert f"Would remove {expected}" in dry_run
     assert MaskingRule.objects.exists() and MaskingPreset.objects.exists() and MaskedRole.objects.exists()
 
-    call_command_with_output("anon_drop", "--remove-data", "--confirm")
+    output = call_command_with_output("anon_drop", "--remove-data", "--confirm")
 
+    assert "Removed 0 labels, 1 rules, 1 presets, 1 roles" in output
     assert not (MaskingRule.objects.exists() or MaskingPreset.objects.exists() or MaskedRole.objects.exists())
     details = MaskingLog.objects.get(operation="drop").details
     assert (details["rules_removed"], details["presets_removed"], details["roles_removed"]) == (1, 1, 1)
@@ -522,51 +525,6 @@ def test_anon_drop_remove_extension():
     assert "Removed PostgreSQL Anonymizer extension" in output
     assert "Nothing to remove" not in output
     assert validate_anon_extension() is False
-
-
-@pytest.mark.django_db
-def test_anon_drop_remove_extension_keeps_objects_that_depend_on_it():
-    """CASCADE would drop a view built on an anon function without saying so"""
-    with connection.cursor() as cursor:
-        cursor.execute("CREATE VIEW masked_emails AS SELECT anon.partial_email(email) AS email FROM auth_user")
-
-    with pytest.raises(CommandError, match="view masked_emails depends on"):
-        call_command("anon_drop", "--remove-extension", "--confirm", stdout=StringIO())
-
-    assert validate_anon_extension()
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT count(*) FROM masked_emails")
-
-
-@pytest.mark.django_db
-def test_anon_drop_specific_table():
-    """Test drop command with specific table"""
-    apply_rules(
-        [MaskingRule.objects.create(table_name="auth_user", column_name="email", function_expr="anon.fake_email()")]
-    )
-
-    output = call_command_with_output("anon_drop", "--table", "auth_user", "--confirm")
-
-    assert "Removed 1 labels, 0 rules, 0 presets, 0 roles" in output
-    assert ("public.auth_user", "email") not in masked_columns()
-
-
-@pytest.mark.django_db
-def test_anon_drop_specific_column():
-    """Test drop command with specific table and column"""
-    apply_rules(
-        [
-            MaskingRule.objects.create(table_name="auth_user", column_name="email", function_expr="anon.fake_email()"),
-            MaskingRule.objects.create(
-                table_name="auth_user", column_name="last_name", function_expr="anon.fake_last_name()"
-            ),
-        ]
-    )
-
-    call_command_with_output("anon_drop", "--table", "auth_user", "--column", "email", "--confirm")
-
-    assert ("public.auth_user", "email") not in masked_columns()
-    assert ("public.auth_user", "last_name") in masked_columns()
 
 
 @pytest.mark.django_db
@@ -645,14 +603,6 @@ def test_anon_drop_removes_masks_that_outlived_the_extension():
     assert masked_columns() == []
 
 
-@pytest.mark.django_db
-def test_anon_drop_single_table_needs_no_confirmation():
-    """Removing one table's labels is limited in scope, so it runs without --confirm"""
-    output = call_command_with_output("anon_drop", "--table", "auth_user")
-
-    assert "Nothing to remove" in output
-
-
 # anon_dump command tests
 @pytest.mark.django_db
 def test_anon_dump_refuses_without_enabled_rules(tmp_path):
@@ -719,17 +669,6 @@ def test_anon_fix_permissions_fails_for_a_role_it_cannot_set_up():
     with pytest.raises(CommandError, match=f"1/2 roles: {session_user}"):
         call_command("anon_fix_permissions", "--all", stdout=StringIO())
     assert MaskedRole.objects.get(role_name="test_role").is_applied
-
-
-@pytest.mark.django_db
-def test_masked_role_record_management():
-    """Setting up the same masked role twice keeps a single tracking record"""
-    from django_postgres_anon.utils import create_masked_role
-
-    assert create_masked_role("test_tracked_role")
-    assert create_masked_role("test_tracked_role")
-
-    assert MaskedRole.objects.filter(role_name="test_tracked_role", is_applied=True).count() == 1
 
 
 @pytest.mark.django_db

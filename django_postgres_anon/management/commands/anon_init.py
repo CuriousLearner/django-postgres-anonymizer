@@ -10,9 +10,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         try:
             with connection.cursor() as cursor:
-                # Check if extension exists
-                cursor.execute("SELECT 1 FROM pg_extension WHERE extname='anon';")
-                if cursor.fetchone() is None:
+                if installed_anon_version() is None:
                     self.stdout.write("Installing anon extension...")
                     cursor.execute("CREATE EXTENSION IF NOT EXISTS anon CASCADE;")
 
@@ -26,9 +24,7 @@ class Command(BaseCommand):
 
                 self._enable_dynamic_masking(cursor)
 
-                # Get version info
-                cursor.execute("SELECT anon.version();")
-                version = cursor.fetchone()[0]
+                version = installed_anon_version()
 
                 # Check configuration
                 cursor.execute("SHOW anon.privacy_by_default;")
@@ -37,7 +33,9 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.SUCCESS(message))
                 self.stdout.write(f"   Version: {version}")
                 self.stdout.write(f"   Privacy by default: {privacy_default}")
-                self._warn_about_old_release()
+                version_error = anon_version_error(version)
+                if version_error:  # masked queries are refused on this release
+                    self.stdout.write(self.style.WARNING(f"⚠️ {version_error}"))
 
                 create_operation_log(
                     operation="init", details={"version": version, "privacy_by_default": privacy_default}
@@ -46,12 +44,6 @@ class Command(BaseCommand):
         except Exception as e:
             create_operation_log(operation="init", success=False, error_message=str(e))
             raise CommandError(f"Failed to initialize anonymizer: {e}")
-
-    def _warn_about_old_release(self):
-        # The extension is set up, but masked queries are refused on this release
-        version_error = anon_version_error(installed_anon_version())
-        if version_error:
-            self.stdout.write(self.style.WARNING(f"⚠️ {version_error}"))
 
     @staticmethod
     def _enable_dynamic_masking(cursor):

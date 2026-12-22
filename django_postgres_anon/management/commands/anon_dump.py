@@ -123,17 +123,6 @@ class Command(BaseCommand):
             options["output_file"],
         ]
 
-        # Try to exclude anon extension if pg_dump supports it
-        try:
-            # Test if --exclude-extension option is available
-            test_cmd = ["pg_dump", "--help"]
-            result = subprocess.run(test_cmd, capture_output=True, text=True, check=False)  # nosec B603
-            if "--exclude-extension" in result.stdout:
-                cmd.append("--exclude-extension=anon")
-        except Exception:  # nosec B110
-            # If we can't test, just skip the exclude option
-            pass
-
         details = {
             "output_file": options["output_file"],
             "masked_role": masked_role,
@@ -145,6 +134,10 @@ class Command(BaseCommand):
         self.stdout.write(f"Output file: {options['output_file']}")
 
         try:
+            help_cmd = ["pg_dump", "--help"]
+            result = subprocess.run(help_cmd, capture_output=True, errors="replace", check=False)  # nosec B603
+            if "--exclude-extension" in result.stdout:  # new in pg_dump 17
+                cmd.append("--exclude-extension=anon")
             # Refuse to dump unless dynamic masking is active and the role is set up for it (created if needed)
             with anonymized_data(masked_role):
                 pass

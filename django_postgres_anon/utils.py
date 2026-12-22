@@ -289,22 +289,16 @@ def mask_label(rule) -> str:
     return f"MASKED WITH FUNCTION {rule.get_rendered_function()}"
 
 
-def generate_anonymization_sql(rule, table_ref=None):
-    """Generate the SECURITY LABEL statement that masks a rule's column.
-
-    ``table_ref`` is a quoted reference to the table that takes the label when that is not the rule's
-    own table, as label_targets() returns.
-    """
+def generate_anonymization_sql(rule, table_ref):
+    """Generate the SECURITY LABEL statement that masks a rule's column in a table that label_targets() returned"""
     # The label is embedded in a string literal, so double any single quotes it contains
     label = mask_label(rule).replace("'", "''")
-    table = table_ref or _table_ref(rule.table_name)
-    return f"SECURITY LABEL FOR anon ON COLUMN {table}.{quote_ident(rule.column_name)} IS '{label}'"
+    return f"SECURITY LABEL FOR anon ON COLUMN {table_ref}.{quote_ident(rule.column_name)} IS '{label}'"
 
 
-def generate_remove_anonymization_sql(table_name, column_name, table_ref=None):
-    """Generate the SECURITY LABEL statement that removes masking from a column. ``table_ref`` as above"""
-    table = table_ref or _table_ref(table_name)
-    return f"SECURITY LABEL FOR anon ON COLUMN {table}.{quote_ident(column_name)} IS NULL"
+def generate_remove_anonymization_sql(table_ref, column_name):
+    """Generate the SECURITY LABEL statement that removes the mask of a column. ``table_ref`` is a quoted reference"""
+    return f"SECURITY LABEL FOR anon ON COLUMN {table_ref}.{quote_ident(column_name)} IS NULL"
 
 
 def label_targets(cursor, table_name: str, column_name: str) -> list[str]:

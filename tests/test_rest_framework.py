@@ -314,6 +314,15 @@ def test_response_with_real_data_is_refused_for_masked_users(api, url):
     assert api(url, "developer").status_code in (200, 403)
 
 
+def test_the_session_of_another_user_is_no_login(api):
+    """A browser sends its session cookie along with somebody else's token"""
+    client = Client()
+    client.force_login(User.objects.get(username="developer"))
+
+    with pytest.raises(AnonymizationError, match="MaskedGroupsMixin"):
+        client.get("/unmasked/", headers={"X-User": "analyst"})
+
+
 @pytest.mark.parametrize(
     ("url", "method"),
     [

@@ -65,8 +65,7 @@ class Command(BaseCommand):
         recent_logs = MaskingLog.objects.order_by("-timestamp")[:5]
         if recent_logs:
             for log in recent_logs:
-                status = "✅" if log.success else "❌"
-                self.stdout.write(f"{status} {log.get_operation_display()} - {log.timestamp}")
+                self.stdout.write(str(log))
         else:
             self.stdout.write("No recent activity")
 

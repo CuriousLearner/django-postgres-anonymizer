@@ -202,7 +202,7 @@ def _remove_mask(rule, source, instance):
             if not unlabeled:
                 return
             for table_ref in unlabeled:
-                cursor.execute(generate_remove_anonymization_sql(rule.table_name, rule.column_name, table_ref))
+                cursor.execute(generate_remove_anonymization_sql(table_ref, rule.column_name))
             covered_by = _relabel(cursor, unlabeled, rule)
     except DatabaseError as e:
         # Don't break the save or the delete. The savepoint undid the removal: the column keeps its mask
