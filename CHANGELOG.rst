@@ -232,6 +232,11 @@ Unreleased
   one that started first also ended first, the other one went on with real data
 * An ``anonymized_data()`` block inside another one, or inside a transaction, no longer ends in an error after a
   failed query that the code in it has handled
+* The queries that end a masked request no longer hang after an error in the middle of an ``iterator()``, such as the one
+  behind a select box. With psycopg 3, the error left a cursor open. When Python's garbage collector closed it during
+  one of these queries, both waited forever. The same is fixed for users who sign in with a token. The cause is Django's
+  ticket 37000. It can still happen elsewhere, above all with ``CONN_MAX_AGE``. The usage guide names the setting that
+  prevents it
 * ``anon_dump`` no longer writes real data when Django connects through a pooler in transaction mode, such as
   PgBouncer. ``pg_dump`` could switch to the masked role on one server connection and read the tables on
   another, and the role stayed on a connection that other clients then used. The role is now also one of the

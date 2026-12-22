@@ -391,6 +391,21 @@ the old setting.
 
 See *Permission Errors* in the production guide's :ref:`common-issues`.
 
+**Issue: A request never ends after a page has failed**
+
+With psycopg 3, an error in the middle of a loop over ``.iterator()`` can leave a database cursor open. Django uses such
+a loop for select boxes too. When Python's garbage collector closes the cursor during a later query on the same
+connection, that query waits forever. The cause is Django's
+`ticket 37000 <https://code.djangoproject.com/ticket/37000>`__. It can happen in any Django project, above all when
+``CONN_MAX_AGE`` keeps connections open.
+
+Set ``"DISABLE_SERVER_SIDE_CURSORS": True`` in ``DATABASES`` to rule it out. ``.iterator()`` then loads the whole result
+into memory.
+
+A masked request runs more queries after the view. These don't hang when the error leaves the view, because
+``AnonRoleMiddleware`` takes care of that. They still can when the view, Django REST framework or another middleware
+answers the error.
+
 **Issue: Role not found**
 
 The middleware/context manager creates roles automatically by default. If disabled:

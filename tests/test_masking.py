@@ -4,6 +4,7 @@ The session fixture in conftest.py installs the anon extension in the test datab
 enables transparent dynamic masking, so these tests check what users actually see.
 """
 
+import gc
 import re
 import subprocess
 from contextlib import nullcontext, suppress
@@ -24,7 +25,7 @@ from django.core.management.base import CommandError
 from django.db import DatabaseError, connection, connections, transaction
 from django.db.backends.signals import connection_created
 from django.db.models.signals import post_delete, post_save, pre_delete, pre_save
-from django.http import HttpResponse, StreamingHttpResponse
+from django.http import Http404, HttpResponse, StreamingHttpResponse
 from django.template import engines
 from django.template.response import TemplateResponse
 from django.test import AsyncClient, Client, RequestFactory
@@ -766,6 +767,44 @@ def test_requests_through_django_handlers_are_masked(settings):
             cursor.execute("DROP TABLE people")
 
     assert all(is_fake_email(body.decode()) for body in bodies), bodies
+
+
+@pytest.mark.parametrize("group", ["qa_team", "other"])
+def test_cursor_of_a_failed_page_is_not_closed_during_a_query(db, settings, group):
+    """The garbage collector would do it, and psycopg 3 would then wait for itself forever (Django ticket 37000)"""
+    user = User.objects.create_user("user")
+    user.groups.add(Group.objects.create(name=group))
+    in_query, closed_in_query = [], []
+
+    def rows():  # as iterator() reads them from a cursor
+        try:
+            yield "a row"
+        finally:
+            closed_in_query.append(bool(in_query))
+
+    def failing_view(request):
+        request.user = user  # as REST framework does for a token
+        half_read = rows()
+        next(half_read)
+        error = Http404()  # part of its own traceback, as Django's database errors are
+        raise error
+
+    def collect_garbage(execute, *args):
+        in_query.append(True)
+        gc.collect()
+        in_query.clear()
+        return execute(*args)
+
+    settings.ROOT_URLCONF = (path("", failing_view),)
+    client = Client()
+    if group == "qa_team":
+        client.force_login(user)
+    with connection.execute_wrapper(collect_garbage):
+        response = client.get("/")
+    gc.collect()
+
+    assert response.status_code == 404
+    assert closed_in_query == [False]
 
 
 @pytest.mark.parametrize(
