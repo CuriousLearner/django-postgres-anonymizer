@@ -262,8 +262,11 @@ consequences:
 
 - **Querysets are lazy.** A queryset runs its query when it's evaluated, not when it's built. One built
   inside ``anonymized_data()`` but evaluated after the block exits returns **real** data, so evaluate it
-  inside the block (``list(...)``, ``render(...)``). Template and streaming responses returned by views
-  using the decorator, the mixin or the middleware are rendered and streamed as the masked role.
+  inside the block (``list(...)``, ``render(...)``). The rows are lazy too: after the block, ``order.customer``
+  and a field that ``only()`` left out are real. ``@use_anonymized_data`` raises an ``AnonymizationError`` when a
+  function returns a queryset, for example a decorated ``get_queryset()``. Mask the view that uses it instead, or
+  return ``list(queryset.values())``. Template and streaming responses returned by views using the decorator, the
+  mixin or the middleware are rendered and streamed as the masked role.
 - **The masked role ends with the transaction.** Don't commit or roll back inside a masked block, with SQL or
   through the driver, and don't give Django's connection to a library that does, such as SQLAlchemy. What it
   reads after that is real. The block then raises ``AnonymizationError``, but not always after a failed query

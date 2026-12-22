@@ -22,6 +22,7 @@ from django.contrib.sessions.models import Session
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import DatabaseError, connection, connections, transaction
+from django.db.backends.signals import connection_created
 from django.db.models.signals import post_delete, post_save, pre_delete, pre_save
 from django.http import HttpResponse, StreamingHttpResponse
 from django.template import engines
@@ -342,9 +343,87 @@ def test_mixin_follows_a_role_per_request_and_masks_a_direct_call_of_dispatch(db
 @pytest.mark.django_db(databases=["default", "other"])
 def test_refuses_queries_on_other_databases(email_rule):
     """Only the default connection is switched, so other databases would return real data"""
-    with anonymized_data(ROLE), pytest.raises(AnonymizationError, match="other"):
-        with connections["other"].cursor() as cursor:
+    other = connections["other"]
+    with other.cursor() as cursor:
+        with anonymized_data(ROLE):
+            with anonymized_data(ROLE):
+                pass
+            with pytest.raises(AnonymizationError, match="other"):
+                cursor.execute("SELECT 1")
+            with pytest.raises(AnonymizationError, match="other"):
+                other.cursor()  # for callproc(), copy() or stream()
+
+    with other.cursor() as cursor:
+        cursor.execute("SELECT 1")
+
+
+@pytest.mark.django_db(databases=["default", "other"], transaction=True)
+def test_django_can_connect_to_another_database_inside_a_block():
+    """ATOMIC_REQUESTS connects in every request, and django.contrib.postgres runs queries when that happens"""
+    other, connected = connections["other"], []
+    other.close()
+
+    def query(connection, **kwargs):
+        with connection.cursor() as cursor:
             cursor.execute("SELECT 1")
+        connected.append(connection.alias)
+
+    connection_created.connect(query)
+    try:
+        with anonymized_data(ROLE), transaction.atomic(using="other"):
+            assert "other" in connected
+            with pytest.raises(AnonymizationError, match="other"):
+                query(other)
+    finally:
+        connection_created.disconnect(query)
+
+
+@pytest.mark.django_db(databases=["default", "other"], transaction=True)
+def test_other_databases_stay_refused_after_a_failed_connect(monkeypatch):
+    other = connections["other"]
+    other.close()
+    with anonymized_data(ROLE):
+        with monkeypatch.context() as patch, pytest.raises(DatabaseError):
+            patch.setitem(other.settings_dict, "PORT", "1")
+            other.cursor()
+        with pytest.raises(AnonymizationError, match="other"):
+            other.cursor()
+
+
+@pytest.mark.django_db(databases=["default", "other"], transaction=True)
+def test_wrapper_that_an_app_adds_when_django_connects_is_kept():
+    """django-read-only blocks writes this way"""
+    other = connections["other"]
+    other.close()
+
+    def blocker(execute, *args):
+        return execute(*args)
+
+    def install(connection, **kwargs):
+        connection.execute_wrappers.append(blocker)
+
+    connection_created.connect(install)
+    try:
+        with anonymized_data(ROLE), transaction.atomic(using="other"):
+            pass
+        assert other.execute_wrappers == [blocker]
+    finally:
+        connection_created.disconnect(install)
+        other.execute_wrappers.clear()
+        connection.execute_wrappers.clear()
+
+
+@pytest.mark.django_db(databases=["default", "other"])
+def test_generators_read_in_turns_refuse_other_databases():
+    def rows(count):
+        with anonymized_data(ROLE):
+            for _ in range(count):
+                with pytest.raises(AnonymizationError, match="other"):
+                    connections["other"].cursor()
+                yield
+
+    list(zip_longest(rows(1), rows(3)))
+    connections["other"].cursor()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -513,6 +592,22 @@ def test_refuses_async_views_and_generators(email_rule):
         async_rows()
     with pytest.raises(AnonymizationError):
         async_view(RequestFactory().get("/"))
+
+
+def users_that_have_been_read():
+    queryset = User.objects.all()
+    bool(queryset)
+    return queryset
+
+
+@pytest.mark.parametrize(
+    "queryset",
+    [User.objects.all, lambda: User.objects.raw("SELECT * FROM auth_user"), users_that_have_been_read],
+)
+def test_decorator_refuses_querysets(db, queryset):
+    """The caller can still filter one that has run, and that runs a new query"""
+    with pytest.raises(AnonymizationError, match="queryset"):
+        use_anonymized_data(queryset)()
 
 
 # Middleware
