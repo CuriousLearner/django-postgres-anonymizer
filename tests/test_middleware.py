@@ -8,8 +8,11 @@ from django.contrib.auth.models import Group, User
 from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpResponse
 from django.test import RequestFactory
+from django.urls import path
 
 from django_postgres_anon.middleware import AnonRoleMiddleware
+
+urlpatterns = [path("", lambda request: HttpResponse("A page without queries"))]
 
 
 @pytest.fixture
@@ -64,3 +67,18 @@ def test_middleware_runs_a_fixed_number_of_queries(get_response, django_assert_n
 
     with django_assert_num_queries(1):  # the group lookup
         middleware(request_from(other_user))
+
+
+@pytest.mark.django_db
+def test_middleware_looks_the_groups_up_once_and_loads_no_user_while_masking_is_off(
+    client, settings, django_assert_num_queries
+):
+    settings.ROOT_URLCONF = __name__
+    client.force_login(User.objects.create_user("someone"))
+
+    with django_assert_num_queries(3):  # the session, the user and one group lookup
+        client.get("/")
+
+    settings.POSTGRES_ANON = {**settings.POSTGRES_ANON, "ENABLED": False}
+    with django_assert_num_queries(0):
+        client.get("/")

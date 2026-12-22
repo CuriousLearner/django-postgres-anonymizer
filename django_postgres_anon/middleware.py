@@ -17,9 +17,9 @@ class AnonRoleMiddleware:
     Requests from users in any of the MASKED_GROUPS, except login and logout, run as the masked database
     role and see anonymized data. If masking cannot be set up, the request fails instead of serving real data.
 
-    A view can authenticate the user itself, as Django REST framework does. That happens after this
-    middleware has chosen the role, so it refuses the response for a user in MASKED_GROUPS unless
-    MaskedGroupsMixin, AnonymizedDataMixin or @use_anonymized_data masks the view.
+    A view can authenticate the user itself, as Django REST framework does, and so can a middleware listed
+    after this one. That happens after this middleware has chosen the role, so it refuses the response for a
+    user in MASKED_GROUPS unless MaskedGroupsMixin, AnonymizedDataMixin or @use_anonymized_data masks the view.
     """
 
     def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
@@ -44,13 +44,22 @@ class AnonRoleMiddleware:
         is_masked = hasattr(response, "is_masked") or hasattr(request, "error_is_masked")
         if not is_masked and self._holds_real_data(request, response):
             raise AnonymizationError(
-                f"The view at {request.path} authenticated a user in MASKED_GROUPS after AnonRoleMiddleware had "
-                "run, so its response can hold real data. Make MaskedGroupsMixin the first base class of a REST "
+                f"The request to {request.path} authenticated a user in MASKED_GROUPS after AnonRoleMiddleware had "
+                "run, so its response can hold real data. List AnonRoleMiddleware after every middleware that sets "
+                "request.user. If the view authenticates the user, make MaskedGroupsMixin the first base class of a REST "
                 "framework view, put @use_anonymized_data on the view itself to mask it for everyone, or "
                 "authenticate the user in a middleware that runs before AnonRoleMiddleware. If the view logs users "
                 "in, name its URL 'login'."
             )
         return response
+
+    def process_view(self, request: HttpRequest, *view) -> None:
+        # A middleware listed after this one can have set another user. Looked up before the view, because the view can
+        # replace that user, as REST framework does with one that the view's own classes do not know.
+        # shortcut: a user set by the process_view() of such a middleware is not seen, change it if a package does that
+        if hasattr(request, "checked_user_id"):
+            user_id = getattr(request.user, "pk", None)
+            request.unmasked_user_id = user_id if user_id != request.checked_user_id and should_mask(request) else None
 
     def process_exception(self, request: HttpRequest, exception: Exception) -> None:
         # Django calls this when an error leaves the view, and then builds the error page
@@ -59,9 +68,15 @@ class AnonRoleMiddleware:
 
     @staticmethod
     def _holds_real_data(request: HttpRequest, response: HttpResponse) -> bool:
-        """Whether a view authenticated another user than the one who was checked, and showed them data"""
-        user_id = getattr(request.user, "pk", None)  # REST framework can set request.user to None
-        if user_id in (None, request.checked_user_id) or not getattr(response, "content", True):
+        """Whether the request authenticated another user than the one who was checked, and showed them data"""
+        if not getattr(response, "content", True):
             return False
-        logged_in = getattr(request, "session", {}).get(SESSION_KEY) == str(user_id)  # the next request is masked
+        if getattr(request, "unmasked_user_id", None) not in (None, request.checked_user_id):
+            return True  # and MaskedGroupsMixin has not checked them again
+        user_id = getattr(request.user, "pk", None)  # REST framework can set request.user to None
+        if user_id in (None, request.checked_user_id):
+            return False
+        # A view can log a user in, because the next request is masked. Without a view, a middleware has done it
+        by_view = hasattr(request, "unmasked_user_id")
+        logged_in = by_view and getattr(request, "session", {}).get(SESSION_KEY) == str(user_id)
         return not logged_in and should_mask(request)

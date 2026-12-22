@@ -27,6 +27,10 @@ Unreleased
   ``MASKED_GROUPS`` call with a token, a JWT or basic authentication. ``AnonRoleMiddleware`` now raises an
   error instead of sending them the view's response, which held real data. A view that hands out or deletes
   their tokens needs a URL named ``login`` or ``logout`` instead
+* List ``AnonRoleMiddleware`` after every middleware that sets ``request.user``, such as ``RemoteUserMiddleware``. If a
+  middleware listed after it sets a user in ``MASKED_GROUPS``, the request fails now. Under ASGI with Django 5.2 or 6.0,
+  use a subclass of ``RemoteUserMiddleware`` that has ``header = "HTTP_REMOTE_USER"``. Otherwise it finds no user in
+  this order
 * ``AnonymizedDataMixin`` masks the whole view now, including ``setup()``, ``dispatch()`` with its decorators, and the
   mixins listed before it. Check what these do in your views:
 
@@ -186,6 +190,8 @@ Unreleased
 * ``make dev`` sets up the example project in the virtual environment that it creates. It used the Python outside it,
   where ``pip install`` fails with Homebrew and Debian. The README and the contributing guides create the example
   project's database first, and the Docker targets call ``docker compose`` instead of the retired ``docker-compose``
+* ``AnonRoleMiddleware`` refuses the response when a middleware listed after it sets a user in ``MASKED_GROUPS``, as
+  ``RemoteUserMiddleware`` does. The first request of each session showed real data
 * ``AnonymizedDataMixin`` masks everything that a view reads. What ``setup()``, the view's own ``dispatch()`` or a
   mixin listed before it read was real data
 * A masked request or ``anonymized_data()`` block fails when it loses the masked role on the way. A raw ``COMMIT``
