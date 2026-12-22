@@ -1610,6 +1610,7 @@ def validation_errors():
         ("dob", "anon.partial({col}::text, 1, 'x', 1)", "InvalidDatetimeFormat in a rule's function"),
         ("card", "anon.noise({col}::int, 0.1)", "NumericValueOutOfRange in a rule's function"),
         ("card", "anon.dummy_last_name_locale({col})", "InternalError_ in a rule's function"),
+        ("card", "anon.partial(('a' || {col})::regclass::text, 1, 'x', 1)", "UndefinedTable in a rule's function"),
     ],
 )
 def test_anon_validate_fails_for_a_rule_that_breaks_masked_reads(email_rule, column, function_expr, error):
@@ -1621,6 +1622,7 @@ def test_anon_validate_fails_for_a_rule_that_breaks_masked_reads(email_rule, col
 
     assert f"Masked users cannot read people: {error}" in errors
     assert REAL_CARD not in errors  # the database quotes the value that is not an integer or a locale
+    assert ("The log of the database server has the message" in errors) == ("in a rule's function" in error)
 
 
 def test_anon_validate_warns_about_an_enabled_rule_that_is_not_applied(email_rule):
@@ -2267,8 +2269,10 @@ def test_anon_dump_connects_as_django_does(tmp_path, monkeypatch):
     assert REAL_EMAIL not in (tmp_path / "dump.sql").read_text()
     psql, pg_dump = [call for call in calls if call[0][-1].startswith("host=")]
     assert psql[0][-1] == pg_dump[0][-1]
-    assert r"options='-c app.tenant_id=7 -c role=test\\ masked\\ role'" in pg_dump[0][-1]
+    assert r"-c app.tenant_id=7 -c client_min_messages=error -c role=test\\ masked\\ role'" in pg_dump[0][-1]
     assert pg_dump[1]["env"]["PGSSLMODE"] == "prefer"
+    assert pg_dump[1]["env"]["LC_ALL"] == "C"  # otherwise its errors can be in another language
+    assert psql[1]["errors"] == pg_dump[1]["errors"] == "replace"  # the database can have another encoding
 
 
 @pytest.mark.django_db(transaction=True)
@@ -2313,6 +2317,40 @@ def test_anon_dump_refuses_when_its_own_connection_is_not_masked(tmp_path, monke
     log = MaskingLog.objects.get(operation="dump")
     assert not log.success
     assert error in log.error_message
+
+
+@pytest.mark.django_db(transaction=True)
+def test_anon_dump_hides_the_real_value_that_a_mask_fails_on(tmp_path):
+    """Also when the value has more than one line, and the words of the error about a lost connection"""
+    rule = create_people_table()
+    rule.function_expr = "anon.noise({col}::bigint, 0.2)"
+    rule.save()
+    with connection.cursor() as cursor:
+        cursor.execute(r"UPDATE people SET email = E'PQgetCopyData() failed\n' || email")
+
+    try:
+        with pytest.raises(CommandError) as excinfo:
+            call_command("anon_dump", str(tmp_path / "dump.sql"), stdout=StringIO())
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("DROP TABLE people")
+
+    for message in (str(excinfo.value), MaskingLog.objects.get(operation="dump").error_message):
+        assert "Error message from server: not shown, because it can quote a real value" in message
+        assert "ommand was: COPY public.people " in message
+        assert "alice" not in message
+
+
+def test_anon_dump_says_when_it_loses_the_connection(email_rule, monkeypatch):
+    """pg_dump prints this error with the same words as one that can quote a real value"""
+    error = "PQgetCopyData() failed.\npg_dump: detail: Error message from server: server closed the connection"
+    monkeypatch.setattr(
+        "django_postgres_anon.management.commands.anon_dump.Command._masked_connection", lambda *args: ([], {})
+    )
+    monkeypatch.setattr(subprocess, "run", lambda args, **kwargs: subprocess.CompletedProcess(args, 1, "", error))
+
+    with pytest.raises(CommandError, match="server closed the connection"):
+        call_command("anon_dump", "dump.sql", stdout=StringIO())
 
 
 @pytest.mark.django_db(transaction=True)

@@ -102,6 +102,8 @@ Unreleased
   * ``--exclude-tables`` named a table that has partitions, child tables or capital letters in its name, or had a
     name that matched no table, for example a misspelt one
   * ``--tables`` got a pattern that also matches PostgreSQL's own tables, such as ``p*``
+  * an earlier ``anon_dump`` had failed on a row, because ``MaskingLog`` kept the real value from the error and its rows
+    are in the later dumps
 
 * Those dumps also hold live logins when the project uses ``rest_framework.authtoken``, ``allauth.usersessions``,
   django-oauth-toolkit or the token blacklist of simplejwt, or has a ``django_session`` table outside the default
@@ -109,6 +111,9 @@ Unreleased
   Django REST framework never expire: ``Token.objects.all().delete()`` revokes them, and clients log in again
 * Those dumps hold the masking rules too. If a rule contains a salt, change it, run ``anon_apply``, and treat that
   column as not masked in the old dumps
+* Clear the errors of failed dumps in ``MaskingLog``. When a mask failed on a row, the error quotes the real value, and
+  masked staff who may view the log can read it:
+  ``MaskingLog.objects.filter(operation="dump", success=False).update(error_message="")``
 * A database restored from a new dump has no masking rules. If you need them there, load them with
   ``anon_load_yaml`` and use another salt. With the old one, people can guess the values behind the hashes there
 * ``anon_dump`` writes the rows of a partition to load through its parent table. A dump of a single partition
@@ -228,6 +233,10 @@ Unreleased
 * ``anon_dump`` leaves out large objects, which the extension cannot mask. The dump failed on them with
   ``permission denied for large object``, or held their real contents if the masked role can read them, as it
   always can from PostgreSQL 19 on
+* ``anon_dump`` no longer prints and logs the real value that a mask fails on. PostgreSQL quotes it in its error, for
+  example when ``anon.noise({col}::bigint, 0.2)`` reads the phone number ``555-0100``. The command names the table
+* ``anon_dump`` shows the error of ``pg_dump`` for a database that is not in UTF-8. It could stop with a
+  ``UnicodeDecodeError`` instead
 * ``MaskingLog`` records when a masked role gets its read access to every table, every run of ``anon_init``,
   which switches dynamic masking on, and a dump that stops because of the masked role or the rules. The entry of a
   failed ``anon_dump`` or ``anon_drop`` has the options of that run. ``MaskingLog`` no longer records

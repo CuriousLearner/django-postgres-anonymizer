@@ -1,7 +1,7 @@
 from django.contrib.auth import get_user_model
 from django.core.exceptions import FieldDoesNotExist
 from django.core.management.base import BaseCommand, CommandError
-from django.db import DatabaseError, DataError, InternalError, connection, transaction
+from django.db import DatabaseError, connection, transaction
 
 from django_postgres_anon.config import get_anon_setting
 from django_postgres_anon.context_managers import anonymized_data
@@ -175,19 +175,20 @@ class Command(BaseCommand):
         try:
             with anonymized_data():
                 for table in tables:
+                    rows = 0
                     try:
                         with transaction.atomic(), connection.cursor() as cursor:
-                            cursor.execute(f"SELECT * FROM {_table_ref(table)} LIMIT 1")  # noqa: S608  # nosec B608
+                            for rows in (0, 1):  # without a row, only a function's own query can quote a real value
+                                cursor.execute(f"SELECT * FROM {_table_ref(table)} LIMIT {rows}")  # noqa: S608  # nosec B608
                             # Releases the lock on the table. Kept while waiting for the next table, it can block
                             # the application or deadlock with a migration
                             transaction.set_rollback(True)
-                    except (DataError, InternalError) as e:
-                        # These messages can quote a real value, so only the name of the error is shown
-                        errors.append(
-                            f"Masked users cannot read {table}: {type(e.__cause__).__name__} in a rule's function, "
-                            "a row-level security policy or the view's query"
-                        )
                     except DatabaseError as e:
+                        if rows:
+                            e = (
+                                f"{type(e.__cause__).__name__} in a rule's function, a row-level security policy or "
+                                "the view's query. The log of the database server has the message"
+                            )
                         errors.append(f"Masked users cannot read {table}: {e}")
                 transaction.set_rollback(True)  # anonymized_data() may have created the role
         except (AnonymizationError, DatabaseError) as e:
