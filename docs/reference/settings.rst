@@ -175,7 +175,11 @@ Whether to allow custom functions outside the ``anon`` namespace.
 **Security Considerations:**
 
 - When ``False``: Only ``anon.*`` functions are allowed
-- When ``True``: Any PostgreSQL function can be used
+- When ``True``: Functions outside the ``anon`` schema can be used. The extension accepts some that come with
+  PostgreSQL, such as ``pg_catalog.md5()``. For your own functions, a superuser labels their schema as
+  trusted: ``SECURITY LABEL FOR anon ON SCHEMA masks IS 'TRUSTED'``
+- Keep your own functions out of the ``anon`` schema. They block ``DROP EXTENSION anon``, which upgrading the
+  extension needs
 - Production environments should keep this ``False``
 - Enable only for development or when you have custom anonymization functions
 

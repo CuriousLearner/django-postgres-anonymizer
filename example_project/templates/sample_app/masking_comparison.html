@@ -162,50 +162,6 @@
 </div>
 {% endif %}
 
-<!-- Real-time Preview Section -->
-<div class="row mt-4">
-    <div class="col-12">
-        <div class="card">
-            <div class="card-header">
-                <h5 class="mb-0">
-                    <i class="fas fa-eye me-2"></i>Real-time Anonymization Preview
-                </h5>
-            </div>
-            <div class="card-body">
-                <div class="row">
-                    <div class="col-md-6">
-                        <h6>Test Function:</h6>
-                        <div class="input-group mb-3">
-                            <input type="text" class="form-control" id="testFunction"
-                                   placeholder="e.g., anon.fake_email()" value="anon.fake_email()">
-                            <button class="btn btn-primary" type="button" onclick="previewFunction()">
-                                <i class="fas fa-play me-1"></i>Preview
-                            </button>
-                        </div>
-
-                        <h6>Test Data:</h6>
-                        <textarea class="form-control" id="testData" rows="6" placeholder="Enter test data (one value per line)">
-john.doe@example.com
-jane.smith@company.com
-admin@testsite.org
-user123@domain.com
-contact@business.net</textarea>
-                    </div>
-                    <div class="col-md-6">
-                        <h6>Preview Result:</h6>
-                        <div id="previewResult" class="border rounded p-3 bg-light" style="min-height: 200px;">
-                            <div class="text-muted text-center py-4">
-                                <i class="fas fa-play-circle fa-2x mb-2"></i><br>
-                                Click "Preview" to see anonymization results
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
 <!-- Navigation -->
 <div class="row mt-4">
     <div class="col-12 text-center">
@@ -220,68 +176,4 @@ contact@business.net</textarea>
         </a>
     </div>
 </div>
-{% endblock %}
-
-{% block extra_js %}
-<script>
-function previewFunction() {
-    const func = document.getElementById('testFunction').value;
-    const data = document.getElementById('testData').value;
-    const resultDiv = document.getElementById('previewResult');
-
-    if (!func.trim()) {
-        resultDiv.innerHTML = '<div class="alert alert-warning">Please enter a function to test</div>';
-        return;
-    }
-
-    resultDiv.innerHTML = '<div class="text-center py-3"><i class="fas fa-spinner fa-spin"></i> Processing...</div>';
-
-    // Simulate anonymization preview (in a real app, this would call the backend)
-    setTimeout(() => {
-        const lines = data.split('\n').filter(line => line.trim());
-        let result = '<div class="preview-results">';
-
-        lines.forEach((line, index) => {
-            let anonymized;
-
-            // Simple simulation based on function type
-            if (func.includes('fake_email')) {
-                anonymized = `fake.email.${index}@anonymized.com`;
-            } else if (func.includes('fake_name') || func.includes('fake_first_name')) {
-                anonymized = `FakeName${index}`;
-            } else if (func.includes('hash')) {
-                anonymized = `hash_${Math.random().toString(36).substr(2, 8)}`;
-            } else if (func.includes('partial')) {
-                anonymized = line.substring(0, 2) + '***' + line.substring(line.length - 2);
-            } else {
-                anonymized = `[${func}]_result_${index}`;
-            }
-
-            result += `
-                <div class="d-flex justify-content-between align-items-center py-2 border-bottom">
-                    <span class="text-muted">${line}</span>
-                    <i class="fas fa-arrow-right mx-2"></i>
-                    <span class="text-success font-monospace">${anonymized}</span>
-                </div>
-            `;
-        });
-
-        result += '</div>';
-        result += `<div class="mt-3 text-muted small">
-            <i class="fas fa-info-circle me-1"></i>
-            This is a simulation. Actual results depend on PostgreSQL Anonymizer extension.
-        </div>`;
-
-        resultDiv.innerHTML = result;
-    }, 1000);
-}
-
-// Auto-preview when function changes
-document.getElementById('testFunction').addEventListener('input', function() {
-    if (this.value.trim()) {
-        clearTimeout(this.timeout);
-        this.timeout = setTimeout(previewFunction, 500);
-    }
-});
-</script>
 {% endblock %}

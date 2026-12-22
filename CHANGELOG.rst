@@ -73,6 +73,12 @@ Unreleased
 **Fixed**
 
 * ``anon_load_yaml`` keeps the ``description`` of a YAML file that has no ``name``
+* The example project's README and the docs say to put your own masking functions in a schema of your own that
+  is labeled ``TRUSTED``. The README created one in the ``anon`` schema, which blocks ``DROP EXTENSION anon`` and
+  so upgrading the extension. Its production settings now turn ``ENABLED`` on
+* The example project's validator page no longer suggests ``anon.hash()``, which fails on number columns and
+  can be guessed for phone and social security numbers when no salt is set. The suggestion helper, the
+  ``api/apply-rule/``, ``api/status/`` and ``test-masking/`` pages and the invented preview are removed
 * ``anon_status`` counts and names the roles that are labeled ``MASKED`` on the database server. It counted
   ``MaskedRole`` records, so a role set up in SQL as the production guide describes showed as
   "Masked roles: 0"

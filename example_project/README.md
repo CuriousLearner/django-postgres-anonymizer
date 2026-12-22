@@ -11,7 +11,7 @@ This example project demonstrates how to integrate and use django-postgres-anony
 - **Interactive Demo**: Web interface to explore anonymization features
 - **Context Managers**: Temporary anonymized data access with `anonymized_data()`
 - **Decorators**: Function and class-based view decorators for automatic anonymization
-- **Function Validation**: Real-time validation and testing of anonymization functions
+- **Function Validation**: Checking the syntax of anonymization functions
 - **Data Comparison**: Side-by-side comparison of original vs anonymized data
 - **Environment Configuration**: Environment-based settings for different deployment scenarios
 
@@ -107,9 +107,10 @@ Log in as a superuser, visit `/sample/demo-data/` and submit the form.
 Visit `/sample/anonymization-demo/` to:
 
 - Create sample masking rules
-- Load pre-built presets
+- See the presets you loaded
 - View schema information
-- See before/after examples
+
+Compare real and masked data at `/sample/masking-comparison/`.
 
 ### 4. Apply Anonymization
 
@@ -151,7 +152,7 @@ The sample app includes models with various types of sensitive data:
 1. **Email Masking**: Replace with fake emails
 2. **SSN Anonymization**: Generate fake SSNs
 3. **Address Scrambling**: Use fake addresses
-4. **Text Replacement**: Replace notes with Lorem Ipsum
+4. **Text Replacement**: Replace notes with random words
 5. **Numeric Noise**: Add statistical noise to financial data
 6. **Partial Masking**: Show only first/last characters
 
@@ -167,7 +168,7 @@ python manage.py anon_init
 python manage.py anon_apply [--table TABLE] [--dry-run]
 
 # Check anonymization status
-python manage.py anon_status [--verbose]
+python manage.py anon_status [-v 2]
 
 # Create anonymized dump
 python manage.py anon_dump output.sql [--format FORMAT]
@@ -188,17 +189,16 @@ The Django admin provides:
 
 - Rule management with bulk actions
 - Preset creation and YAML export
-- Anonymization logs and monitoring
-- Schema introspection tools
+- The log of anonymization operations
 
 ## Security Considerations
 
 This example project demonstrates security best practices:
 
-1. **Function Validation**: Only allow safe anonymization functions
+1. **Function Validation**: Masking functions are checked for syntax mistakes
 2. **SQL Injection Prevention**: Rule fields are quoted in generated SQL and the extension validates each masking rule. Editing rules is a privileged action.
 3. **Role-Based Access**: Separate roles for anonymized data access
-4. **Audit Logging**: Track all anonymization operations
+4. **Audit Logging**: Commands and admin actions that change masks are recorded in `MaskingLog`
 
 ## Customization
 
@@ -211,15 +211,19 @@ This example project demonstrates security best practices:
 
 ### Custom Anonymization Functions
 
-While the extension provides many built-in functions, you can create custom ones:
+Put your own masking functions in a schema of your own, and tell the extension to trust it:
 
 ```sql
--- Example custom function
-CREATE OR REPLACE FUNCTION anon.fake_department_code()
+CREATE SCHEMA masks;
+SECURITY LABEL FOR anon ON SCHEMA masks IS 'TRUSTED';
+
+CREATE FUNCTION masks.department_code()
 RETURNS TEXT AS $$
 SELECT 'DEPT-' || lpad((random() * 999)::INT::TEXT, 3, '0');
 $$ LANGUAGE SQL;
 ```
+
+Set `"ALLOW_CUSTOM_FUNCTIONS": True` in `POSTGRES_ANON` to use `masks.department_code()` in a rule. Don't create functions in the `anon` schema: PostgreSQL then refuses `DROP EXTENSION anon`, which upgrading the extension needs.
 
 ### Environment-Specific Settings
 
@@ -228,6 +232,7 @@ Use different settings for development, staging, and production:
 ```python
 # settings_production.py
 POSTGRES_ANON = {
+    "ENABLED": True,  # Without this the middleware masks nobody
     "VALIDATE_FUNCTIONS": True,  # Always validate
     "ALLOW_CUSTOM_FUNCTIONS": False,  # Restrict to built-in functions
     "MASKED_GROUPS": ["qa_team", "external_auditors"],  # Multiple groups for production
@@ -253,21 +258,6 @@ POSTGRES_ANON = {
    ```
 
    Solution: Run as superuser or grant necessary permissions
-
-### Debugging
-
-Enable detailed logging:
-
-```python
-LOGGING = {
-    "loggers": {
-        "django_postgres_anon": {
-            "level": "DEBUG",
-            "handlers": ["console"],
-        },
-    },
-}
-```
 
 ## Next Steps
 
