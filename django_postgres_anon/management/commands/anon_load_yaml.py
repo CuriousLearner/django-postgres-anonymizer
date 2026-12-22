@@ -17,7 +17,6 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("file_path", type=str, help="Path to YAML file or preset name")
         parser.add_argument("--preset-name", type=str, help="Name for the created preset")
-        parser.add_argument("--preset-type", type=str, default="custom", help="Type of preset (default: custom)")
         parser.add_argument("--overwrite", action="store_true", help="Overwrite existing rules")
         parser.add_argument("--disable-existing", action="store_true", help="Disable existing rules for same tables")
         parser.add_argument("--dry-run", action="store_true", help="Show what would be loaded without actually loading")
@@ -111,7 +110,6 @@ class Command(BaseCommand):
             # Store preset metadata for later use
             options["_preset_metadata"] = {
                 "name": rules_data.get("name"),
-                "preset_type": rules_data.get("preset_type", "custom"),
                 "description": rules_data.get("description", ""),
             }
         elif isinstance(rules_data, list):
@@ -187,26 +185,14 @@ class Command(BaseCommand):
             self.stdout.write(f"🔄 Disabled {len(rules)} existing rules for {len(table_names)} tables")
 
     def _create_preset(self, options, file_path):
-        """Create or update preset"""
-        # Check if we have preset metadata from YAML
-        preset_metadata = options.get("_preset_metadata")
+        """Create the preset, or reuse the one with the same name"""
+        metadata = options.get("_preset_metadata") or {}
+        # --preset-name wins over the name in the file, and the file's own name is the last resort
+        name = options.get("preset_name") or metadata.get("name") or Path(file_path).stem
+        # The file's name only: the description is copied into dumps, and a path shows the server's layout
+        description = metadata.get("description") or f"Loaded from {Path(file_path).name}"
 
-        if preset_metadata and preset_metadata.get("name"):
-            # Use name from YAML metadata unless --preset-name was given
-            preset_name = options.get("preset_name") or preset_metadata["name"]
-            preset_type = preset_metadata.get("preset_type", "custom")
-            description = preset_metadata["description"] or f"Loaded from {Path(file_path).name}"
-        else:
-            # Fallback to command options or generate from file
-            preset_name = options.get("preset_name") or Path(file_path).stem
-            preset_type = options.get("preset_type", "custom")
-            # The name only: the description is copied into dumps, and the path shows the server's layout
-            description = f"Loaded from {Path(file_path).name}"
-
-        preset, created = MaskingPreset.objects.get_or_create(
-            name=preset_name,
-            defaults={"preset_type": preset_type, "description": description},
-        )
+        preset, created = MaskingPreset.objects.get_or_create(name=name, defaults={"description": description})
 
         action = "Created" if created else "Using existing"
         self.stdout.write(f"📋 {action} preset: {preset.name}")
@@ -279,7 +265,7 @@ class Command(BaseCommand):
         self.stdout.write("LOAD SUMMARY")
         self.stdout.write("=" * 50)
 
-        self.stdout.write(f"📋 Preset: {preset.name} ({preset.preset_type})")
+        self.stdout.write(f"📋 Preset: {preset.name}")
         self.stdout.write(f"📊 Rules loaded: {len(created_rules)}")
 
         enabled_count = sum(1 for rule in created_rules if rule.enabled)

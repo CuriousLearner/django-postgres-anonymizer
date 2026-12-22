@@ -47,7 +47,6 @@ Pre-configured sets of anonymization rules.
 
 * ``name`` - Preset identifier
 * ``description`` - Human-readable description
-* ``preset_type`` - Category (healthcare, finance, etc.)
 
 MaskedRole
 ~~~~~~~~~~
@@ -126,19 +125,15 @@ Initialize PostgreSQL anonymizer extension.
 
 .. code-block:: bash
 
-   python manage.py anon_init [--force]
-
-Options:
-
-* ``--force`` - Run the initialization again even if the extension is already initialized
+   python manage.py anon_init
 
 Performs initial setup:
 
 * Creates the ``anon`` extension in PostgreSQL
-* Initializes anonymization system
-* Sets up required database objects
+* Loads the data behind masks such as ``anon.fake_email()``
+* Turns on dynamic masking for the database
 
-Run this once after installation before using any other commands.
+Run this once after installation before using any other commands. Running it again does no harm.
 
 anon_apply
 ~~~~~~~~~~
@@ -267,13 +262,12 @@ Load anonymization rules from YAML presets.
 
 .. code-block:: bash
 
-   python manage.py anon_load_yaml <preset> [--preset-name=NAME] [--preset-type=TYPE] [--overwrite] [--disable-existing] [--dry-run]
+   python manage.py anon_load_yaml <preset> [--preset-name=NAME] [--overwrite] [--disable-existing] [--dry-run]
 
 Options:
 
 * ``preset`` - Preset name or path to YAML file
 * ``--preset-name`` - Name for the created preset
-* ``--preset-type`` - Type of preset (default: ``custom``)
 * ``--overwrite`` - Replace existing rules
 * ``--disable-existing`` - Disable existing rules for same tables
 * ``--dry-run`` - Preview what would be loaded

@@ -16,8 +16,10 @@ Unreleased
   superuser: the extension has no ``ALTER EXTENSION ... UPDATE`` path, and the masking rules and masked
   roles survive the drop. Masked requests, ``anonymized_data()`` blocks and ``anon_dump`` fail on an older
   extension
-* Run ``python manage.py migrate``: migration ``0004`` shortens preset descriptions that hold the path of the
-  file they were loaded from to the file's name, because ``anon_dump`` copies them
+* Run ``python manage.py migrate``. Migration ``0004`` shortens preset descriptions that hold the path of the
+  file they were loaded from to the file's name, because ``anon_dump`` copies them. Migration ``0005`` drops
+  ``MaskingPreset.preset_type``
+* Remove ``--force`` from ``anon_init`` and ``--preset-type`` from ``anon_load_yaml`` in your scripts
 * ``anon_validate --strict`` fails when a view can show a masked column unmasked. The warning says what to do
 * Run ``python manage.py check`` after upgrading. The new system checks stop ``migrate``, ``runserver`` and the
   ``anon_*`` commands for settings that passed before: an unknown key in ``POSTGRES_ANON`` such as a leftover
@@ -53,8 +55,15 @@ Unreleased
   fails the build. The test suite also runs masked queries as a database user that is not a superuser, and
   covers ``anon_validate --fix``
 
+**Removed**
+
+* ``MaskingPreset.preset_type`` and ``anon_load_yaml --preset-type``. Nothing used the type, and the shipped
+  presets all loaded as ``custom``. A ``preset_type`` key in a YAML file is ignored
+* ``anon_init --force``, which did nothing once the extension was initialized
+
 **Fixed**
 
+* ``anon_load_yaml`` keeps the ``description`` of a YAML file that has no ``name``
 * ``anon_status`` counts and names the roles that are labeled ``MASKED`` on the database server. It counted
   ``MaskedRole`` records, so a role set up in SQL as the production guide describes showed as
   "Masked roles: 0"

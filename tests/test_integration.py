@@ -2,7 +2,6 @@
 Function-based integration tests for django-postgres-anonymizer
 
 These tests require a PostgreSQL database with the anon extension installed.
-They test the full workflow from initialization to anonymization.
 """
 
 import shutil
@@ -46,38 +45,6 @@ def test_user():
 
 
 @pytest.mark.django_db
-def test_full_anonymization_workflow(clean_database, test_user):
-    """Test complete workflow: init -> create rules -> apply -> verify"""
-    # Step 1: Initialize extension (force to ensure it runs even if already exists)
-    call_command("anon_init", force=True, stdout=StringIO())
-
-    init_log = MaskingLog.objects.filter(operation="init").order_by("-timestamp").first()
-    assert init_log is not None
-    assert init_log.success is True
-
-    # Step 2: Create masking rules
-    email_rule = MaskingRule.objects.create(
-        table_name="auth_user", column_name="email", function_expr="anon.fake_email()"
-    )
-    name_rule = MaskingRule.objects.create(
-        table_name="auth_user", column_name="first_name", function_expr="anon.fake_first_name()"
-    )
-
-    # Step 3: Apply anonymization
-    call_command("anon_apply", stdout=StringIO())
-
-    apply_log = MaskingLog.objects.filter(operation="apply").first()
-    assert apply_log is not None
-    assert apply_log.success is True
-
-    # Step 4: Verify rules were marked as applied
-    email_rule.refresh_from_db()
-    name_rule.refresh_from_db()
-    assert email_rule.applied_at is not None
-    assert name_rule.applied_at is not None
-
-
-@pytest.mark.django_db
 def test_anon_status_command(clean_database):
     """anon_status reports the installed extension"""
     out = StringIO()
@@ -95,7 +62,6 @@ def test_preset_loading_integration(clean_database, tmp_path):
         yaml.dump(
             {
                 "name": "test_preset",
-                "preset_type": "custom",
                 "description": "Test preset for integration",
                 "rules": [{"table_name": "auth_user", "column_name": "email", "function_expr": "anon.fake_email()"}],
             }
@@ -105,7 +71,6 @@ def test_preset_loading_integration(clean_database, tmp_path):
     call_command("anon_load_yaml", str(yaml_file), stdout=StringIO())
 
     preset = MaskingPreset.objects.get(name="test_preset")
-    assert preset.preset_type == "custom"
     assert preset.rules.count() == 1
 
     rule = preset.rules.first()

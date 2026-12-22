@@ -91,18 +91,7 @@ class MaskedRole(models.Model):
 class MaskingPreset(models.Model):
     """Pre-defined rule sets for common scenarios"""
 
-    PRESET_CHOICES = [
-        ("django_auth", "Django Auth User"),
-        ("ecommerce", "E-commerce"),
-        ("finance", "Financial Data"),
-        ("healthcare", "Healthcare/Medical"),
-        ("education", "Education"),
-        ("social_media", "Social Media"),
-        ("custom", "Custom"),
-    ]
-
     name = models.CharField(max_length=100, unique=True)
-    preset_type = models.CharField(max_length=50, choices=PRESET_CHOICES, default="custom")
     description = models.TextField(blank=True)
     rules = models.ManyToManyField(MaskingRule, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

@@ -45,10 +45,13 @@ def masked_columns():
 # anon_init command tests
 @pytest.mark.django_db
 def test_anon_init_behavior():
-    """anon_init reports an existing install, and --force re-initializes and logs the version"""
+    """anon_init reports an existing install, and logs the version when it initializes the extension"""
     assert "already initialized" in call_command_with_output("anon_init")
+    assert not MaskingLog.objects.exists()
 
-    assert "initialized successfully" in call_command_with_output("anon_init", "--force")
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT anon.reset()")
+    assert "initialized successfully" in call_command_with_output("anon_init")
     log = MaskingLog.objects.get(operation="init")
     assert log.success
     assert "version" in log.details
@@ -202,7 +205,6 @@ def test_anon_load_yaml_full_format():
     """Test loading YAML in full format with presets"""
     yaml_data = {
         "name": "Test Preset",
-        "preset_type": "custom",
         "description": "Test preset for YAML loading",
         "rules": [
             {
@@ -230,6 +232,26 @@ def test_anon_load_yaml_full_format():
 
     finally:
         Path(yaml_file).unlink()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("in_file", "options", "name", "description"),
+    [
+        ({"name": "From the file"}, ["--preset-name", "From the option"], "From the option", "Loaded from rules.yaml"),
+        ({"name": "From the file"}, [], "From the file", "Loaded from rules.yaml"),
+        ({"description": "Our own rules"}, [], "rules", "Our own rules"),
+        ({"preset_type": "finance"}, [], "rules", "Loaded from rules.yaml"),  # a key of earlier releases
+    ],
+)
+def test_anon_load_yaml_names_and_describes_the_preset(tmp_path, in_file, options, name, description):
+    rule = {"table": "auth_user", "column": "email", "function": "anon.fake_email()"}
+    yaml_file = write_yaml(tmp_path / "rules.yaml", {**in_file, "rules": [rule]})
+
+    call_command("anon_load_yaml", yaml_file, *options, stdout=StringIO())
+
+    preset = MaskingPreset.objects.get()
+    assert (preset.name, preset.description) == (name, description)
 
 
 @pytest.mark.django_db
