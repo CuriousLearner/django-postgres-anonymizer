@@ -1614,25 +1614,26 @@ def test_masks_that_need_no_fake_data_pass_validation_before_initialization(emai
     assert "anon.init()" not in out.getvalue()
 
 
-def masked_column_count():
-    out = StringIO()
-    call_command("anon_status", stdout=out)
-    return int(re.search(r"Masked columns: (\d+)", out.getvalue()).group(1))
-
-
-def test_anon_status_counts_masked_columns_only(email_rule):
-    """The extension labels its own schemas and functions too; only masked columns count"""
+def test_labels_of_the_extension_do_not_count_as_masked_columns(email_rule):
+    """Releases 3.3 label columns of pg_stats, which hides the real values it samples. Removing those labels shows them"""
     with connection.cursor() as cursor:
-        cursor.execute("SELECT count(*) FROM pg_seclabel WHERE provider = 'anon'")
-        all_anon_labels = cursor.fetchone()[0]
-    before = masked_column_count()
-    assert before < all_anon_labels
+        # Written as a row, because release 3.4 refuses such a label in SECURITY LABEL
+        cursor.execute(
+            """
+            INSERT INTO pg_seclabel (objoid, classoid, objsubid, provider, label)
+            SELECT attrelid, 'pg_class'::regclass, attnum, 'anon', 'MASKED WITH VALUE NULL'
+            FROM pg_attribute WHERE attrelid = 'pg_stats'::regclass AND attname = 'most_common_vals'
+            AND NOT EXISTS (SELECT FROM pg_seclabel WHERE objoid = attrelid AND objsubid = attnum AND provider = 'anon')
+            """
+        )
+    status = StringIO()
+    call_command("anon_status", stdout=status)
 
-    apply_rules(
-        [MaskingRule.objects.create(table_name="people", column_name="card", function_expr="anon.random_string(4)")]
-    )
+    call_command("anon_drop", "--confirm", stdout=StringIO())
 
-    assert masked_column_count() == before + 1
+    assert "Masked columns: 1\n" in status.getvalue()
+    assert column_label("people", "email") is None
+    assert column_label("pg_stats", "most_common_vals") is not None
 
 
 def test_anon_status_counts_masked_roles_set_up_outside_django(db):

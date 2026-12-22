@@ -26,7 +26,7 @@ def call_command_with_output(command_name, *args, **kwargs):
 
 
 def masked_columns():
-    """(schema.table, column) pairs that currently have an anon column label"""
+    """(schema.table, column) pairs that have an anon label. Some releases of the extension label pg_catalog itself"""
     with connection.cursor() as cursor:
         cursor.execute(
             """
@@ -36,6 +36,7 @@ def masked_columns():
             JOIN pg_namespace n ON n.oid = c.relnamespace
             JOIN pg_attribute a ON a.attrelid = l.objoid AND a.attnum = l.objsubid
             WHERE l.provider = 'anon' AND l.classoid = 'pg_class'::regclass AND l.objsubid > 0
+              AND n.nspname <> 'pg_catalog'
             """
         )
         return cursor.fetchall()
