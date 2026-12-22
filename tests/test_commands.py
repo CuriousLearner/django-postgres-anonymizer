@@ -1,6 +1,5 @@
 """Behavior-focused tests for all management commands"""
 
-import subprocess
 import tempfile
 from io import StringIO
 from pathlib import Path
@@ -622,41 +621,10 @@ def test_anon_drop_single_table_needs_no_confirmation():
 
 # anon_dump command tests
 @pytest.mark.django_db
-def test_anon_dump_handles_errors_gracefully():
-    """An unwritable output path fails the dump with pg_dump's error"""
-    baker.make(
-        MaskingRule, enabled=True, table_name="auth_user", column_name="email", function_expr="anon.fake_email()"
-    )
-
-    with pytest.raises(CommandError, match="pg_dump failed"):
-        call_command("anon_dump", "/nonexistent/directory/dump.sql", stdout=StringIO())
-
-
-@pytest.mark.django_db
 def test_anon_dump_invalid_format(tmp_path):
     """Test anon_dump fails with unsupported format"""
     with pytest.raises(CommandError, match="only support 'plain' format"):
         call_command("anon_dump", str(tmp_path / "dump.sql"), "--format=custom")
-
-
-@pytest.mark.django_db
-def test_anon_dump_connects_with_django_settings(tmp_path):
-    """pg_dump connects as Django does: SSL OPTIONS apply, and an empty HOST is left to libpq (the Unix socket)"""
-    MaskingRule.objects.create(table_name="auth_user", column_name="email", function_expr="anon.fake_email()")
-    options = {"sslmode": "verify-full", "sslrootcert": "/path/root.crt"}
-
-    with (
-        patch.dict(connection.settings_dict, {"HOST": "", "OPTIONS": options}),
-        patch("django_postgres_anon.management.commands.anon_dump.subprocess.run") as run,
-    ):
-        run.return_value = subprocess.CompletedProcess([], 0, stdout="", stderr="")
-        call_command_with_output("anon_dump", str(tmp_path / "dump.sql"))
-
-    cmd, env = run.call_args.args[0], run.call_args.kwargs["env"]
-    assert [arg for arg in cmd if arg == "-h" or arg.startswith("--host")] == []
-    assert cmd[-1] == connection.settings_dict["NAME"]
-    assert env["PGSSLMODE"] == "verify-full"
-    assert env["PGSSLROOTCERT"] == "/path/root.crt"
 
 
 # Test using fixtures from conftest.py
@@ -679,7 +647,7 @@ def test_command_error_handling():
 @pytest.mark.django_db
 def test_anon_fix_permissions_command():
     """Test anon_fix_permissions management command"""
-    from unittest.mock import MagicMock, patch
+    from unittest.mock import MagicMock
 
     from django_postgres_anon.models import MaskedRole
 
@@ -788,16 +756,19 @@ def test_anon_dump_stops_and_logs_a_failure_when_a_rule_cannot_be_applied(tmp_pa
     assert "missing_table" in log.error_message
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_anon_dump_logs_pg_dump_failure(tmp_path):
     MaskingRule.objects.create(table_name="auth_user", column_name="email", function_expr="anon.fake_email()")
 
-    with pytest.raises(CommandError, match="pg_dump failed"):
-        call_command_with_output("anon_dump", str(tmp_path / "dump.sql"), "--tables", "no_such_table")
+    try:
+        with pytest.raises(CommandError, match="pg_dump failed: .*no matching tables"):
+            call_command("anon_dump", str(tmp_path / "dump.sql"), "--tables", "no_such_table", stdout=StringIO())
+    finally:
+        call_command("anon_drop", "--table", "auth_user", stdout=StringIO())
 
     log = MaskingLog.objects.get(operation="dump")
-    assert log.success is False
-    assert log.error_message
+    assert not log.success
+    assert "no matching tables" in log.error_message
 
 
 def write_yaml(path, rules):

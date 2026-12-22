@@ -6,6 +6,7 @@ enables transparent dynamic masking, so these tests check what users actually se
 
 import re
 import shutil
+import subprocess
 from io import StringIO
 
 import pytest
@@ -20,7 +21,7 @@ from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.models import Session
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import DatabaseError, connection, connections
+from django.db import DatabaseError, connection, connections, transaction
 from django.db.models.signals import post_save, pre_save
 from django.http import HttpResponse, StreamingHttpResponse
 from django.template import engines
@@ -1563,10 +1564,23 @@ def test_anon_drop_finds_labels_outside_the_public_schema(db):
     assert column_label("billing.customers", "ssn") is None
 
 
+def without_the_role(args):
+    """The arguments of psql or pg_dump, with a connection string that has no role in its startup options"""
+    return [*args[:-1], re.sub(r" -c role=\w+", "", args[-1])]
+
+
 @pytest.mark.django_db(transaction=True)
-def test_anon_dump_writes_masked_data(tmp_path):
+@pytest.mark.parametrize("change", [list, without_the_role], ids=["as is", "role lost after the check"])
+def test_anon_dump_writes_masked_data(tmp_path, monkeypatch, change):
+    """Also when pg_dump's connection starts with another role than the one checked, as a login trigger can set it"""
     if not shutil.which("pg_dump"):
         pytest.skip("pg_dump is not installed")
+    run = subprocess.run
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: run(change(args) if args[0] == "pg_dump" else args, **kw))
+    # The options in a libpq service file replace those in PGOPTIONS, and must not replace the masked role
+    (tmp_path / "services").write_text("[dump]\noptions=-c statement_timeout=60000\n")
+    monkeypatch.setenv("PGSERVICEFILE", str(tmp_path / "services"))
+    monkeypatch.setenv("PGSERVICE", "dump")
     create_people_table()
     output = tmp_path / "dump.sql"
 
@@ -1583,6 +1597,101 @@ def test_anon_dump_writes_masked_data(tmp_path):
     assert REAL_CARD in dump  # unmasked columns are dumped as-is
     email = dump.split("COPY public.people (id, email, dob, card) FROM stdin;\n")[1].split("\t")[1]
     assert is_fake_email(email)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_anon_dump_connects_as_django_does(tmp_path, monkeypatch):
+    """With its startup options and SSL settings, and as a role whose name needs escaping"""
+    if not shutil.which("pg_dump"):
+        pytest.skip("pg_dump is not installed")
+    run, calls = subprocess.run, []
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: calls.append((args, kw)) or run(args, **kw))
+    monkeypatch.setitem(connection.settings_dict, "OPTIONS", {"sslmode": "prefer", "options": "-c app.tenant_id=7"})
+    connection.close()  # to connect again with these options
+    create_people_table()
+
+    try:
+        call_command(
+            "anon_dump", str(tmp_path / "dump.sql"), "--tables=people", "--masked-role=test masked role", verbosity=0
+        )
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("DROP TABLE people")
+        connection.close()
+
+    assert REAL_EMAIL not in (tmp_path / "dump.sql").read_text()
+    psql, pg_dump = [call for call in calls if call[0][-1].startswith("host=")]
+    assert psql[0][-1] == pg_dump[0][-1]
+    assert r"options='-c app.tenant_id=7 -c role=test\\ masked\\ role'" in pg_dump[0][-1]
+    assert pg_dump[1]["env"]["PGSSLMODE"] == "prefer"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        # PgBouncer refuses the connection. A server does that for a role that does not exist
+        (lambda args: [*args[:-1], args[-1].replace(ROLE, "no_such_role")], 'role "no_such_role" does not exist'),
+        # PgBouncer with ignore_startup_parameters = options
+        (without_the_role, "read real data. If HOST and PORT are those of a connection pooler"),
+        (
+            # The same, on a pooled connection that still has the role from another client
+            lambda args: [*args[:-3], "--command", f"SET ROLE {ROLE}", *without_the_role(args)[-3:]],
+            "read real data. If HOST and PORT are those of a connection pooler",
+        ),
+        (
+            # Dynamic masking is on in Django's connection only, for example through a connection_created receiver
+            lambda args: [
+                *args[:-1],
+                args[-1].replace(" -c role=", " -c anon.transparent_dynamic_masking=off -c role="),
+            ],
+            "dynamic masking is off in new connections. Run `python manage.py anon_init`",
+        ),
+    ],
+    ids=["refused", "options ignored", "leftover role", "masking off"],
+)
+def test_anon_dump_refuses_when_its_own_connection_is_not_masked(tmp_path, monkeypatch, change, error):
+    """pg_dump opens a new connection. Behind a pooler, its queries can run as the real user"""
+    if not shutil.which("psql"):
+        pytest.skip("psql is not installed")
+    run = subprocess.run
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: run(change(args) if args[0] == "psql" else args, **kw))
+    create_people_table()
+    output = tmp_path / "dump.sql"
+
+    try:
+        with pytest.raises(CommandError, match=re.escape(error)):
+            call_command("anon_dump", str(output), stdout=StringIO())
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("DROP TABLE people")
+
+    assert not output.exists()
+    log = MaskingLog.objects.get(operation="dump")
+    assert not log.success
+    assert error in log.error_message
+
+
+@pytest.mark.django_db(transaction=True)
+def test_anon_dump_refuses_while_the_masks_are_not_committed(tmp_path):
+    if not shutil.which("psql"):
+        pytest.skip("psql is not installed")
+    assert create_masked_role(ROLE)
+
+    with pytest.raises(CommandError, match="Run anon_dump outside of a transaction"), transaction.atomic():
+        create_people_table()
+        call_command("anon_dump", str(tmp_path / "dump.sql"), stdout=StringIO())
+        transaction.set_rollback(True)  # the command did not stop: leave no table behind for the next run
+
+    assert not (tmp_path / "dump.sql").exists()
+
+
+def test_anon_dump_refuses_while_dynamic_masking_is_off(email_rule, tmp_path):
+    with connection.cursor() as cursor:
+        cursor.execute("SET LOCAL anon.transparent_dynamic_masking TO off")
+
+    with pytest.raises(CommandError, match="Dynamic masking is not active"):
+        call_command("anon_dump", str(tmp_path / "dump.sql"), stdout=StringIO())
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1655,18 +1764,26 @@ def test_anon_dump_leaves_out_sessions_password_hashes_and_logs(tmp_path):
     client.force_login(user)
     LogEntry.objects.create(user=user, object_repr=REAL_EMAIL, action_flag=ADDITION)
     MaskingLog.objects.create(operation="apply", user="staff_member_in_the_log")
+    with connection.cursor() as cursor:
+        # A schema that is not on the search_path, as django-tenants has one for each tenant
+        cursor.execute("CREATE SCHEMA tenant CREATE TABLE django_session (session_key text)")
+        cursor.execute("INSERT INTO tenant.django_session VALUES ('session_key_of_a_tenant')")
     output = tmp_path / "dump.sql"
 
     try:
         call_command("anon_dump", str(output), verbosity=0)
     finally:
         call_command("anon_drop", "--table", "auth_user", stdout=StringIO())
+        with connection.cursor() as cursor:
+            cursor.execute("DROP SCHEMA tenant CASCADE")
 
     dump = output.read_text()
     assert "COPY public.auth_user" in dump
     assert "CREATE TABLE public.django_session" in dump
     assert user.password not in dump
     assert client.session.session_key not in dump
+    assert "CREATE TABLE tenant.django_session" in dump
+    assert "session_key_of_a_tenant" not in dump
     assert REAL_EMAIL not in dump
     assert "CREATE TABLE public.django_postgres_anon_maskinglog" in dump
     assert "staff_member_in_the_log" not in dump
