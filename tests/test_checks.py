@@ -38,16 +38,18 @@ def test_accepts_the_test_settings():
         ({"MASKED_GROUPS": None}, "django_postgres_anon.E003"),  # the default groups are masked instead
         ({"ALLOW_CUSTOM_FUNCTIONS": "false"}, "django_postgres_anon.E003"),  # a non-empty str is true
         ({"DEFAULT_MASKED_ROLE": None}, "django_postgres_anon.E003"),
+        ({"ENABLED": True, "MASKED_GROUPS": []}, "django_postgres_anon.E006"),
     ],
 )
-def test_reports_settings_that_are_misspelt_or_have_the_wrong_type(settings, config, error_id):
+def test_reports_settings_that_leave_masking_off(settings, config, error_id):
     settings.POSTGRES_ANON = config
 
-    assert check_ids() == [error_id]
+    assert [(message.id, message.is_serious()) for message in run_checks()] == [(error_id, True)]
 
 
-def test_accepts_groups_as_a_tuple(settings):
-    settings.POSTGRES_ANON = {"ENABLED": True, "MASKED_GROUPS": ("analysts",)}
+@pytest.mark.parametrize("config", [{"ENABLED": True, "MASKED_GROUPS": ("analysts",)}, {"MASKED_GROUPS": []}])
+def test_accepts_groups_as_a_tuple_and_none_while_masking_is_off(settings, config):
+    settings.POSTGRES_ANON = config
 
     assert check_ids() == []
 
@@ -81,13 +83,13 @@ def test_accepts_a_subclass_of_the_middleware(settings):
 
 def test_reports_environment_variables_that_are_misspelt_or_invalid(monkeypatch):
     monkeypatch.setenv("POSTGRES_ANON_ENABLE", "true")  # the D is missing, so ENABLED is not set
-    monkeypatch.setenv("POSTGRES_ANON_VALIDATE_FUNCTIONS", "maybe")
+    monkeypatch.setenv("POSTGRES_ANON_MASKED_GROUPS", "")  # requests fail, so E006 for an empty list would be wrong
 
     messages = {message.id: message for message in run_checks()}
 
     assert sorted(messages) == ["django_postgres_anon.E005", "django_postgres_anon.W001"]
     assert "POSTGRES_ANON_ENABLE " in messages["django_postgres_anon.W001"].msg
-    assert "POSTGRES_ANON_VALIDATE_FUNCTIONS" in messages["django_postgres_anon.E005"].msg
+    assert "POSTGRES_ANON_MASKED_GROUPS" in messages["django_postgres_anon.E005"].msg
 
 
 def test_manage_py_check_stops_on_the_errors(settings):

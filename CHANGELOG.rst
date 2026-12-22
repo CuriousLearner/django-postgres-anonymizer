@@ -31,7 +31,9 @@ Unreleased
 * ``MaskingLog`` entries no longer have a ``dry_run`` key in their details, so a query that filters or excludes
   by ``details__dry_run`` misses every new entry. To leave out the dry runs that earlier releases recorded,
   use ``exclude(details__contains={"dry_run": True})``
-* ``anon_validate --strict`` fails when a view can show a masked column unmasked. The warning says what to do
+* ``anon_validate --strict`` fails when a view can show a masked column unmasked, when an enabled rule is not
+  applied, and when a name in ``MASKED_GROUPS`` belongs to no group. The warnings say what to do. In a deployment,
+  run it after ``anon_apply``
 * ``anon_drop`` exits with an error when it cannot remove a mask, so a script that went on after such a run stops
 * ``anon_validate`` switches to the ``DEFAULT_MASKED_ROLE`` to read each table that has an enabled rule, and
   fails when it cannot. Run it as the database user your application connects with, so that it finds what your
@@ -42,11 +44,11 @@ Unreleased
   in ``manage.py shell``, then ``python manage.py anon_apply``. Do not load the preset again with
   ``--overwrite`` for this: it also disables the rules that are off in the preset, such as the one for
   ``auth_user.username``, and that unmasks their columns
-* Run ``python manage.py check`` after upgrading. The new system checks stop ``migrate``, ``runserver`` and the
-  ``anon_*`` commands for settings that passed before: an unknown key in ``POSTGRES_ANON`` such as a leftover
-  ``ANONYMIZED_DATA_ROLE``, a value of the wrong type such as ``None`` or ``1``, and ``ENABLED`` without
-  ``AnonRoleMiddleware``. A project that masks with ``anonymized_data()``, ``@use_anonymized_data``,
-  ``AnonymizedDataMixin`` or ``anon_dump`` alone turns ``ENABLED`` off
+* Run ``python manage.py check`` after upgrading. The new system checks stop ``migrate``, ``runserver``, ``test``
+  and the ``anon_*`` commands for settings that passed before: an unknown key in ``POSTGRES_ANON`` such as a leftover
+  ``ANONYMIZED_DATA_ROLE``, a value of the wrong type such as ``None`` or ``1``, and ``ENABLED`` with an empty
+  ``MASKED_GROUPS`` or without ``AnonRoleMiddleware``. A project that masks with ``anonymized_data()``,
+  ``@use_anonymized_data``, ``AnonymizedDataMixin`` or ``anon_dump`` alone turns ``ENABLED`` off
 * Run ``python manage.py anon_apply`` after upgrading. Rules applied by an earlier release labeled only their
   own table, so partitions and child tables stay unmasked until the rules are applied again
 * ``anon_dump`` needs ``psql`` as well as ``pg_dump``. Run it with the ``HOST`` and ``PORT`` of the database
@@ -79,10 +81,13 @@ Unreleased
   authenticates inside the view, after ``AnonRoleMiddleware`` has chosen the database role, so those users got
   real data. The middleware now refuses such a response when the view did not mask its data
 * System checks for the ``POSTGRES_ANON`` settings. ``manage.py check`` reports a misspelt key, a value of the
-  wrong type (such as a string for ``MASKED_GROUPS``), ``ENABLED`` without ``AnonRoleMiddleware`` in
-  ``MIDDLEWARE`` and an invalid value in a ``POSTGRES_ANON_*`` environment variable, and warns about a
-  ``POSTGRES_ANON_*`` variable that is not a setting. These passed without an error, and several left masking
-  off
+  wrong type (such as a string for ``MASKED_GROUPS``), ``ENABLED`` with an empty ``MASKED_GROUPS`` or without
+  ``AnonRoleMiddleware`` in ``MIDDLEWARE``, and an invalid value in a ``POSTGRES_ANON_*`` environment variable,
+  and warns about a ``POSTGRES_ANON_*`` variable that is not a setting. These passed without an error, and
+  several left masking off
+* ``anon_validate`` warns about enabled rules that are not applied, for example after ``anon_drop --table`` or when
+  a rule is enabled again, and about names in ``MASKED_GROUPS`` that belong to no group. It passed in both cases,
+  while users saw real data
 * ``anon_validate`` warns about views and materialized views that can show a masked column unmasked. The
   extension does not mask a table through a view, so masked users read real values there until the view's own
   columns have rules. Rules on materialized views now pass validation

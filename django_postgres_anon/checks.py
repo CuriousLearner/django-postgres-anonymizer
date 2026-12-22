@@ -51,16 +51,22 @@ def check_settings(app_configs, **kwargs):
         if name.startswith(ENV_PREFIX) and name.removeprefix(ENV_PREFIX) not in DEFAULTS
     )
 
-    enabled = False
+    values = {}
     for key in DEFAULTS:
         try:
-            value = get_anon_setting(key)
+            values[key] = get_anon_setting(key)
         except ImproperlyConfigured as e:  # an environment variable with a value that can't be parsed
             errors.append(checks.Error(str(e), id="django_postgres_anon.E005"))
-        else:
-            enabled = enabled or (key == "ENABLED" and bool(value))
 
-    if enabled and not any(_is_anon_middleware(path) for path in settings.MIDDLEWARE):
+    if values.get("ENABLED") and not values.get("MASKED_GROUPS", True):
+        errors.append(
+            checks.Error(
+                "ENABLED is on but MASKED_GROUPS is empty, so nobody is masked.",
+                hint="Name the groups whose users must see masked data, or turn ENABLED off.",
+                id="django_postgres_anon.E006",
+            )
+        )
+    if values.get("ENABLED") and not any(_is_anon_middleware(path) for path in settings.MIDDLEWARE):
         errors.append(
             checks.Error(
                 "ENABLED is on but AnonRoleMiddleware is not in MIDDLEWARE, so users in MASKED_GROUPS see real data.",
