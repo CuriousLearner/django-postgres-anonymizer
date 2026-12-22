@@ -11,10 +11,23 @@ Unreleased
 
 **Upgrade notes**
 
+* Run ``python manage.py check`` after upgrading. The new system checks stop ``migrate``, ``runserver`` and the
+  ``anon_*`` commands for settings that passed before: an unknown key in ``POSTGRES_ANON`` such as a leftover
+  ``ANONYMIZED_DATA_ROLE``, a value of the wrong type such as ``None`` or ``1``, and ``ENABLED`` without
+  ``AnonRoleMiddleware``. A project that masks with ``anonymized_data()``, ``@use_anonymized_data``,
+  ``AnonymizedDataMixin`` or ``anon_dump`` alone turns ``ENABLED`` off
 * Run ``python manage.py anon_apply`` after upgrading. Rules applied by an earlier release labeled only their
   own table, so partitions and child tables stay unmasked until the rules are applied again
 * ``anon_dump`` writes the rows of a partition to load through its parent table. A dump of a single partition
   therefore restores only into a database that has the parent table
+
+**Added**
+
+* System checks for the ``POSTGRES_ANON`` settings. ``manage.py check`` reports a misspelt key, a value of the
+  wrong type (such as a string for ``MASKED_GROUPS``), ``ENABLED`` without ``AnonRoleMiddleware`` in
+  ``MIDDLEWARE`` and an invalid value in a ``POSTGRES_ANON_*`` environment variable, and warns about a
+  ``POSTGRES_ANON_*`` variable that is not a setting. These passed without an error, and several left masking
+  off
 
 **Fixed**
 

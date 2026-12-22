@@ -301,9 +301,22 @@ The configuration system automatically parses environment variables:
 Configuration Validation
 ------------------------
 
-An invalid ``POSTGRES_ANON_*`` environment value raises ``ImproperlyConfigured`` when the
-setting is first read, not at startup. Values set directly in ``POSTGRES_ANON`` are used as
-given.
+``python manage.py check`` reports these problems, and ``migrate``, ``runserver`` and the ``anon_*``
+commands refuse to run until they are fixed:
+
+- A key in ``POSTGRES_ANON`` that is not a setting, such as a misspelt name
+- A value of the wrong type, such as a string for ``MASKED_GROUPS`` or ``None`` for any setting
+- ``ENABLED`` without ``AnonRoleMiddleware`` in ``MIDDLEWARE``. Only the middleware reads ``ENABLED``, so
+  turn it off if the project masks with ``anonymized_data()``, ``@use_anonymized_data``,
+  ``AnonymizedDataMixin`` or ``anon_dump`` alone. If a function or another class wraps the middleware, add
+  ``django_postgres_anon.E004`` to ``SILENCED_SYSTEM_CHECKS``
+- An invalid value in a ``POSTGRES_ANON_*`` environment variable
+
+A ``POSTGRES_ANON_*`` environment variable that is not a setting, such as a misspelt name, is reported as a
+warning.
+
+The checks run with ``manage.py`` commands, not when a WSGI or ASGI server loads the application. An
+invalid environment value also raises ``ImproperlyConfigured`` when the setting is first read.
 
 Common Configuration Issues
 ---------------------------
