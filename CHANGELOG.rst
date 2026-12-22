@@ -268,8 +268,8 @@ Unreleased
 * ``anon_dump`` shows the error of ``pg_dump`` for a database that is not in UTF-8. It could stop with a
   ``UnicodeDecodeError`` instead
 * ``MaskingLog`` records when a masked role gets its read access to every table, every run of ``anon_init``,
-  which switches dynamic masking on, and a dump that stops because of the masked role or the rules. The entry of a
-  failed ``anon_dump`` or ``anon_drop`` has the options of that run. ``MaskingLog`` no longer records
+  which switches dynamic masking on, and a dump that stops because of the extension, the masked role or the rules. The
+  entry of a failed ``anon_dump`` or ``anon_drop`` has the options of that run. ``MaskingLog`` no longer records
   ``anon_drop --dry-run``, which looked like a real removal, or a failed ``anon_load_yaml --dry-run``
 * ``anon_validate`` reads one row of each table that has an enabled rule as the masked role, and fails when it
   cannot. It used to pass while dynamic masking was off, and for a rule whose function does not exist or does
@@ -379,7 +379,8 @@ Unreleased
   it has, and masks such as ``anon.seeded_email()`` fail, while every command reported success and the dump
   could not be restored into ``NOT NULL`` columns
 * A rule whose column is no longer masked is not reported as applied. ``anon_validate`` fails for it, the
-  admin shows it as not masked, and ``anon_drop`` clears the applied status of the rules it unmasks. After
+  admin shows it as not masked, and ``anon_drop`` clears the applied status of the rules it unmasks. That includes the
+  rule of a parent table, which covers a partition again when ``--remove-data`` deletes the partition's own rule. After
   ``anon_drop --table``, or a migration that recreated the column, the admin showed the rule as applied
   and ``anon_validate`` passed while masked users read real values. A partition or child table without the
   rule's label, such as one created after the rule was applied, counts as not masked

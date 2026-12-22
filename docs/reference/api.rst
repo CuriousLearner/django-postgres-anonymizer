@@ -336,7 +336,7 @@ With these options ``psql`` stops at the first error and restores nothing. Witho
 anon_drop
 ~~~~~~~~~
 
-Remove anonymization from database.
+Remove the masks from the database, and optionally the rules and the extension.
 
 .. code-block:: bash
 

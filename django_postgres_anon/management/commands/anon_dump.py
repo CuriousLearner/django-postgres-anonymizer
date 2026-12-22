@@ -12,7 +12,6 @@ from django_postgres_anon.models import MaskingRule
 from django_postgres_anon.utils import (
     apply_rules,
     create_operation_log,
-    installed_anon_version,
     uninitialized_mask_messages,
     unmasked_schema_messages,
 )
@@ -89,13 +88,6 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        # Validate that PostgreSQL Anonymizer extension is available
-        if installed_anon_version() is None:
-            raise CommandError(
-                "PostgreSQL Anonymizer extension is not available. "
-                "Install the extension and run 'python manage.py anon_init' first."
-            )
-
         # Validate format - anonymized dumps only work with plain format
         if options["format"] and options["format"] != "plain":
             raise CommandError(

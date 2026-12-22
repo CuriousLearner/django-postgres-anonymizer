@@ -82,10 +82,12 @@ def test_the_commands_work_together(tmp_path):
 def test_commands_report_a_missing_extension(tmp_path):
     with connection.cursor() as cursor:
         cursor.execute("DROP EXTENSION anon")
+        cursor.execute("SET LOCAL anon.transparent_dynamic_masking = off")  # as before the first anon_init
 
     for command in (["anon_apply"], ["anon_dump", str(tmp_path / "dump.sql")]):
         with pytest.raises(CommandError, match="anon_init"):
             call_command(*command, stdout=StringIO())
+    assert "extension is not installed" in MaskingLog.objects.get(operation="dump").error_message
     out = StringIO()
     with pytest.raises(CommandError, match="^Validation failed with errors$"):
         call_command("anon_validate", stdout=out)

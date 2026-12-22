@@ -5,6 +5,7 @@ from django_postgres_anon.models import MaskedRole, MaskingPreset, MaskingRule
 from django_postgres_anon.utils import (
     _table_ref,
     check_table_exists,
+    column_labels,
     create_operation_log,
     generate_remove_anonymization_sql,
     label_targets,
@@ -13,7 +14,7 @@ from django_postgres_anon.utils import (
 
 
 class Command(BaseCommand):
-    help = "Remove anonymization from database (remove masking labels, rules, and optionally extension)"
+    help = "Remove the masks from the database, and optionally the rules and the extension"
 
     def add_arguments(self, parser):
         parser.add_argument("--table", type=str, help="Remove anonymization only for specific table")
@@ -65,16 +66,18 @@ class Command(BaseCommand):
                 applied = MaskingRule.objects.exclude(applied_at=None)
                 if column:
                     applied = applied.filter(column_name=column)
-                masked = [rule for rule in applied if rule.is_masked()]
+                before = [(rule, column_labels(rule.table_name, rule.column_name)) for rule in applied]
                 # A NOT MASKED label stays, because no rule could put it back. Without the extension it would make
                 # pg_restore fail
                 labels, errors = self._remove_labels(table, column, dry_run, not options["remove_extension"])
-                # applied_at would otherwise keep reporting the rules this run unmasked as applied
-                unmasked = [rule.pk for rule in masked if not rule.is_masked()]
-                MaskingRule.objects.filter(pk__in=unmasked).update(applied_at=None)
 
                 if options["remove_data"]:
                     rules, presets, roles = self._remove_data(table, column, dry_run)
+
+                # applied_at would otherwise keep reporting the rules this run unmasked as applied. After the removal of
+                # rules, because the rule of a parent table covers a child table again that had a rule of its own
+                unmasked = [rule.pk for rule, old in before if column_labels(rule.table_name, rule.column_name) != old]
+                MaskingRule.objects.filter(pk__in=unmasked).update(applied_at=None)
 
                 if options["remove_extension"]:
                     self._remove_extension(dry_run)
