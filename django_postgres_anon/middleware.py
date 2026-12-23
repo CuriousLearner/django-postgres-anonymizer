@@ -1,13 +1,17 @@
 from collections.abc import Callable
 
 from django.contrib.auth import SESSION_KEY
+from django.contrib.auth.signals import user_logged_in
 from django.core.exceptions import ImproperlyConfigured
+from django.dispatch import receiver
 from django.http import HttpRequest, HttpResponse
 
 from django_postgres_anon.config import get_anon_setting
 from django_postgres_anon.decorators import use_anonymized_data
 from django_postgres_anon.exceptions import AnonymizationError
 from django_postgres_anon.utils import should_mask
+
+LOGGED_IN = "django_postgres_anon.logged_in"
 
 
 class AnonRoleMiddleware:
@@ -90,7 +94,15 @@ class AnonRoleMiddleware:
         user_id = getattr(request.user, "pk", None)  # REST framework can set request.user to None
         if user_id in (None, request.checked_user_id):
             return False
-        # A view can log a user in, because the next request is masked. Without a view, a middleware has done it
-        by_view = hasattr(request, "unmasked_user_id")
-        logged_in = by_view and getattr(request, "session", {}).get(SESSION_KEY) == str(user_id)
+        # A view can log a user in, because the next request is masked. The session alone does not tell: a browser can
+        # send an old one of the same user along with the token
+        logged_in = LOGGED_IN in request.META and getattr(request, "session", {}).get(SESSION_KEY) == str(user_id)
         return not logged_in and should_mask(request)
+
+
+@receiver(user_logged_in)
+def _remember_login(request=None, **kwargs) -> None:
+    # Only once process_view() has run, because a middleware can log users in too. In META, which the request object of
+    # REST framework shares with Django's
+    if hasattr(request, "unmasked_user_id"):
+        request.META.update({LOGGED_IN: True})

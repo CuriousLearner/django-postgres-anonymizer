@@ -156,8 +156,9 @@ Unreleased
 
 * ``MaskedGroupsMixin`` masks a Django REST framework view for users in ``MASKED_GROUPS``. The framework authenticates
   inside the view, after ``AnonRoleMiddleware`` has chosen the database role, so those users got real data. The
-  middleware now refuses such a response when the view did not mask its data. An ``anonymized_data()`` block in the
-  view, or a function with ``@use_anonymized_data`` that returns data to it, does not count
+  middleware now refuses such a response when the view did not mask its data, whatever session the browser sends with
+  the token. An ``anonymized_data()`` block in the view, or a function with ``@use_anonymized_data`` that returns data
+  to it, does not count
 * System checks for the ``POSTGRES_ANON`` settings. ``manage.py check`` reports a misspelt key, a value of the wrong
   type (such as a string for ``MASKED_GROUPS``), ``ENABLED`` with an empty ``MASKED_GROUPS`` or without
   ``AnonRoleMiddleware`` in ``MIDDLEWARE``, and an invalid value in a ``POSTGRES_ANON_*`` environment variable, and
