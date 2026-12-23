@@ -107,6 +107,12 @@ class UnmaskedSessionView(PeopleView):
     post = SessionView.post
 
 
+class ClearSessionView(PeopleView):
+    def get(self, request):
+        request.session.flush()
+        return super().get(request)
+
+
 class HandlerSignsInView(MaskedGroupsMixin, PeopleView):
     """The mixin has checked the caller, but not the user that the handler signs in"""
 
@@ -208,6 +214,7 @@ urlpatterns = [
     path("helper-raises/", view_that_calls(refuse)),
     path("passes-data-on/", view_that_passes_data_on),
     path("handler-signs-in/", HandlerSignsInView.as_view()),
+    path("clear-session/", ClearSessionView.as_view()),
     path("decorated-stream/", use_anonymized_data(StreamView.as_view())),
     path("refusal/", refuse),
     path("decorated-refusal/", use_anonymized_data(refuse)),
@@ -326,13 +333,22 @@ def test_a_session_that_does_not_log_the_token_user_in_is_no_login(api, username
     client = Client()
     client.force_login(User.objects.get(username=username), backend=backend)
 
-    with pytest.raises(AnonymizationError, match="MaskedGroupsMixin"):
-        client.get("/unmasked/", headers={"X-User": "analyst"})
+    for url in ("/unmasked/", "/clear-session/"):
+        with pytest.raises(AnonymizationError, match="MaskedGroupsMixin"):
+            client.get(url, headers={"X-User": "analyst"})
 
-    assert client.get("/sign-in/", headers={"X-User": "analyst"}).status_code == 200
+
+def test_a_view_can_log_a_user_in_who_has_an_old_session(api):
+    client = Client()
+    # Django does not accept this session, because the backend is not in AUTHENTICATION_BACKENDS
+    client.force_login(User.objects.get(username="analyst"), "django.contrib.auth.backends.AllowAllUsersModelBackend")
+
+    assert client.get("/sign-in/", headers={"X-User": "analyst"}).content == b"Welcome"
 
 
-def user_without_session(get_response):
+def ignore_the_session(get_response):
+    """A middleware that sets the user itself, as one for a JWT does"""
+
     def middleware(request):
         request.user = AnonymousUser()
         return get_response(request)
@@ -340,12 +356,17 @@ def user_without_session(get_response):
     return middleware
 
 
-def test_a_project_without_sessions_can_use_the_middleware(api, settings):
-    settings.MIDDLEWARE = [f"{__name__}.user_without_session", "django_postgres_anon.middleware.AnonRoleMiddleware"]
+@pytest.mark.parametrize("has_sessions", [True, False])
+def test_a_session_that_a_middleware_ignores_is_no_login(api, settings, has_sessions):
+    *others, anon = settings.MIDDLEWARE
+    settings.MIDDLEWARE = [*(others if has_sessions else []), f"{__name__}.ignore_the_session", anon]
+    client = Client()
+    client.force_login(User.objects.get(username="analyst"))
 
-    assert api("/unmasked/", "developer").status_code == 200
     with pytest.raises(AnonymizationError, match="MaskedGroupsMixin"):
-        api("/unmasked/")
+        client.get("/unmasked/", headers={"X-User": "analyst"})
+
+    assert client.get("/unmasked/", headers={"X-User": "developer"}).json()["email"] == REAL_EMAIL
 
 
 @pytest.mark.parametrize(

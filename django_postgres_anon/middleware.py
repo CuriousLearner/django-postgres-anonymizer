@@ -1,6 +1,6 @@
 from collections.abc import Callable
 
-from django.contrib.auth import get_user
+from django.contrib.auth import BACKEND_SESSION_KEY, SESSION_KEY
 from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpRequest, HttpResponse
 
@@ -67,6 +67,7 @@ class AnonRoleMiddleware:
         if hasattr(request, "checked_user_id"):
             user_id = getattr(request.user, "pk", None)
             request.unmasked_user_id = user_id if user_id != request.checked_user_id and should_mask(request) else None
+            request.login_before_view = _session_login(request)
 
     def process_exception(self, request: HttpRequest, exception: Exception) -> None:
         # Django calls this when an error leaves the view, and then builds the error page
@@ -91,7 +92,13 @@ class AnonRoleMiddleware:
         if user_id in (None, request.checked_user_id):
             return False
         # A view can log a user in, because the next request is masked. Without a view, a middleware has done it.
-        # The session key alone can come from an old session of the token's user that Django no longer accepts
-        by_view = hasattr(request, "unmasked_user_id")
-        logged_in = by_view and hasattr(request, "session") and get_user(request).pk == user_id
+        # The view must have changed the session: a browser can send an old one of the same user along with the token
+        login = _session_login(request)
+        logged_in = login[0] == str(user_id) and login != getattr(request, "login_before_view", login)
         return not logged_in and should_mask(request)
+
+
+def _session_login(request: HttpRequest) -> tuple[str | None, str | None]:
+    """The user that the session names, and the backend that logged them in"""
+    session = getattr(request, "session", {})
+    return session.get(SESSION_KEY), session.get(BACKEND_SESSION_KEY)
