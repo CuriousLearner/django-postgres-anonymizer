@@ -94,14 +94,15 @@ class AnonRoleMiddleware:
         user_id = getattr(request.user, "pk", None)  # REST framework can set request.user to None
         if user_id in (None, request.checked_user_id):
             return False
-        # A view can log a user in, because the next request is masked. Without a view, a middleware has done it.
-        # The session alone does not tell: a browser can send an old one of the same user along with the token
-        by_view = hasattr(request, "unmasked_user_id") and LOGGED_IN in request.META
-        logged_in = by_view and getattr(request, "session", {}).get(SESSION_KEY) == str(user_id)
+        # A view can log a user in, because the next request is masked. The session alone does not tell: a browser can
+        # send an old one of the same user along with the token
+        logged_in = LOGGED_IN in request.META and getattr(request, "session", {}).get(SESSION_KEY) == str(user_id)
         return not logged_in and should_mask(request)
 
 
 @receiver(user_logged_in)
-def _remember_login(request, **kwargs) -> None:
-    # In META, which the request object of REST framework shares with Django's. django-channels has no request
-    getattr(request, "META", {})[LOGGED_IN] = True
+def _remember_login(request=None, **kwargs) -> None:
+    # Only once process_view() has run, because a middleware can log users in too. In META, which the request object of
+    # REST framework shares with Django's
+    if hasattr(request, "unmasked_user_id"):
+        request.META.update({LOGGED_IN: True})

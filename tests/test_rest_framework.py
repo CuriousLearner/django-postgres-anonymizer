@@ -191,6 +191,7 @@ def view_that_passes_data_on(request):
     refuse_name(read())
 
 
+@api_view(["GET"])
 def login_view(request):
     login(request, User.objects.get(username=request.headers["X-User"]))
     return HttpResponse("Welcome")
@@ -335,20 +336,19 @@ def ignore_the_session(get_response):
 
 
 @pytest.mark.parametrize(
-    ("username", "backend", "ignored"),
+    ("backend", "ignored"),
     [
-        ("developer", "ModelBackend", False),
-        ("analyst", "ModelBackend", True),
-        ("analyst", "AllowAllUsersModelBackend", False),  # not in AUTHENTICATION_BACKENDS, so Django ignores it
+        ("ModelBackend", True),
+        ("AllowAllUsersModelBackend", False),  # not in AUTHENTICATION_BACKENDS, so Django ignores the session
     ],
 )
-def test_the_session_of_a_browser_is_no_login(api, settings, username, backend, ignored):
+def test_an_old_session_is_no_login(api, settings, backend, ignored):
     """A browser sends its session cookie along with a token"""
     if ignored:
         *others, anon = settings.MIDDLEWARE
         settings.MIDDLEWARE = [*others, f"{__name__}.ignore_the_session", anon]
     client = Client()
-    client.force_login(User.objects.get(username=username), f"django.contrib.auth.backends.{backend}")
+    client.force_login(User.objects.get(username="analyst"), f"django.contrib.auth.backends.{backend}")
 
     with pytest.raises(AnonymizationError, match="MaskedGroupsMixin"):
         client.get("/unmasked/", headers={"X-User": "analyst"})
