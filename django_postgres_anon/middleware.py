@@ -1,13 +1,17 @@
 from collections.abc import Callable
 
-from django.contrib.auth import BACKEND_SESSION_KEY, SESSION_KEY
+from django.contrib.auth import SESSION_KEY
+from django.contrib.auth.signals import user_logged_in
 from django.core.exceptions import ImproperlyConfigured
+from django.dispatch import receiver
 from django.http import HttpRequest, HttpResponse
 
 from django_postgres_anon.config import get_anon_setting
 from django_postgres_anon.decorators import use_anonymized_data
 from django_postgres_anon.exceptions import AnonymizationError
 from django_postgres_anon.utils import should_mask
+
+LOGGED_IN = "django_postgres_anon.logged_in"
 
 
 class AnonRoleMiddleware:
@@ -67,7 +71,6 @@ class AnonRoleMiddleware:
         if hasattr(request, "checked_user_id"):
             user_id = getattr(request.user, "pk", None)
             request.unmasked_user_id = user_id if user_id != request.checked_user_id and should_mask(request) else None
-            request.login_before_view = _session_login(request)
 
     def process_exception(self, request: HttpRequest, exception: Exception) -> None:
         # Django calls this when an error leaves the view, and then builds the error page
@@ -92,13 +95,13 @@ class AnonRoleMiddleware:
         if user_id in (None, request.checked_user_id):
             return False
         # A view can log a user in, because the next request is masked. Without a view, a middleware has done it.
-        # The view must have changed the session: a browser can send an old one of the same user along with the token
-        login = _session_login(request)
-        logged_in = login[0] == str(user_id) and login != getattr(request, "login_before_view", login)
+        # The session alone does not tell: a browser can send an old one of the same user along with the token
+        by_view = hasattr(request, "unmasked_user_id") and LOGGED_IN in request.META
+        logged_in = by_view and getattr(request, "session", {}).get(SESSION_KEY) == str(user_id)
         return not logged_in and should_mask(request)
 
 
-def _session_login(request: HttpRequest) -> tuple[str | None, str | None]:
-    """The user that the session names, and the backend that logged them in"""
-    session = getattr(request, "session", {})
-    return session.get(SESSION_KEY), session.get(BACKEND_SESSION_KEY)
+@receiver(user_logged_in)
+def _remember_login(request, **kwargs) -> None:
+    # In META, which the request object of REST framework shares with Django's. django-channels has no request
+    getattr(request, "META", {})[LOGGED_IN] = True

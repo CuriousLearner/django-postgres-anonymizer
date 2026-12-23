@@ -128,7 +128,7 @@ the response to a user in ``MASKED_GROUPS``. The view has run by then, and what 
 responses go through:
 
 - Responses without a body, such as a 204
-- Responses from the login and logout URLs above, and from a view that logs the user in with a session
+- Responses from the login and logout URLs above, and from a view that calls Django's ``login()`` for the user
 - Responses that come unchanged from a view that ``AnonymizedDataMixin`` or ``@use_anonymized_data`` masks for
   everyone. List a middleware that puts them into a new response before ``AnonRoleMiddleware``
 

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 from django.contrib.auth import login
 from django.contrib.auth.models import AnonymousUser, Group, User
+from django.contrib.auth.signals import user_logged_in
 from django.contrib.sessions.models import Session
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied
@@ -107,9 +108,11 @@ class UnmaskedSessionView(PeopleView):
     post = SessionView.post
 
 
-class ClearSessionView(PeopleView):
+class TokenLoginView(PeopleView):
+    """Sends Django's signal without a session, as django-rest-knox does"""
+
     def get(self, request):
-        request.session.flush()
+        user_logged_in.send(User, request=request, user=request.user)
         return super().get(request)
 
 
@@ -214,7 +217,7 @@ urlpatterns = [
     path("helper-raises/", view_that_calls(refuse)),
     path("passes-data-on/", view_that_passes_data_on),
     path("handler-signs-in/", HandlerSignsInView.as_view()),
-    path("clear-session/", ClearSessionView.as_view()),
+    path("token-login/", TokenLoginView.as_view()),
     path("decorated-stream/", use_anonymized_data(StreamView.as_view())),
     path("refusal/", refuse),
     path("decorated-refusal/", use_anonymized_data(refuse)),
@@ -321,31 +324,6 @@ def test_response_with_real_data_is_refused_for_masked_users(api, url):
     assert api(url, "developer").status_code in (200, 403)
 
 
-@pytest.mark.parametrize(
-    ("username", "backend"),
-    [
-        ("developer", "django.contrib.auth.backends.ModelBackend"),
-        ("analyst", "django.contrib.auth.backends.AllowAllUsersModelBackend"),  # not in AUTHENTICATION_BACKENDS
-    ],
-)
-def test_a_session_that_does_not_log_the_token_user_in_is_no_login(api, username, backend):
-    """A browser sends its session cookie along with a token"""
-    client = Client()
-    client.force_login(User.objects.get(username=username), backend=backend)
-
-    for url in ("/unmasked/", "/clear-session/"):
-        with pytest.raises(AnonymizationError, match="MaskedGroupsMixin"):
-            client.get(url, headers={"X-User": "analyst"})
-
-
-def test_a_view_can_log_a_user_in_who_has_an_old_session(api):
-    client = Client()
-    # Django does not accept this session, because the backend is not in AUTHENTICATION_BACKENDS
-    client.force_login(User.objects.get(username="analyst"), "django.contrib.auth.backends.AllowAllUsersModelBackend")
-
-    assert client.get("/sign-in/", headers={"X-User": "analyst"}).content == b"Welcome"
-
-
 def ignore_the_session(get_response):
     """A middleware that sets the user itself, as one for a JWT does"""
 
@@ -356,17 +334,42 @@ def ignore_the_session(get_response):
     return middleware
 
 
-@pytest.mark.parametrize("has_sessions", [True, False])
-def test_a_session_that_a_middleware_ignores_is_no_login(api, settings, has_sessions):
-    *others, anon = settings.MIDDLEWARE
-    settings.MIDDLEWARE = [*(others if has_sessions else []), f"{__name__}.ignore_the_session", anon]
+@pytest.mark.parametrize(
+    ("username", "backend", "ignored"),
+    [
+        ("developer", "ModelBackend", False),
+        ("analyst", "ModelBackend", True),
+        ("analyst", "AllowAllUsersModelBackend", False),  # not in AUTHENTICATION_BACKENDS, so Django ignores it
+    ],
+)
+def test_the_session_of_a_browser_is_no_login(api, settings, username, backend, ignored):
+    """A browser sends its session cookie along with a token"""
+    if ignored:
+        *others, anon = settings.MIDDLEWARE
+        settings.MIDDLEWARE = [*others, f"{__name__}.ignore_the_session", anon]
     client = Client()
-    client.force_login(User.objects.get(username="analyst"))
+    client.force_login(User.objects.get(username=username), f"django.contrib.auth.backends.{backend}")
 
     with pytest.raises(AnonymizationError, match="MaskedGroupsMixin"):
         client.get("/unmasked/", headers={"X-User": "analyst"})
 
-    assert client.get("/unmasked/", headers={"X-User": "developer"}).json()["email"] == REAL_EMAIL
+    assert client.get("/sign-in/", headers={"X-User": "analyst"}).content == b"Welcome"
+
+
+def test_a_token_login_is_refused(api, settings):
+    """AnonRoleMiddleware does not know the user of the next request, because the view authenticates them again"""
+    client = Client()
+    client.force_login(User.objects.get(username="developer"))
+    with pytest.raises(AnonymizationError, match="MaskedGroupsMixin"):
+        client.get("/token-login/", headers={"X-User": "analyst"})
+
+    settings.MIDDLEWARE = [f"{__name__}.ignore_the_session", settings.MIDDLEWARE[-1]]  # a project without sessions
+    assert api("/token-login/", "developer").json()["email"] == REAL_EMAIL
+
+
+def test_a_login_can_have_no_request():
+    """django-channels sends the signal like this"""
+    user_logged_in.send(User, request=None, user=User.objects.create_user("someone"))
 
 
 @pytest.mark.parametrize(
