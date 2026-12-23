@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.contrib.auth import login
-from django.contrib.auth.models import Group, User
+from django.contrib.auth.models import AnonymousUser, Group, User
 from django.contrib.sessions.models import Session
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied
@@ -314,13 +314,38 @@ def test_response_with_real_data_is_refused_for_masked_users(api, url):
     assert api(url, "developer").status_code in (200, 403)
 
 
-def test_the_session_of_another_user_is_no_login(api):
-    """A browser sends its session cookie along with somebody else's token"""
+@pytest.mark.parametrize(
+    ("username", "backend"),
+    [
+        ("developer", "django.contrib.auth.backends.ModelBackend"),
+        ("analyst", "django.contrib.auth.backends.AllowAllUsersModelBackend"),  # not in AUTHENTICATION_BACKENDS
+    ],
+)
+def test_a_session_that_does_not_log_the_token_user_in_is_no_login(api, username, backend):
+    """A browser sends its session cookie along with a token"""
     client = Client()
-    client.force_login(User.objects.get(username="developer"))
+    client.force_login(User.objects.get(username=username), backend=backend)
 
     with pytest.raises(AnonymizationError, match="MaskedGroupsMixin"):
         client.get("/unmasked/", headers={"X-User": "analyst"})
+
+    assert client.get("/sign-in/", headers={"X-User": "analyst"}).status_code == 200
+
+
+def user_without_session(get_response):
+    def middleware(request):
+        request.user = AnonymousUser()
+        return get_response(request)
+
+    return middleware
+
+
+def test_a_project_without_sessions_can_use_the_middleware(api, settings):
+    settings.MIDDLEWARE = [f"{__name__}.user_without_session", "django_postgres_anon.middleware.AnonRoleMiddleware"]
+
+    assert api("/unmasked/", "developer").status_code == 200
+    with pytest.raises(AnonymizationError, match="MaskedGroupsMixin"):
+        api("/unmasked/")
 
 
 @pytest.mark.parametrize(

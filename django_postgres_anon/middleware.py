@@ -1,6 +1,6 @@
 from collections.abc import Callable
 
-from django.contrib.auth import SESSION_KEY
+from django.contrib.auth import get_user
 from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpRequest, HttpResponse
 
@@ -90,7 +90,8 @@ class AnonRoleMiddleware:
         user_id = getattr(request.user, "pk", None)  # REST framework can set request.user to None
         if user_id in (None, request.checked_user_id):
             return False
-        # A view can log a user in, because the next request is masked. Without a view, a middleware has done it
+        # A view can log a user in, because the next request is masked. Without a view, a middleware has done it.
+        # The session key alone can come from an old session of the token's user that Django no longer accepts
         by_view = hasattr(request, "unmasked_user_id")
-        logged_in = by_view and getattr(request, "session", {}).get(SESSION_KEY) == str(user_id)
+        logged_in = by_view and hasattr(request, "session") and get_user(request).pk == user_id
         return not logged_in and should_mask(request)

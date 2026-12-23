@@ -120,7 +120,8 @@ and it masks its data for users in ``MASKED_GROUPS``:
 To cover every view at once, put the mixin on your project's base view.
 
 Masking starts after authentication, so a token class can still write to the database. Load data after
-``super().initial()``: what the view reads before it, or in ``dispatch()``, is real.
+``super().initial()``: what the view reads before it, or in ``dispatch()``, is real. So is what a middleware reads,
+even one listed after ``AnonRoleMiddleware``.
 
 Without the mixin the view reads real data, so the middleware raises ``AnonymizationError`` instead of sending
 the response to a user in ``MASKED_GROUPS``. The view has run by then, and what it wrote stays written. These
